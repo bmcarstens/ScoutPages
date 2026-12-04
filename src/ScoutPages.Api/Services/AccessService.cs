@@ -1,0 +1,147 @@
+using Microsoft.EntityFrameworkCore;
+using ScoutPages.Core.Entities;
+using ScoutPages.Core.Enums;
+using ScoutPages.Infrastructure.Data;
+
+namespace ScoutPages.Api.Services;
+
+/// <summary>Central permission rules. Health-document rules live here and only here.</summary>
+public class AccessService(AppDbContext db, CurrentUser cu)
+{
+    /// <summary>How long after an event ends its assigned Health Officer keeps access to attendee health forms.</summary>
+    public static readonly TimeSpan EventHealthAccessWindow = TimeSpan.FromDays(7);
+
+    public Task<bool> IsGuardianOfAsync(int guardianId, int scoutId) =>
+        db.UserRelationships.AnyAsync(r => r.Type == RelationshipType.Guardian && r.UserId == scoutId && r.RelatedUserId == guardianId);
+
+    public Task<List<int>> MyScoutIdsAsync() =>
+        db.UserRelationships.Where(r => r.Type == RelationshipType.Guardian && r.RelatedUserId == cu.Id)
+            .Select(r => r.UserId).ToListAsync();
+
+    /// <summary>Self, a guardian of the user, or a User Manager.</summary>
+    public async Task<bool> CanActForUserAsync(int userId) =>
+        userId == cu.Id || cu.Has(SystemRoles.UserManager) || await IsGuardianOfAsync(cu.Id, userId);
+
+    // ───────────── Health (HIPAA) ─────────────
+    // Allowed: Health Officer role, the person the form belongs to, a guardian of that person when they
+    // are a scout, and the Health Officer assigned to an event the person is attending (through the
+    // event + 7 days). Nobody else: not User Managers, not Event Managers, not Event Masters.
+    public async Task<bool> CanViewHealthAsync(int subjectUserId)
+    {
+        if (!cu.IsAuthenticated) return false;
+        if (cu.Has(SystemRoles.HealthOfficer)) return true;
+        if (subjectUserId == cu.Id) return true;
+        var subject = await db.Users.AsNoTracking().Where(u => u.Id == subjectUserId).Select(u => new { u.UserType }).FirstOrDefaultAsync();
+        if (subject == null) return false;
+        if (subject.UserType == UserType.Scout && await IsGuardianOfAsync(cu.Id, subjectUserId)) return true;
+        return await IsEventHealthOfficerForAsync(subjectUserId);
+    }
+
+    private async Task<bool> IsEventHealthOfficerForAsync(int subjectUserId)
+    {
+        var cutoff = DateTime.UtcNow - EventHealthAccessWindow;
+        var myEvents = db.EventAssignments
+            .Where(a => a.UserId == cu.Id && a.PositionType.Builtin == EventPosition.HealthOfficer && a.Event.EndDateTime >= cutoff)
+            .Select(a => a.EventId);
+        return await db.EventRsvps.AnyAsync(r => r.IsCurrent && r.Status == RsvpStatus.Yes && r.UserId == subjectUserId && myEvents.Contains(r.EventId));
+    }
+
+    /// <summary>
+    /// Upload/replace a health form: the person, their guardian (scouts), a Health Officer, or a User Manager.
+    /// Uploading never grants viewing: User Managers still can't open health forms (see CanViewHealthAsync).
+    /// </summary>
+    public async Task<bool> CanUploadHealthForAsync(int subjectUserId)
+    {
+        if (subjectUserId == cu.Id || cu.Has(SystemRoles.HealthOfficer) || cu.Has(SystemRoles.UserManager)) return true;
+        var isScout = await db.Users.AnyAsync(u => u.Id == subjectUserId && u.UserType == UserType.Scout);
+        return isScout && await IsGuardianOfAsync(cu.Id, subjectUserId);
+    }
+
+    // ───────────── Documents ─────────────
+    public static DocumentVisibility VisibilityFor(UserType t) => t switch
+    {
+        UserType.RegisteredLeader or UserType.ExternalRegisteredLeader => DocumentVisibility.RegisteredLeaders,
+        UserType.UnitAdult or UserType.ExternalAdult => DocumentVisibility.Guardians, // shown as "Adults"
+        UserType.Scout => DocumentVisibility.Scouts,
+        _ => DocumentVisibility.Private
+    };
+
+    public async Task<bool> CanViewDocumentAsync(Document doc)
+    {
+        if (doc.IsHealth) return cu.IsApproved && await CanViewHealthAsync(doc.UserId);
+        if (doc.IsPublic || doc.Visibility.HasFlag(DocumentVisibility.Public)) return true;
+        if (!cu.IsAuthenticated || !cu.IsApproved) return false;
+        if (doc.UserId == cu.Id || doc.UploadedByUserId == cu.Id) return true;
+        if (cu.Has(SystemRoles.ContentWriter)) return true;
+        var mine = VisibilityFor(cu.Type);
+        if (mine != DocumentVisibility.Private && doc.Visibility.HasFlag(mine)) return true;
+        if (await db.DocumentSharedWith.AnyAsync(s => s.DocumentId == doc.Id && s.UserId == cu.Id)) return true;
+        return await IsReachableThroughReferenceAsync(doc.Id);
+    }
+
+    /// <summary>A private attachment is visible to whoever can see the thing it is attached to.</summary>
+    private async Task<bool> IsReachableThroughReferenceAsync(int docId)
+    {
+        // Profile photos and event attachments/photos: any signed-in member.
+        if (await db.Users.AnyAsync(u => u.PhotoDocumentId == docId)) return true;
+        // Event attachments: anyone signed in, but a draft's only for Event Managers and its creator.
+        var seesDraftEvents = cu.Has(SystemRoles.EventManager) || cu.Has(SystemRoles.ContentWriter);
+        var now = DateTime.UtcNow;
+        if (await db.EventDocuments.AnyAsync(d => d.DocumentId == docId
+                && ((d.Event.IsPublished && (d.Event.ShowOn == null || d.Event.ShowOn <= now)) || seesDraftEvents))) return true;
+        if (await db.EventMessagePhotos.AnyAsync(p => p.DocumentId == docId)) return true;
+
+        // Posts the user can see.
+        var postIds = await db.PostDocuments.Where(p => p.DocumentId == docId).Select(p => p.PostId).ToListAsync();
+        foreach (var pid in postIds)
+        {
+            var post = await db.Posts.FindAsync(pid);
+            if (post != null && CanViewPost(post)) return true;
+        }
+
+        // Channel attachments: members and the Youth Protection Officer.
+        var channelIds = await db.ChannelMessageDocuments.Where(d => d.DocumentId == docId).Select(d => d.ChannelMessage.ChannelId)
+            .Concat(db.ChannelMessagePhotos.Where(d => d.DocumentId == docId).Select(d => d.ChannelMessage.ChannelId)).ToListAsync();
+        foreach (var cid in channelIds.Distinct())
+            if (await CanViewChannelAsync(cid)) return true;
+
+        // RSVP attachments: the attendee, their guardians, Event Managers and the event's Event Master.
+        var rsvps = await db.EventRsvpDocuments.Where(d => d.DocumentId == docId).Select(d => new { d.Rsvp.UserId, d.Rsvp.EventId }).ToListAsync();
+        foreach (var r in rsvps)
+        {
+            if (r.UserId == cu.Id || cu.Has(SystemRoles.EventManager) || await IsGuardianOfAsync(cu.Id, r.UserId)) return true;
+            if (await HasEventPositionAsync(r.EventId, EventPosition.EventMaster)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Published and within its show-on / hide-after dates: what members and the public can see.</summary>
+    public static bool IsShown(Post p, DateTime now) => p.IsPublished && (p.ShowOn == null || p.ShowOn <= now) && (p.HideAfter == null || p.HideAfter > now);
+    /// <summary>Published and past its show-on date.</summary>
+    public static bool IsShown(Event e, DateTime now) => e.IsPublished && (e.ShowOn == null || e.ShowOn <= now);
+
+    public bool CanViewPost(Post p)
+    {
+        if (!IsShown(p, DateTime.UtcNow)) return cu.IsAuthenticated && cu.Has(SystemRoles.ContentWriter);
+        if (p.IsPublic) return true;
+        if (!cu.IsAuthenticated) return false;
+        if (p.AuthorUserId == cu.Id || cu.Has(SystemRoles.ContentWriter)) return true;
+        return p.Audience == UserType.None || (p.Audience & cu.Type) != 0;
+    }
+
+    // ───────────── Events ─────────────
+    public Task<bool> HasEventPositionAsync(int eventId, EventPosition position) =>
+        db.EventAssignments.AnyAsync(a => a.EventId == eventId && a.UserId == cu.Id && a.PositionType.Builtin == position);
+
+    public async Task<bool> CanViewEventRosterAsync(int eventId) =>
+        cu.Has(SystemRoles.EventManager) || cu.Has(SystemRoles.HealthOfficer)
+        || await HasEventPositionAsync(eventId, EventPosition.EventMaster)
+        || await HasEventPositionAsync(eventId, EventPosition.HealthOfficer);
+
+    // ───────────── Channels ─────────────
+    public async Task<bool> IsChannelMemberAsync(int channelId) =>
+        cu.IsAuthenticated && await db.ChannelMembers.AnyAsync(m => m.ChannelId == channelId && m.UserId == cu.Id);
+
+    public async Task<bool> CanViewChannelAsync(int channelId) =>
+        cu.Has(SystemRoles.YouthProtectionOfficer) || await IsChannelMemberAsync(channelId);
+}

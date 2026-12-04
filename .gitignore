@@ -1,0 +1,15 @@
+bin/
+obj/
+node_modules/
+web/dist/
+web/.angular/
+src/ScoutPages.Api/wwwroot/
+data/
+.env
+*.db
+*.db-shm
+*.db-wal
+.vs/
+.idea/
+src/ScoutPages.Api/data/
+# Local backups of the project

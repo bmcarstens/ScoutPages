@@ -1,0 +1,256 @@
+import { Component, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
+import { Api, errorText } from '../core/api';
+import { SystemTabs } from '../shared/system-tabs';
+import { Auth } from '../core/auth';
+import { UnitService } from '../core/unit';
+import { LookupService } from '../core/lookups';
+import { userTypeLabels } from '../core/enums';
+
+/** System Manager only: read-only server configuration, test accounts and site reset. */
+@Component({
+  imports: [RouterLink, FormsModule, SystemTabs],
+  template: `
+  <h1>System</h1>
+  <app-system-tabs active="settings" />
+  <p class="muted small">Read-only. These come from the server's environment variables (see .env.example); secrets are never shown.</p>
+  @if (err()) { <div class="error">{{ err() }}</div> }
+  @if (msg()) { <div class="ok">{{ msg() }}</div> }
+  @if (info(); as i) {
+    <div class="card">
+      <h2 style="margin-top:0">Unit</h2>
+      <p class="small muted">This unit's own settings. {{ i.multiUnit ? 'Its address is ' + i.unitUrl + (i.unit.customDomain ? ' (also ' + i.slugUrl + ')' : ' (or the slug as a subdomain, if the site is set up for it)') + '.' : '' }}</p>
+      <div class="row">
+        <label>Name <input [(ngModel)]="unitForm.name" maxlength="200"></label>
+        @if (i.multiUnit) { <label>Address (slug) <input [(ngModel)]="unitForm.slug" maxlength="40" pattern="[a-z0-9-]+"></label> }
+        @if (i.multiUnit && !i.unit.isSystemAdmin) { <label>City <input [(ngModel)]="unitForm.city" maxlength="100"></label> }
+        @if (i.multiUnit && !i.unit.isSystemAdmin) { <label>State <input [(ngModel)]="unitForm.state" maxlength="50"></label> }
+        @if (i.multiUnit && !i.unit.isSystemAdmin) {
+          <label class="check" style="align-self:flex-end"><input type="checkbox" [(ngModel)]="unitForm.unlisted">Unlisted (not on the All units page)</label>
+        }
+        @if (i.multiUnit) { <label>Custom domain <input [(ngModel)]="unitForm.customDomain" maxlength="253" placeholder="troop4.com"></label> }
+        @if (i.unit.isSystemAdmin) { <label>Type <input value="Custom" disabled title="The System Admin unit is always a custom unit"></label> }
+        @else { <label>Type <select [(ngModel)]="unitForm.unitType"><option [ngValue]="1">Troop</option><option [ngValue]="2">Pack</option><option [ngValue]="4">Custom</option></select></label> }
+      </div>
+      @if (i.multiUnit) {
+        <p class="small muted">Optional: the unit's own domain, such as troop4.com. The www form (www.troop4.com) works too, and "www." is
+          dropped when saving. Point the domain's DNS at this site and add it to the site's certificate first.</p>
+      }
+      @if (unitForm.unitType !== i.unit.unitType) {
+        <div class="warn small">Changing the type shows the other program's ranks, dens/patrols/groups and positions. Add its ranks and positions
+          from the Admin page afterwards{{ unitForm.unitType === 4 ? ' (a custom unit makes its own)' : '' }}.</div>
+      }
+      <button class="small" (click)="saveUnit(i)">Save unit</button>
+      @if (i.unit.isSystemAdmin) { <span class="badge" style="margin-left:.5rem">System Admin unit</span> }
+    </div>
+  }
+
+  <div class="card">
+    <h2 style="margin-top:0">Test accounts</h2>
+    <p class="small">Sample members that use your email address with a tag, e.g. <code>{{ example() }}</code>, so their mail reaches your inbox:
+      one for each role (except System Manager), 10 youth with 1 to 3 guardians each, spread over three sample patrols (dens for a pack),
+      2 External Registered Leaders and 3 External Adults (emergency contacts for youth), with primary contacts,
+      positions and awards.
+      They all share one password. Use Emulate on the Members page to try them without signing out.</p>
+    @if (tests(); as t) {
+      @if (t.password) {
+        <div class="ok">Password for every test account: <strong><code>{{ t.password }}</code></strong>
+          <button class="small secondary" style="margin-left:.5rem" (click)="copy(t.password, 'Password')">Copy</button></div>
+        @if (!t.localLogin) { <div class="warn">Email + password sign-in is off (AUTH_ALLOW_LOCAL_LOGIN=false), so test accounts can't sign in with it; use Emulate instead.</div> }
+      }
+      <div class="actions">
+        <button (click)="generate()" [disabled]="busy()">{{ t.accounts.length ? 'Recreate missing test accounts' : 'Generate test accounts' }}</button>
+        @if (t.accounts.length) { <button class="danger" (click)="removeTests()" [disabled]="busy()">Remove all test accounts</button> }
+      </div>
+      @if (skipped().length) { <p class="small warn">Skipped (a real member already uses the address): {{ skipped().join(', ') }}</p> }
+      @if (t.accounts.length) {
+        <div class="table-wrap" style="margin-top:.6rem"><table>
+          <tr><th>Name</th><th>Email</th><th>Type</th><th>Roles</th></tr>
+          @for (c of t.accounts; track c.id) {
+            <tr><td><a [routerLink]="['/members', c.id]">{{ c.displayName }}</a></td><td>{{ c.email }} <button class="small secondary" style="padding:.05rem .4rem" title="Copy email" (click)="copy(c.email, 'Email')">Copy</button></td><td>{{ types[c.userType] }}</td><td>{{ c.roles.join(', ') }}</td></tr>
+          }
+        </table></div>
+      } @else { <p class="muted small">No test accounts.</p> }
+    }
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Sample content</h2>
+    <p class="small"><strong>Events & posts:</strong> three upcoming events (a campout with prices and questions, a service project and a
+      Court of Honor) and three posts (public, for guardians and for leaders), all with lorem ipsum text.</p>
+    <p class="small"><strong>Equipment:</strong> twelve items with asset tags (tents, dining fly, stove, Dutch oven, chuck box, water jugs,
+      first aid kit, lantern, canoe) in a mix of conditions. If the sample campout exists, its tents, stove and chuck box are made available for it.</p>
+    <p class="small"><strong>Channels:</strong> three message channels (Patrol Leaders' Council, Spring Campout Planning, Merit Badge Q&A), each with
+      members (test accounts when they exist, plus you) and a conversation of formatted messages. Generate test accounts first for the best mix.</p>
+    <p class="small muted">Items that already exist are skipped. The Remove buttons take away only the sample items.</p>
+    <div class="actions">
+      <button (click)="sampleContent()" [disabled]="busy()">Add sample events & posts</button>
+      <button (click)="sampleEquipment()" [disabled]="busy()">Add sample equipment</button>
+      <button (click)="sampleChannels()" [disabled]="busy()">Add sample channels</button>
+    </div>
+    <div class="actions" style="margin-top:.5rem">
+      <button class="danger" (click)="removeSampleContent()" [disabled]="busy()">Remove sample events & posts</button>
+      <button class="danger" (click)="removeSampleEquipment()" [disabled]="busy()">Remove sample equipment</button>
+      <button class="danger" (click)="removeSampleChannels()" [disabled]="busy()">Remove sample channels</button>
+    </div>
+  </div>
+
+  <div class="card" style="border-color:var(--red)">
+    <h2 style="margin-top:0">Reset site</h2>
+    <p class="small">Permanently deletes all events, posts, documents and stored files (including photos and health forms), equipment and
+      message channels. Your account, roles, ranks, {{ unitWord() }}s, positions and the audit log are kept. This can't be undone.</p>
+    @if (!resetOpen()) {
+      <button class="danger" (click)="resetOpen.set(true)">Reset site…</button>
+    } @else {
+      <form (ngSubmit)="reset()" class="card" style="background:#fdecea;margin:0">
+        <strong>Are you sure? Confirm with your password.</strong>
+        <label class="check"><input type="checkbox" name="rm" [(ngModel)]="removeMembers">Also remove every other member (only your account is kept)</label>
+        <div class="row">
+          <label>Your password <input type="password" name="pw" [(ngModel)]="password" autocomplete="current-password" required></label>
+        </div>
+        <div class="actions">
+          <button type="submit" class="danger" [disabled]="!password || busy()">{{ busy() ? 'Resetting…' : 'Delete everything' }}</button>
+          <button type="button" class="secondary" (click)="cancelReset()">Cancel</button>
+        </div>
+      </form>
+    }
+  </div>`,
+})
+export class SystemPage {
+  private api = inject(Api);
+  private auth = inject(Auth);
+  private lookups = inject(LookupService);
+  info = signal<any>(null);
+  unitForm: any = { name: '', slug: '', unitType: 1 };
+  tests = signal<any>(null);
+  skipped = signal<string[]>([]);
+  err = signal(''); msg = signal('');
+  busy = signal(false);
+  resetOpen = signal(false);
+  removeMembers = false; password = '';
+  types = userTypeLabels;
+  unitWord = () => this.lookups.groupWord().toLowerCase();
+  example = computed(() => {
+    const email = this.auth.me()?.email ?? 'you@example.org', at = email.lastIndexOf('@');
+    return `${email.slice(0, at).split('+')[0]}+Youth1${email.slice(at)}`;
+  });
+
+  async ngOnInit() {
+    this.lookups.load();
+    try {
+      const info = await this.api.get<any>('/api/system');
+      this.info.set(info);
+      this.unitForm = { name: info.unit.name, slug: info.unit.slug, unitType: info.unit.unitType, customDomain: info.unit.customDomain ?? '',
+        city: info.unit.city ?? '', state: info.unit.state ?? '', unlisted: !!info.unit.unlisted };
+      this.tests.set(await this.api.get('/api/system/test-accounts'));
+    } catch (e) { this.err.set(errorText(e)); }
+  }
+
+  async run(f: () => Promise<string>) {
+    this.busy.set(true); this.err.set(''); this.msg.set('');
+    try { this.msg.set(await f()); } catch (e) { this.err.set(errorText(e)); }
+    finally { this.busy.set(false); }
+  }
+
+  generate() {
+    this.run(async () => {
+      const r = await this.api.post('/api/system/test-accounts');
+      this.tests.set(r); this.skipped.set(r.skipped);
+      return `Created ${r.created} and updated ${r.updated} test account(s).`;
+    });
+  }
+
+  sampleContent() {
+    this.run(async () => {
+      const r = await this.api.post<{ events: number; posts: number }>('/api/system/sample-content');
+      return r.events || r.posts ? `Added ${r.events} event(s) and ${r.posts} post(s).` : 'The sample events and posts are already there.';
+    });
+  }
+
+  removeSampleContent() {
+    if (!confirm('Remove the sample events and posts? They are hidden along with any RSVPs to them.')) return;
+    this.run(async () => {
+      const r = await this.api.delete<{ events: number; posts: number }>('/api/system/sample-content');
+      return `Removed ${r.events} sample event(s) and ${r.posts} sample post(s).`;
+    });
+  }
+
+  sampleChannels() {
+    this.run(async () => {
+      const r = await this.api.post<{ channels: number; messages: number; skipped: string[] }>('/api/system/sample-channels');
+      const parts = [r.channels ? `Added ${r.channels} channel(s) with ${r.messages} message(s).` : 'The sample channels are already there.'];
+      if (r.skipped.length) parts.push(`Skipped (not enough adult leaders): ${r.skipped.join(', ')}.`);
+      return parts.join(' ');
+    });
+  }
+
+  removeSampleChannels() {
+    if (!confirm('Remove the sample channels and their messages?')) return;
+    this.run(async () => {
+      const r = await this.api.delete<{ channels: number }>('/api/system/sample-channels');
+      return `Removed ${r.channels} sample channel(s).`;
+    });
+  }
+
+  removeSampleEquipment() {
+    if (!confirm('Remove the sample equipment?')) return;
+    this.run(async () => {
+      const r = await this.api.delete<{ items: number }>('/api/system/sample-equipment');
+      return `Removed ${r.items} sample equipment item(s).`;
+    });
+  }
+
+  async copy(text: string, what: string) {
+    try { await navigator.clipboard.writeText(text); this.msg.set(`${what} copied.`); }
+    catch { this.err.set('Copying isn\'t available here; select the text and copy it instead.'); }
+  }
+
+  sampleEquipment() {
+    this.run(async () => {
+      const r = await this.api.post<{ items: number; attachedToCampout: number }>('/api/system/sample-equipment');
+      const parts = [r.items ? `Added ${r.items} equipment item(s).` : 'The sample equipment is already there.'];
+      if (r.attachedToCampout) parts.push(`${r.attachedToCampout} made available for the sample campout.`);
+      return parts.join(' ');
+    });
+  }
+
+  removeTests() {
+    if (!confirm('Remove all test accounts? They are deactivated and hidden; anything they posted stays.')) return;
+    this.run(async () => {
+      const r = await this.api.delete<{ removed: number; units: number }>('/api/system/test-accounts');
+      this.tests.set(await this.api.get('/api/system/test-accounts')); this.skipped.set([]);
+      return `Removed ${r.removed} test account(s)` + (r.units ? ` and ${r.units} sample patrol(s)/den(s).` : '.');
+    });
+  }
+
+  cancelReset() { this.resetOpen.set(false); this.password = ''; this.removeMembers = false; }
+
+  reset() {
+    this.run(async () => {
+      const r = await this.api.post('/api/system/reset', { password: this.password, removeMembers: this.removeMembers });
+      this.cancelReset();
+      this.tests.set(await this.api.get('/api/system/test-accounts')); this.skipped.set([]);
+      await this.auth.load();
+      const c = r.counts;
+      return `Site reset: removed ${c.events} event(s), ${c.posts} post(s), ${c.documents} document(s), ${c.equipment} equipment item(s), `
+        + `${c.channels} channel(s)${c.members !== undefined ? `, ${c.members} member(s)` : ''}.`
+        + (r.filesFailed ? ` ${r.filesFailed} stored file(s) couldn't be deleted (see the server log).` : '');
+    });
+  }
+
+  private units = inject(UnitService);
+  /** The unit's name, address and type. A new address reopens the unit there. */
+  async saveUnit(i: any) {
+    this.err.set(''); this.msg.set('');
+    if (this.unitForm.slug !== i.unit.slug && !confirm(`Change the unit's address to /${this.unitForm.slug}? Links to the old address stop working.`)) return;
+    try {
+      const u = await this.api.put<any>('/api/units/current', this.unitForm);
+      if (this.units.multi && u.slug !== i.unit.slug && this.units.pathSlug) { this.units.goTo(u.slug, '/system'); return; }
+      if (u.unitType !== i.unit.unitType || u.name !== i.unit.name) { location.reload(); return; }
+      this.unitForm.customDomain = u.customDomain ?? '';
+      this.info.set({ ...i, unit: { ...i.unit, customDomain: u.customDomain } });
+      this.msg.set('Unit saved.' + (u.customDomain ? ` It also opens at ${u.customDomain} and www.${u.customDomain}.` : ''));
+    } catch (e) { this.err.set(errorText(e)); }
+  }
+}

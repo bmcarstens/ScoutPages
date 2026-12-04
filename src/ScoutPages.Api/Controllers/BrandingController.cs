@@ -1,0 +1,134 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using ScoutPages.Api.Services;
+using ScoutPages.Core.Enums;
+using ScoutPages.Core.Models;
+using ScoutPages.Infrastructure.Data;
+
+namespace ScoutPages.Api.Controllers;
+
+/// <summary>Site title, colors and logo. Anyone can read them (the sign-in page is branded); only a System Manager changes them.</summary>
+[Route("api/branding")]
+public partial class BrandingController(AppDbContext db, BrandingStore store, AppSettings settings, Audit audit, SiteAssets assets) : ApiControllerBase
+{
+    public const int MaxLogoBytes = 1024 * 1024;
+
+    [GeneratedRegex("^#[0-9a-fA-F]{6}$")]
+    private static partial Regex HexColor();
+
+    /// <summary>Public: site title, colors and logo URL.</summary>
+    [HttpGet]
+    public async Task<IActionResult> Get()
+    {
+        var b = await store.ReloadAsync();
+        return Ok(new
+        {
+            b.SiteName, b.CustomSiteName, defaultSiteName = Tenant.Require.Name, b.Colors,
+            features = new { messaging = b.MessagingEnabled, equipment = b.EquipmentEnabled, messagingUserTypes = (int)b.MessagingUserTypes },
+            logoUrl = b.LogoVersion == null ? null : $"/api/branding/logo?v={b.LogoVersion}&org={Tenant.Require.Slug}",
+        });
+    }
+
+    /// <summary>The logo. The URL carries a version, so browsers can cache it forever.</summary>
+    [HttpGet("logo")]
+    public async Task<IActionResult> Logo()
+    {
+        var path = await db.SiteSettings.FirstOrDefaultAsync(s => s.Key == BrandingStore.LogoPathKey);
+        var type = await db.SiteSettings.FirstOrDefaultAsync(s => s.Key == BrandingStore.LogoTypeKey);
+        if (path == null || type == null) return NotFound();
+        Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+        Response.Headers.XContentTypeOptions = "nosniff";
+        // An SVG opened on its own must not run script on this origin.
+        Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+        return File(await assets.OpenAsync(path.Value), type.Value);
+    }
+
+    /// <param name="MessagingUserTypes">Member types (UserType flags) that can use Messaging; null leaves it as is.</param>
+    public record FeaturesRequest(bool Messaging, bool Equipment, int? MessagingUserTypes = null);
+    public record BrandingRequest(string? SiteName, Dictionary<string, string>? Colors, FeaturesRequest? Features = null);
+
+    /// <summary>
+    /// System Manager: sets the site title, colors (blank title = SITE_NAME), turns Messaging/Equipment on or off and
+    /// chooses which member types can use Messaging.
+    /// </summary>
+    [Authorize, HttpPut]
+    public async Task<IActionResult> Save([FromBody] BrandingRequest req)
+    {
+        if (!IsSm) return Forbidden();
+        var name = req.SiteName?.Trim();
+        if (name?.Length > 100) return Problem400("The site title can be at most 100 characters.");
+        var colors = new Dictionary<string, string>();
+        foreach (var (key, value) in req.Colors ?? new())
+        {
+            if (string.IsNullOrWhiteSpace(value)) continue;
+            if (!BrandingStore.ColorKeys.Contains(key)) return Problem400($"Unknown color \"{key}\".");
+            if (!HexColor().IsMatch(value.Trim())) return Problem400($"\"{value}\" isn't a color like #2f5d3a.");
+            colors[key] = value.Trim().ToLowerInvariant();
+        }
+        await BrandingStore.SetAsync(db, BrandingStore.SiteNameKey, string.IsNullOrEmpty(name) ? null : name);
+        await BrandingStore.SetAsync(db, BrandingStore.ColorsKey, colors.Count == 0 ? null : JsonSerializer.Serialize(colors));
+        if (req.Features is { } f)
+        {
+            await BrandingStore.SetAsync(db, BrandingStore.MessagingKey, f.Messaging ? null : "false");
+            await BrandingStore.SetAsync(db, BrandingStore.EquipmentKey, f.Equipment ? null : "false");
+            if (f.MessagingUserTypes is int t)
+            {
+                // Stored only when it differs from the unit type's default (so a troop that becomes a pack gets the pack default).
+                var types = (UserType)t & BrandingStore.AllMemberTypes;
+                await BrandingStore.SetAsync(db, BrandingStore.MessagingTypesKey,
+                    types == BrandingStore.DefaultMessagingTypes(Tenant.Require.UnitType) ? null : ((int)types).ToString());
+            }
+        }
+        await db.SaveChangesAsync();
+        await audit.LogAsync("BrandingChanged", detail: $"title={(string.IsNullOrEmpty(name) ? "(default)" : name)} colors={colors.Count}"
+            + (req.Features is { } ff ? $" messaging={ff.Messaging} equipment={ff.Equipment}"
+               + (ff.MessagingUserTypes is int mt ? $" messagingUserTypes={(UserType)mt & BrandingStore.AllMemberTypes}" : "") : ""));
+        await store.ReloadAsync();
+        return NoContent();
+    }
+
+    /// <summary>System Manager: uploads the logo (PNG, JPEG, GIF, WebP or SVG, up to 1 MB).</summary>
+    [Authorize, HttpPost("logo"), RequestSizeLimit(MaxLogoBytes + 64 * 1024)]
+    public async Task<IActionResult> UploadLogo(IFormFile file)
+    {
+        if (!IsSm) return Forbidden();
+        if (file.Length == 0 || file.Length > MaxLogoBytes) return Problem400("The logo must be an image of 1 MB or less.");
+        using var ms = new MemoryStream();
+        await file.CopyToAsync(ms);
+        var bytes = ms.ToArray();
+        // The type comes from the file's content, not from what the browser claims.
+        var type = ImageSniffer.Detect(bytes);
+        if (type == null) return Problem400("Use a PNG, JPEG, GIF, WebP or SVG image.");
+        var oldPath = (await db.SiteSettings.FirstOrDefaultAsync(s => s.Key == BrandingStore.LogoPathKey))?.Value;
+        await BrandingStore.SetAsync(db, BrandingStore.LogoPathKey, await assets.SaveAsync("logo", bytes, type));
+        await BrandingStore.SetAsync(db, BrandingStore.LogoTypeKey, type);
+        await BrandingStore.SetAsync(db, BrandingStore.LogoVersionKey, Guid.NewGuid().ToString("N")[..12]);
+        await db.SaveChangesAsync();
+        await assets.DeleteQuietlyAsync(oldPath);
+        await audit.LogAsync("BrandingLogoChanged", detail: $"{type} {bytes.Length} bytes");
+        await store.ReloadAsync();
+        return NoContent();
+    }
+
+    /// <summary>System Manager: removes the logo.</summary>
+    [Authorize, HttpDelete("logo")]
+    public async Task<IActionResult> RemoveLogo()
+    {
+        if (!IsSm) return Forbidden();
+        var oldPath = (await db.SiteSettings.FirstOrDefaultAsync(s => s.Key == BrandingStore.LogoPathKey))?.Value;
+        foreach (var key in new[] { BrandingStore.LogoPathKey, BrandingStore.LogoTypeKey, BrandingStore.LogoVersionKey })
+            await BrandingStore.SetAsync(db, key, null);
+        await db.SaveChangesAsync();
+        await assets.DeleteQuietlyAsync(oldPath);
+        await audit.LogAsync("BrandingLogoRemoved");
+        await store.ReloadAsync();
+        return NoContent();
+    }
+
+    /// <summary>A real System Manager session (not someone being emulated).</summary>
+    private bool IsSm => Me.Has(SystemRoles.SystemManager) && Me.EmulatedBy == null;
+}

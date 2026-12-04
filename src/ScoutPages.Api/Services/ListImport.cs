@@ -1,0 +1,173 @@
+using System.Globalization;
+using Microsoft.EntityFrameworkCore;
+using ScoutPages.Core.Entities;
+using ScoutPages.Infrastructure.Data;
+
+namespace ScoutPages.Api.Services;
+
+/// <summary>Loads list items from CSV (the Lists tab's upload and the default lists) and saves list item icons.</summary>
+public class ListImport(AppDbContext db, SiteAssets assets)
+{
+    public const string IconKind = "listitems";
+    public const int MaxItems = 2000;
+    public const int MaxIconBytes = 256 * 1024;
+
+    /// <summary>One CSV row. IconUrl is set when the icon column held a web address (downloaded by FetchIconsAsync).</summary>
+    public record Row(int Line, string Name, string? Description, decimal? Cost, byte[]? Icon, string? IconType, Uri? IconUrl = null);
+
+    /// <summary>
+    /// Reads a CSV whose first row names the columns, in any order: name (required), description, cost, and icon (the
+    /// image file as base64, a data: URL, or an http(s) address to download it from; PNG, JPEG, GIF, WebP or SVG up to
+    /// 256 KB). Returns every problem found. Icons given by address are downloaded by FetchIconsAsync.
+    /// </summary>
+    public static (List<Row> Rows, List<string> Errors) Parse(string text)
+    {
+        var rows = CsvReader.Parse(text);
+        if (rows.Count < 2) return ([], ["The CSV needs a header row (name, description, cost, icon) and at least one item."]);
+        var header = rows[0].Select(h => h.Trim().TrimStart('\uFEFF').ToLowerInvariant()).ToArray();
+        int Col(params string[] names) => Array.FindIndex(header, h => names.Contains(h));
+        int name = Col("name", "item", "item name", "title"), desc = Col("description", "desc"), cost = Col("cost", "price", "amount"),
+            icon = Col("icon", "icon binary", "image", "icon base64");
+        if (name < 0) return ([], ["The CSV's first row must name the columns, including a \"name\" column (also: description, cost, icon)."]);
+        if (rows.Count - 1 > MaxItems) return ([], [$"A list can have up to {MaxItems} items."]);
+
+        var errors = new List<string>();
+        var parsed = new List<Row>();
+        for (var r = 1; r < rows.Count; r++)
+        {
+            var row = rows[r];
+            string Cell(int c) => c >= 0 && c < row.Length ? row[c].Trim() : "";
+            var line = $"Row {r + 1}";
+            var n = Cell(name);
+            if (n.Length == 0) { errors.Add($"{line}: the name is empty."); continue; }
+            if (n.Length > 200) errors.Add($"{line}: the name is longer than 200 characters.");
+            var d = Cell(desc);
+            if (d.Length > 1000) errors.Add($"{line}: the description is longer than 1000 characters.");
+            decimal? price = null;
+            var cs = Cell(cost).Replace("$", "").Replace(",", "").Trim();
+            if (cs.Length > 0)
+            {
+                if (!decimal.TryParse(cs, NumberStyles.Number, CultureInfo.InvariantCulture, out var v) || v < 0) errors.Add($"{line}: \"{Cell(cost)}\" isn't a cost.");
+                else price = Math.Round(v, 2);
+            }
+            byte[]? bytes = null; string? type = null; Uri? url = null;
+            var ic = Cell(icon);
+            if (ic.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || ic.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!Uri.TryCreate(ic, UriKind.Absolute, out url)) errors.Add($"{line}: \"{ic}\" isn't a valid web address.");
+            }
+            else if (ic.Length > 0)
+            {
+                var comma = ic.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? ic.IndexOf(',') : -1;
+                try { bytes = Convert.FromBase64String(comma >= 0 ? ic[(comma + 1)..] : ic); }
+                catch (FormatException) { errors.Add($"{line}: the icon isn't base64."); }
+                if (bytes != null)
+                {
+                    type = ImageSniffer.Detect(bytes);
+                    if (type == null) errors.Add($"{line}: the icon must be a PNG, JPEG, GIF, WebP or SVG image.");
+                    else if (bytes.Length > MaxIconBytes) errors.Add($"{line}: the icon is larger than 256 KB.");
+                }
+            }
+            parsed.Add(new Row(r + 1, n, d.Length == 0 ? null : d, price, bytes, type, url));
+        }
+        return (parsed, errors);
+    }
+
+    /// <summary>
+    /// Downloads the icons given by web address (a few at a time). Returns the rows with their icons filled in, and a
+    /// problem for each icon that couldn't be downloaded.
+    /// </summary>
+    public static async Task<(List<Row> Rows, List<string> Errors)> FetchIconsAsync(List<Row> rows, IconFetcher fetcher, CancellationToken ct = default)
+    {
+        var result = rows.ToArray();
+        var errors = new System.Collections.Concurrent.ConcurrentBag<(int Line, string Error)>();
+        using var gate = new SemaphoreSlim(6);
+        await Task.WhenAll(rows.Select(async (row, i) =>
+        {
+            if (row.IconUrl == null) return;
+            await gate.WaitAsync(ct);
+            try
+            {
+                var (data, type, error) = await fetcher.GetAsync(row.IconUrl, MaxIconBytes, ct);
+                if (error != null) errors.Add((row.Line, $"Row {row.Line}: couldn't download the icon from {row.IconUrl.Host} ({error})."));
+                else result[i] = row with { Icon = data, IconType = type };
+            }
+            finally { gate.Release(); }
+        }));
+        return (result.ToList(), errors.OrderBy(e => e.Line).Select(e => e.Error).ToList());
+    }
+
+    /// <summary>Adds rows at the end of a list (or in place of its items with replace), with their icons. Returns the new items.</summary>
+    public async Task<List<ItemListItem>> AddAsync(int listId, List<Row> rows, bool replace)
+    {
+        var existing = await db.ItemListItems.Where(i => i.ListId == listId).ToListAsync();
+        if (replace)
+        {
+            foreach (var old in existing) db.ItemListItems.Remove(old);
+            await RemoveIconsAsync(existing.Select(i => i.Id).ToList());
+            existing.Clear();
+        }
+        var order = existing.Count == 0 ? 0 : existing.Max(i => i.SortOrder) + 1;
+        var added = rows.Select(p => new ItemListItem { ListId = listId, Name = p.Name, Description = p.Description, Cost = p.Cost, SortOrder = order++ }).ToList();
+        db.ItemListItems.AddRange(added);
+        await db.SaveChangesAsync();
+        for (var i = 0; i < added.Count; i++)
+            if (rows[i].Icon is { } data) await SetIconAsync(added[i], data, rows[i].IconType!);
+        await db.SaveChangesAsync();
+        return added;
+    }
+
+    /// <summary>Stores an item's icon (replacing any earlier one) with its background cleaned up (IconImage); the caller saves changes.</summary>
+    public async Task SetIconAsync(ItemListItem item, byte[] data, string type)
+    {
+        (data, type) = IconImage.Clean(data, type);
+        var icon = await db.Icons.FirstOrDefaultAsync(i => i.Kind == IconKind && i.ItemId == item.Id);
+        if (icon == null) db.Icons.Add(icon = new Icon { Kind = IconKind, ItemId = item.Id });
+        var oldPath = icon.StoragePath;
+        icon.StoragePath = await assets.SaveAsync($"icons/{IconKind}", data, type);
+        icon.Data = null; icon.ContentType = type;
+        item.IconVersion = Guid.NewGuid().ToString("N")[..12];
+        await assets.DeleteQuietlyAsync(oldPath);
+    }
+
+    public async Task RemoveIconsAsync(List<int> itemIds)
+    {
+        if (itemIds.Count == 0) return;
+        var icons = await db.Icons.Where(i => i.Kind == IconKind && itemIds.Contains(i.ItemId)).ToListAsync();
+        db.Icons.RemoveRange(icons);
+        await db.SaveChangesAsync();
+        foreach (var i in icons) await assets.DeleteQuietlyAsync(i.StoragePath);
+    }
+
+    /// <summary>
+    /// The default lists (T-shirt sizes, merit badges with their icons) from SeedData/lists/*.csv, added once. A list
+    /// someone deletes isn't added again, and a list with the same name as an existing one is skipped.
+    /// </summary>
+    public async Task SeedDefaultsAsync(string folder, ILogger log, CancellationToken ct = default)
+    {
+        const string flag = "Lists.DefaultsAdded";
+        if (await db.SiteSettings.AnyAsync(s => s.Key == flag, ct) || !Directory.Exists(folder)) return;
+        var creator = await db.Users.OrderBy(u => u.Id).Select(u => u.Id).FirstOrDefaultAsync(ct); // 0 before anyone signs up
+        var names = (await db.ItemLists.Select(l => l.Name).ToListAsync(ct)).Select(n => n.Trim().ToLowerInvariant()).ToHashSet();
+        foreach (var (file, title, description) in Defaults)
+        {
+            var path = Path.Combine(folder, file);
+            if (!File.Exists(path) || names.Contains(title.ToLowerInvariant())) continue; // someone already made one by that name
+            var (rows, errors) = Parse(await File.ReadAllTextAsync(path, ct));
+            if (errors.Count > 0) { log.LogWarning("Default list {File} skipped: {Errors}", file, string.Join(" ", errors)); continue; }
+            var list = new ItemList { Name = title, Description = description, CreatedByUserId = creator };
+            db.ItemLists.Add(list);
+            await db.SaveChangesAsync(ct);
+            await AddAsync(list.Id, rows, replace: false);
+            log.LogInformation("Added the default list {Name} ({Count} items)", title, rows.Count);
+        }
+        db.SiteSettings.Add(new SiteSetting { Key = flag, Value = DateTime.UtcNow.ToString("O") });
+        await db.SaveChangesAsync(ct);
+    }
+
+    private static readonly (string File, string Title, string Description)[] Defaults =
+    [
+        ("t-shirt-sizes.csv", "T-shirt sizes", "Youth and adult T-shirt sizes."),
+        ("merit-badges.csv", "Merit badges", "Every Scouting America merit badge, with its emblem (from scouting.org). Eagle-required badges are marked."),
+    ];
+}

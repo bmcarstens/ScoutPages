@@ -1,0 +1,400 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using ScoutPages.Api.Services;
+using ScoutPages.Core.Entities;
+using ScoutPages.Core.Enums;
+using ScoutPages.Core.Models;
+using ScoutPages.Infrastructure.Data;
+
+namespace ScoutPages.Api.Controllers;
+
+[Route("api/lookups")]
+public class LookupsController(AppDbContext db, Audit audit, SiteAssets assets, UnitCatalog catalog) : ApiControllerBase
+{
+    /// <summary>Public: needed by the registration form. Ranks, dens/patrols and positions are limited to the unit type.</summary>
+    [HttpGet]
+    public async Task<IActionResult> All()
+    {
+        var org = UnitType;
+        return Ok(new
+        {
+            unitType = org,
+            ranks = (await db.Ranks.AsNoTracking().Where(r => r.OrgType == org).OrderBy(r => r.Ordinal).Select(r => new { r.Id, r.Title, r.OrgType, r.Ordinal, r.IconVersion }).ToListAsync())
+                .Select(r => new { r.Id, r.Title, r.OrgType, r.Ordinal, iconUrl = ImageSniffer.IconUrl("ranks", r.Id, r.IconVersion) }),
+            swimClassifications = await db.SwimClassifications.AsNoTracking().OrderBy(r => r.Ordinal).Select(r => new { r.Id, r.Title, r.Ordinal }).ToListAsync(),
+            units = (await db.Units.AsNoTracking().Where(u => u.OrgType == org).OrderBy(u => u.Name).Select(u => new { u.Id, u.Name, u.OrgType, u.IconVersion }).ToListAsync())
+                .Select(u => new { u.Id, u.Name, u.OrgType, iconUrl = ImageSniffer.IconUrl("units", u.Id, u.IconVersion) }),
+            positions = (await db.Positions.AsNoTracking().Where(p => p.OrgType == org).OrderBy(p => p.Title).Select(p => new { p.Id, p.Title, p.OrgType, p.UserType, p.IconVersion }).ToListAsync())
+                .Select(p => new { p.Id, p.Title, p.OrgType, p.UserType, iconUrl = ImageSniffer.IconUrl("positions", p.Id, p.IconVersion) }),
+            eventPositions = (await db.EventPositionTypes.AsNoTracking().Where(p => p.OrgType == null || p.OrgType == org).OrderBy(p => p.Title)
+                    .Select(p => new { p.Id, p.Title, p.Builtin }).ToListAsync())
+                .Select(p => new { p.Id, p.Title, p.Builtin, canRemove = p.Builtin == null }),
+            roles = await db.Roles.AsNoTracking().OrderBy(r => r.Title).Select(r => new { r.Id, r.Title, r.UserTypes }).ToListAsync(),
+            awards = (await db.Awards.AsNoTracking().OrderBy(a => a.Title).Select(a => new { a.Id, a.Title, a.Description, a.IconVersion }).ToListAsync())
+                .Select(a => new { a.Id, a.Title, a.Description, iconUrl = ImageSniffer.IconUrl("awards", a.Id, a.IconVersion) }),
+        });
+    }
+
+    public record UnitRequest(string Name);
+
+    /// <summary>User Manager: adds a den or patrol (for the configured UNIT_TYPE).</summary>
+    [Authorize, HttpPost("units")]
+    public async Task<IActionResult> AddUnit([FromBody] UnitRequest req)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var u = new Unit { Name = req.Name.Trim(), OrgType = UnitType };
+        db.Units.Add(u);
+        await db.SaveChangesAsync();
+        return Ok(new { u.Id });
+    }
+
+    /// <summary>User Manager: removes a den or patrol.</summary>
+    [Authorize, HttpDelete("units/{id:int}")]
+    public async Task<IActionResult> RemoveUnit(int id)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var u = await db.Units.FindAsync(id);
+        if (u == null) return NotFound();
+        db.Units.Remove(u);
+        await db.SaveChangesAsync();
+        return NoContent();
+    }
+
+    public record EventPositionRequest(string Title);
+
+    /// <summary>User Manager or Event Manager: adds an event position. Added positions are titles only; built-in ones carry the permissions.</summary>
+    [Authorize, HttpPost("event-positions")]
+    public async Task<IActionResult> AddEventPosition([FromBody] EventPositionRequest req)
+    {
+        if (!Me.Has(SystemRoles.UserManager) && !Me.Has(SystemRoles.EventManager)) return Forbidden();
+        var title = req.Title?.Trim() ?? "";
+        if (title.Length is 0 or > 100) return Problem400("Enter a title of up to 100 characters.");
+        var org = UnitType;
+        if (await db.EventPositionTypes.AnyAsync(p => p.Title == title && (p.OrgType == null || p.OrgType == org)))
+            return Problem400($"There's already an event position called {title}.");
+        var p = new EventPositionType { Title = title };
+        db.EventPositionTypes.Add(p);
+        await db.SaveChangesAsync();
+        await audit.LogAsync("EventPositionTypeAdded", "EventPositionType", p.Id, title);
+        return Ok(new { p.Id });
+    }
+
+    /// <summary>
+    /// User Manager or Event Manager: removes an event position added on the Admin page. Built-in positions (Event Master,
+    /// Health Officer, Quartermaster, SPL, ASPL, Patrol Leader, Assistant Patrol Leader, Grubmaster) can't be removed.
+    /// Events that already used it keep showing it.
+    /// </summary>
+    [Authorize, HttpDelete("event-positions/{id:int}")]
+    public async Task<IActionResult> RemoveEventPosition(int id)
+    {
+        if (!Me.Has(SystemRoles.UserManager) && !Me.Has(SystemRoles.EventManager)) return Forbidden();
+        var p = await db.EventPositionTypes.FirstOrDefaultAsync(x => x.Id == id);
+        if (p == null) return NotFound();
+        if (p.Builtin != null) return Problem400($"{p.Title} is built in, so it can't be removed.");
+        db.EventPositionTypes.Remove(p);
+        await db.SaveChangesAsync();
+        await audit.LogAsync("EventPositionTypeRemoved", "EventPositionType", id, p.Title);
+        return NoContent();
+    }
+
+    public record PositionRequest(string Title, UserType UserType);
+
+    /// <summary>User Manager: adds a unit position (for the configured UNIT_TYPE).</summary>
+    [Authorize, HttpPost("positions")]
+    public async Task<IActionResult> AddPosition([FromBody] PositionRequest req)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var p = new Position { Title = req.Title.Trim(), OrgType = UnitType, UserType = req.UserType };
+        db.Positions.Add(p);
+        await db.SaveChangesAsync();
+        return Ok(new { p.Id });
+    }
+
+    /// <summary>User Manager: removes a unit position.</summary>
+    [Authorize, HttpDelete("positions/{id:int}")]
+    public async Task<IActionResult> RemovePosition(int id)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var p = await db.Positions.FindAsync(id);
+        if (p == null) return NotFound();
+        db.Positions.Remove(p);
+        await db.SaveChangesAsync();
+        return NoContent();
+    }
+
+    // ───────────── Icons / patches for ranks, awards and positions ─────────────
+
+    public const int MaxIconBytes = 256 * 1024;
+
+    private async Task<IHasIcon?> FindIconOwnerAsync(string kind, int id) => kind switch
+    {
+        "ranks" => await db.Ranks.FirstOrDefaultAsync(x => x.Id == id),
+        "awards" => await db.Awards.FirstOrDefaultAsync(x => x.Id == id),
+        "positions" => await db.Positions.FirstOrDefaultAsync(x => x.Id == id),
+        "units" => await db.Units.FirstOrDefaultAsync(x => x.Id == id),
+        _ => null,
+    };
+
+    /// <summary>Public: a rank, award, position, den/patrol or list item icon. The URL carries a version, so browsers cache it forever.</summary>
+    [HttpGet("{kind:regex(^(ranks|awards|positions|units|listitems)$)}/{id:int}/icon")]
+    public async Task<IActionResult> Icon(string kind, int id)
+    {
+        // Item ids are unique across units and icons are public, so this works without a unit (images can't send one).
+        var icon = await db.Icons.IgnoreQueryFilters([QueryFilters.Tenant]).AsNoTracking().FirstOrDefaultAsync(i => i.Kind == kind && i.ItemId == id);
+        if (icon == null || (icon.StoragePath == null && icon.Data == null)) return NotFound();
+        Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+        Response.Headers.XContentTypeOptions = "nosniff";
+        Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+        return icon.StoragePath != null ? File(await assets.OpenAsync(icon.StoragePath), icon.ContentType) : File(icon.Data!, icon.ContentType);
+    }
+
+    /// <summary>User Manager: sets the icon/patch for a rank, award, position or den/patrol (PNG, JPEG, GIF, WebP or SVG, up to 256 KB).</summary>
+    [Authorize, HttpPut("{kind:regex(^(ranks|awards|positions|units)$)}/{id:int}/icon"), RequestSizeLimit(MaxIconBytes + 64 * 1024)]
+    public async Task<IActionResult> SetIcon(string kind, int id, IFormFile file)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var owner = await FindIconOwnerAsync(kind, id);
+        if (owner == null) return NotFound();
+        if (file.Length == 0 || file.Length > MaxIconBytes) return Problem400("Icons must be images of 256 KB or less.");
+        using var ms = new MemoryStream();
+        await file.CopyToAsync(ms);
+        var bytes = ms.ToArray();
+        var type = ImageSniffer.Detect(bytes);
+        if (type == null) return Problem400("Use a PNG, JPEG, GIF, WebP or SVG image.");
+        await SaveIconAsync(kind, id, owner, bytes, type);
+        await audit.LogAsync("IconChanged", kind, id);
+        return Ok(new { iconUrl = ImageSniffer.IconUrl(kind, id, owner.IconVersion) });
+    }
+
+    private Task SaveIconAsync(string kind, int id, IHasIcon owner, byte[] bytes, string type) => assets.SaveIconAsync(db, kind, id, owner, bytes, type);
+
+    // ───────────── Positions: remove all, add the official positions ─────────────
+
+
+    /// <summary>
+    /// User Manager: removes every position for this unit type. Members keep the link, so a position that's added
+    /// again (same name) comes back for them.
+    /// </summary>
+    [Authorize, HttpDelete("positions")]
+    public async Task<IActionResult> RemoveAllPositions()
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var positions = await db.Positions.Where(p => p.OrgType == UnitType).ToListAsync();
+        db.Positions.RemoveRange(positions); // soft delete
+        await db.SaveChangesAsync();
+        await audit.LogAsync("PositionsRemoved", detail: $"{UnitType}: {positions.Count}");
+        return Ok(new { removed = positions.Count });
+    }
+
+    /// <summary>
+    /// User Manager: adds the official youth and adult positions for the unit's type (set=cub for a pack, set=scouts
+    /// for a troop) with their emblems from scoutshop.org. A position with the same name is reused (restored if it
+    /// was removed) and keeps an icon that was already uploaded.
+    /// </summary>
+    [Authorize, HttpPost("positions/defaults")]
+    public async Task<IActionResult> AddDefaultPositions([FromQuery] string set)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        if (!UnitCatalog.PositionSets.TryGetValue(set ?? "", out var ps)) return Problem400("Choose set=cub or set=scouts.");
+        if (ps.Org != UnitType) return Problem400($"{ps.Name} positions are for {UnitCatalog.Plural(ps.Org)}; this unit is a {UnitType.ToString().ToLowerInvariant()}.");
+        var r = await catalog.AddPositionsAsync(set!);
+        await audit.LogAsync("DefaultPositionsAdded", detail: $"{r.SetName}: added={r.Added} restored={r.Restored} icons={r.Icons}");
+        return Ok(new { added = r.Added, restored = r.Restored, icons = r.Icons, set = r.SetName, shown = true });
+    }
+
+    // ───────────── Awards: remove all, add the common awards ─────────────
+
+
+    /// <summary>User Manager: removes every award from the list. Members keep theirs, and get them back if the award is added again.</summary>
+    [Authorize, HttpDelete("awards")]
+    public async Task<IActionResult> RemoveAllAwards()
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var awards = await db.Awards.ToListAsync();
+        db.Awards.RemoveRange(awards); // soft delete
+        await db.SaveChangesAsync();
+        await audit.LogAsync("AwardsRemoved", detail: awards.Count.ToString());
+        return Ok(new { removed = awards.Count });
+    }
+
+    /// <summary>
+    /// User Manager: adds the common awards (Eagle Scout, NYLT, 50-Miler, Mile Swim…) with their emblems from
+    /// scoutshop.org. An award with the same name is reused (restored if it was removed) and keeps its icon.
+    /// </summary>
+    [Authorize, HttpPost("awards/defaults")]
+    public async Task<IActionResult> AddDefaultAwards()
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        if (UnitCatalog.CommonAwards(UnitType) == null)
+            return Problem400($"A {UnitType.ToString().ToLowerInvariant()} unit has no common awards; add its own instead.");
+        var r = await catalog.AddAwardsAsync(UnitType);
+        await audit.LogAsync("DefaultAwardsAdded", detail: $"added={r.Added} restored={r.Restored} icons={r.Icons}");
+        return Ok(new { added = r.Added, restored = r.Restored, icons = r.Icons });
+    }
+
+    public record RankRequest(string Title);
+
+    /// <summary>
+    /// User Manager: adds a rank of the unit's own (after its existing ones). A removed rank with the same name comes
+    /// back instead, so members who had it get it back.
+    /// </summary>
+    [Authorize, HttpPost("ranks")]
+    public async Task<IActionResult> AddRank([FromBody] RankRequest req)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var title = req.Title?.Trim() ?? "";
+        if (title.Length is < 1 or > 100) return Problem400("Give the rank a name (up to 100 characters).");
+        if (await db.Ranks.AnyAsync(r => r.OrgType == UnitType && r.Title == title)) return Problem400($"There's already a rank called {title}.");
+        var rank = await db.Ranks.IgnoreQueryFilters(QueryFilters.AllButTenant).FirstOrDefaultAsync(r => r.OrgType == UnitType && r.Title == title && r.IsDeleted);
+        var next = (await db.Ranks.Where(r => r.OrgType == UnitType).MaxAsync(r => (int?)r.Ordinal) ?? -1) + 1;
+        if (rank != null) { rank.IsDeleted = false; rank.DeletedAt = null; rank.Ordinal = next; }
+        else db.Ranks.Add(rank = new Rank { Title = title, OrgType = UnitType, Ordinal = next });
+        await db.SaveChangesAsync();
+        await audit.LogAsync("RankAdded", "Rank", rank.Id, title);
+        return Ok(new { rank.Id });
+    }
+
+    /// <summary>User Manager: removes one rank (hidden; members keep the link and get it back if it's added again).</summary>
+    [Authorize, HttpDelete("ranks/{id:int}")]
+    public async Task<IActionResult> RemoveRank(int id)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var rank = await db.Ranks.FirstOrDefaultAsync(r => r.Id == id && r.OrgType == UnitType);
+        if (rank == null) return NotFound();
+        db.Ranks.Remove(rank); // soft delete
+        await db.SaveChangesAsync();
+        await audit.LogAsync("RankRemoved", "Rank", id, rank.Title);
+        return NoContent();
+    }
+
+    /// <summary>
+    /// User Manager: removes every rank for the unit's type. Members and events keep the link, so a rank
+    /// that's added again (same name) comes back for them.
+    /// </summary>
+    [Authorize, HttpDelete("ranks")]
+    public async Task<IActionResult> RemoveAllRanks()
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var ranks = await db.Ranks.Where(r => r.OrgType == UnitType).ToListAsync();
+        db.Ranks.RemoveRange(ranks); // soft delete
+        await db.SaveChangesAsync();
+        await audit.LogAsync("RanksRemoved", detail: $"{UnitType}: {ranks.Count}");
+        return Ok(new { removed = ranks.Count });
+    }
+
+    /// <summary>
+    /// User Manager: adds the official ranks for the unit's type (set=cub for a pack, set=scouts for a troop) with
+    /// their emblems. A rank with the same name is reused (restored if it was removed) and keeps an icon that was
+    /// already uploaded.
+    /// </summary>
+    [Authorize, HttpPost("ranks/defaults")]
+    public async Task<IActionResult> AddDefaultRanks([FromQuery] string set)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        if (!UnitCatalog.RankSets.TryGetValue(set ?? "", out var rs)) return Problem400("Choose set=cub or set=scouts.");
+        if (rs.Org != UnitType) return Problem400($"{rs.Name} ranks are for {UnitCatalog.Plural(rs.Org)}; this unit is a {UnitType.ToString().ToLowerInvariant()}.");
+        var r = await catalog.AddRanksAsync(set!);
+        await audit.LogAsync("DefaultRanksAdded", detail: $"{r.SetName}: added={r.Added} restored={r.Restored} icons={r.Icons}");
+        return Ok(new { added = r.Added, restored = r.Restored, icons = r.Icons, set = r.SetName, shown = true });
+    }
+
+    /// <summary>User Manager: removes the icon from a rank, award, position or den/patrol.</summary>
+    [Authorize, HttpDelete("{kind:regex(^(ranks|awards|positions|units)$)}/{id:int}/icon")]
+    public async Task<IActionResult> RemoveIcon(string kind, int id)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var owner = await FindIconOwnerAsync(kind, id);
+        if (owner == null) return NotFound();
+        var icon = await db.Icons.FirstOrDefaultAsync(i => i.Kind == kind && i.ItemId == id);
+        if (icon != null) db.Icons.Remove(icon);
+        owner.IconVersion = null;
+        await db.SaveChangesAsync();
+        await assets.DeleteQuietlyAsync(icon?.StoragePath);
+        await audit.LogAsync("IconRemoved", kind, id);
+        return NoContent();
+    }
+
+    public record AwardRequest(string Title, string? Description);
+
+    /// <summary>User Manager: adds an award to the catalog.</summary>
+    [Authorize, HttpPost("awards")]
+    public async Task<IActionResult> AddAward([FromBody] AwardRequest req)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        if (string.IsNullOrWhiteSpace(req.Title)) return Problem400("Award title is required.");
+        var a = new Award { Title = req.Title.Trim(), Description = string.IsNullOrWhiteSpace(req.Description) ? null : req.Description.Trim() };
+        db.Awards.Add(a);
+        await db.SaveChangesAsync();
+        return Ok(new { a.Id });
+    }
+
+    /// <summary>User Manager: removes an award from the catalog. Members who hold it keep it on their profile history.</summary>
+    [Authorize, HttpDelete("awards/{id:int}")]
+    public async Task<IActionResult> RemoveAward(int id)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var a = await db.Awards.FindAsync(id);
+        if (a == null) return NotFound();
+        db.Awards.Remove(a); // soft delete
+        await db.SaveChangesAsync();
+        return NoContent();
+    }
+
+    public record RoleUserTypesRequest(UserType UserTypes);
+
+    /// <summary>User Managers set which member types a role applies to. Only a System Manager can change System Manager.</summary>
+    [Authorize, HttpPut("roles/{id:int}")]
+    public async Task<IActionResult> SetRoleUserTypes(int id, [FromBody] RoleUserTypesRequest req)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var role = await db.Roles.FindAsync(id);
+        if (role == null) return NotFound();
+        if (role.Title == SystemRoles.SystemManager && !Me.Has(SystemRoles.SystemManager)) return Forbidden("Only a System Manager can change the System Manager role.");
+        var all = UserType.Scout | UserType.UnitAdult | UserType.RegisteredLeader | UserType.ExternalRegisteredLeader | UserType.ExternalAdult;
+        if ((req.UserTypes & all) == UserType.None) return Problem400("Choose at least one member type.");
+        role.UserTypes = req.UserTypes & all;
+        await db.SaveChangesAsync();
+        await audit.LogAsync("RoleUserTypesChanged", "Role", id, role.UserTypes.ToString());
+        return NoContent();
+    }
+}
+
+/// <summary>Anonymous access to public events and posts (for the public home page).</summary>
+[Route("api/public")]
+public class PublicController(AppDbContext db) : ApiControllerBase
+{
+    /// <summary>Public: upcoming public events.</summary>
+    [HttpGet("events")]
+    public async Task<IActionResult> Events()
+    {
+        // Listed until 6 hours after they end, like the members' list.
+        var now = DateTime.UtcNow; var cutoff = now - EventsController.UpcomingGrace;
+        return Ok(await db.Events.AsNoTracking().Where(e => e.IsPublic && e.IsPublished && (e.ShowOn == null || e.ShowOn <= now)
+                && e.EndDateTime >= cutoff).OrderBy(e => e.StartDateTime)
+            .Select(e => new
+            {
+                e.Id, e.Title, e.Description, e.Location, e.StartDateTime, e.EndDateTime,
+                focusDocumentId = e.Documents.Any(d => d.DocumentId == e.FocusDocumentId
+                    && (d.Document.IsPublic || (d.Document.Visibility & DocumentVisibility.Public) != 0)) ? e.FocusDocumentId : null,
+            }).Take(50).ToListAsync());
+    }
+
+    /// <summary>Public: recent public posts with their public attachments (pages are separate: see PagesController).</summary>
+    [HttpGet("posts")]
+    public async Task<IActionResult> Posts()
+    {
+        var now = DateTime.UtcNow;
+        return Ok(await db.Posts.AsNoTracking().Where(p => p.IsPublic && p.IsPublished && !p.IsPage
+                && (p.ShowOn == null || p.ShowOn <= now) && (p.HideAfter == null || p.HideAfter > now))
+            .OrderByDescending(p => p.CreatedAt)
+            .Select(p => new
+            {
+                p.Id, p.Title, p.Description, p.CreatedAt,
+                focusDocumentId = p.Documents.Any(d => d.DocumentId == p.FocusDocumentId
+                    && (d.Document.IsPublic || (d.Document.Visibility & DocumentVisibility.Public) != 0)) ? p.FocusDocumentId : null,
+                documents = p.Documents.Where(d => d.Document.IsPublic || (d.Document.Visibility & DocumentVisibility.Public) != 0)
+                    .Select(d => new { d.Document.Id, d.Document.Title, d.Document.FileName, d.Document.ContentType })
+            }).Take(20).ToListAsync());
+    }
+}

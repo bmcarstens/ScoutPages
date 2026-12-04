@@ -1,0 +1,100 @@
+import { Component, inject, input, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { Router, RouterLink } from '@angular/router';
+import { Api, errorText } from '../core/api';
+import { userTypeOptions } from '../core/enums';
+import { MarkdownEditor } from '../shared/markdown';
+import { DocumentPicker } from '../shared/document-picker';
+import { QuestionEditor } from '../shared/question-editor';
+import { flip, hasFlag } from '../core/enums';
+import { toIso, toLocal } from '../core/schedule';
+
+@Component({
+  imports: [FormsModule, RouterLink, MarkdownEditor, DocumentPicker, QuestionEditor],
+  template: `
+  <h1>{{ id() ? (m.isPage ? 'Edit page' : 'Edit post') : (m.isPage ? 'New page' : 'New post') }}</h1>
+  @if (err()) { <div class="error">{{ err() }}</div> }
+  <form class="card" (ngSubmit)="save()">
+    <label>Title * <input name="t" [(ngModel)]="m.title" required></label>
+    <label>Description</label>
+    <app-markdown-editor name="d" [(value)]="m.description" minHeight="200px" />
+    <div><span class="muted small">Audience (none checked = everyone):</span>
+      @for (o of types; track o.value) { <label class="check" style="display:inline-flex;margin-right:1rem"><input type="checkbox" [checked]="hasFlag(m.audience, o.value)" (change)="m.audience = flip(m.audience, o.value)">{{ o.label }}</label> }
+    </div>
+    <label class="check"><input type="checkbox" name="pub" [(ngModel)]="m.isPublic">Public (visible without signing in)</label>
+    <label class="check"><input type="checkbox" name="pg" [(ngModel)]="m.isPage">Show as a page (not in the list of posts)</label>
+    @if (m.isPage) {
+      <label>Page address <span class="row" style="align-items:center;gap:.3rem;margin:0"><span class="muted" style="flex:0 0 auto">/pages/</span>
+        <input name="ps" [(ngModel)]="m.pageSlug" maxlength="80" pattern="[a-z0-9-]*" placeholder="about-us"></span></label>
+      <p class="small muted" style="margin-top:-.4rem">Lowercase letters, digits and hyphens. Leave it blank to show the page at the top of the home
+        page, above events and posts.</p>
+    }
+    <div class="row">
+      <label>Show on (blank = when published) <input type="datetime-local" name="so" [(ngModel)]="m.showOnLocal"></label>
+      <label>Hide after (blank = never) <input type="datetime-local" name="ha" [(ngModel)]="m.hideAfterLocal"></label>
+    </div>
+    <p class="small muted" style="margin-top:-.4rem">Once published, it's hidden from members and visitors before "show on" and after "hide after";
+      Content Writers still see it, marked. The audience email waits for "show on".</p>
+    <label class="check"><input type="checkbox" name="rr" [(ngModel)]="m.readRsvpRequired">Members must confirm they've read it</label>
+    @if (!m.publishedAt) { <label class="check"><input type="checkbox" name="n" [(ngModel)]="m.notify">Email the audience when it's published</label> }
+    @if (ready()) {
+      <app-question-editor [questions]="m.questions" intro="Optional. Members answer on the post; answering confirms they've read it (instead of the &quot;I have read this&quot; button)." />
+    }
+    <h2>Documents</h2>
+    <app-document-picker [(ids)]="m.documentIds" [(focusId)]="m.focusDocumentId" [known]="known()" kind="post" />
+    @if (m.isPublic) { <p class="small muted">On a public post, all attachments are made public when you save.</p> }
+    <div class="actions">
+      @if (m.isPublished) {
+        <button type="submit">Save</button>
+        <button type="button" class="secondary" (click)="saveAs(false)" title="Hide it again from members">Unpublish (back to draft)</button>
+      } @else {
+        <button type="button" (click)="saveAs(true)">Publish</button>
+        <button type="submit" class="secondary">Save draft</button>
+      }
+      <a [routerLink]="['/posts']" [queryParams]="m.isPage ? { tab: 'pages' } : {}">Cancel</a>
+    </div>
+    @if (!m.isPublished) { <p class="small muted">Drafts are only visible to Content Writers.</p> }
+    @if (id()) { <button type="button" class="danger" style="float:right" (click)="remove()">Delete</button> }
+  </form>`,
+})
+export class PostEditPage {
+  hasFlag = hasFlag; flip = flip;
+  private api = inject(Api);
+  private router = inject(Router);
+  id = input<string>();
+  /** ?page=1: a new page (from the Pages tab). */
+  page = input<string>();
+  /** The post's current attachments, so the picker can name them. */
+  known = signal<any[]>([]);
+  err = signal('');
+  types = userTypeOptions;
+  /** New posts start as drafts. */
+  m: any = { title: '', description: '', audience: 0, isPublic: false, readRsvpRequired: false, notify: false, documentIds: [], focusDocumentId: null,
+    isPublished: false, questions: [], isPage: false, pageSlug: '', showOnLocal: '', hideAfterLocal: '' };
+  /** False while an existing post loads (the question editor starts from its questions). */
+  ready = signal(false);
+  async ngOnInit() {
+    if (this.id()) {
+      const p = await this.api.get(`/api/posts/${this.id()}`);
+      this.m = { ...p, pageSlug: p.pageSlug ?? '', showOnLocal: toLocal(p.showOn), hideAfterLocal: toLocal(p.hideAfter), notify: false, documentIds: p.documents.map((d: any) => d.id),
+        questions: p.questions.map((q: any) => ({ ...q, options: q.options.map((o: any) => ({ ...o })) })) };
+      this.known.set(p.documents);
+    }
+    else if (this.page()) this.m.isPage = true;
+    this.ready.set(true);
+  }
+  private body() {
+    const m = this.m;
+    return { ...m, showOn: toIso(m.showOnLocal), hideAfter: toIso(m.hideAfterLocal), pageSlug: m.isPage ? (m.pageSlug ?? '').trim().toLowerCase() || null : null, questions: m.questions.map((q: any) => ({ id: q.id ?? null, text: q.text, type: q.type, isRequired: q.isRequired,
+      choiceCount: +q.choiceCount || 0, listId: q.type !== 1 ? q.listId ?? null : null, forUserTypes: q.forUserTypes ?? 0,
+      options: q.options.map((o: any) => ({ id: o.id ?? null, text: o.text })) })) };
+  }
+  saveAs(published: boolean) { this.m.isPublished = published; this.save(); }
+  async save() {
+    try {
+      if (this.id()) { await this.api.put(`/api/posts/${this.id()}`, this.body()); this.router.navigate(['/posts', this.id()]); }
+      else { const r = await this.api.post('/api/posts', this.body()); this.router.navigate(['/posts', r.id]); }
+    } catch (e) { this.err.set(errorText(e)); }
+  }
+  async remove() { if (confirm('Delete this post?')) { await this.api.delete(`/api/posts/${this.id()}`); this.router.navigateByUrl('/posts'); } }
+}

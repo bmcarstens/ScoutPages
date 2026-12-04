@@ -1,0 +1,176 @@
+import { Component, computed, inject, input, signal, viewChild } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { Router, RouterLink } from '@angular/router';
+import { Api, errorText } from '../core/api';
+import { BrandingService } from '../core/branding';
+import { LookupService } from '../core/lookups';
+import { MarkdownEditor } from '../shared/markdown';
+import { DocumentPicker } from '../shared/document-picker';
+import { QuestionEditor } from '../shared/question-editor';
+import { IconSelect, iconOptions } from '../shared/icon-select';
+import { entries, questionTypeLabels, userTypeOptions } from '../core/enums';
+import { flip, hasFlag } from '../core/enums';
+
+import { toIso, toLocal } from '../core/schedule';
+
+@Component({
+  imports: [FormsModule, RouterLink, MarkdownEditor, DocumentPicker, QuestionEditor, IconSelect],
+  template: `
+  <h1>{{ id() ? 'Edit event' : 'New event' }}</h1>
+  @if (err()) { <div class="error">{{ err() }}</div> }
+  @if (m(); as m) {
+  <form (ngSubmit)="save()">
+    <div class="card">
+      <label>Title * <input name="t" [(ngModel)]="m.title" required></label>
+      <label>Description</label>
+      <app-markdown-editor name="d" [(value)]="m.description" />
+      <div class="row">
+        <label>Location <input name="loc" [(ngModel)]="m.location"></label>
+        <label>Starts * <input type="datetime-local" name="s" [ngModel]="m.start" (ngModelChange)="startChanged($event)" required></label>
+        <label>Ends * <input type="datetime-local" name="e" [(ngModel)]="m.end" required></label>
+        <label>RSVP by (blank = until it ends) <input type="datetime-local" name="rb" [(ngModel)]="m.rsvpBy"></label>
+        <label title="A published event stays hidden from members and visitors until then">Show on (blank = when published)
+          <input type="datetime-local" name="so" [(ngModel)]="m.showOn"></label>
+      </div>
+      <div class="row">
+        <label>Minimum age <input type="number" name="ma" [(ngModel)]="m.minAge" min="0"></label>
+        <label>Minimum rank
+          <app-icon-select name="mr" [(ngModel)]="m.minRankId" [options]="rankOptions()" placeholder="None" ariaLabel="Minimum rank" /></label>
+        <label>Swim classification
+          <select name="sc" [(ngModel)]="m.swimClassificationId"><option [ngValue]="null">None</option>
+            @for (r of lookups.data().swimClassifications; track r.id) { <option [ngValue]="r.id">{{ r.title }}</option> }
+          </select></label>
+        <label>Drivers needed <input type="number" name="dn" [(ngModel)]="m.driversNeeded" min="0"></label>
+      </div>
+      <div><span class="muted small">Who should RSVP:</span>
+        @for (o of types; track o.value) { <label class="check" style="display:inline-flex;margin-right:1rem"><input type="checkbox" [checked]="hasFlag(m.rsvpUserTypes, o.value)" (change)="m.rsvpUserTypes = flip(m.rsvpUserTypes, o.value)">{{ o.label }}</label> }
+      </div>
+      <div><span class="muted small">Dens / patrols (none = everyone):</span>
+        @for (u of lookups.data().units; track u.id) { <label class="check" style="display:inline-flex;margin-right:1rem"><input type="checkbox" [checked]="m.unitIds.includes(u.id)" (change)="toggleUnit(u.id)">{{ u.name }}</label> }
+      </div>
+      <label class="check"><input type="checkbox" name="pub" [(ngModel)]="m.isPublic">Public (shown on the public home page)</label>
+      <label class="check"><input type="checkbox" name="att" [(ngModel)]="m.attendanceEnabled">Take attendance (Event Managers and the Event Master mark who's there)</label>
+      @if (m.attendanceEnabled) {
+        <label class="check" style="margin-left:1.6rem"><input type="checkbox" name="sci" [(ngModel)]="m.selfCheckIn">Members can check themselves in
+          (on the event page or with its QR code, from 2 hours before it starts)</label>
+      }
+      @if (brand.equipmentEnabled()) {
+        <label class="check"><input type="checkbox" name="eq" [(ngModel)]="m.equipmentRequired">Equipment required (the outing needs unit gear such as tents or stoves)</label>
+      }
+    </div>
+
+    <div class="card">
+      <div class="between"><h2 style="margin:0">Costs</h2><button type="button" class="small secondary" (click)="m.costs.push({ label: '', amount: 0, appliesUntil: '', appliesToUserTypes: 0 })">+ Price tier</button></div>
+      <p class="muted small">The price that applies is based on the date the member first RSVPs "Yes". Leave "RSVP by" blank for the final price.</p>
+      @for (c of m.costs; track $index) {
+        <div class="row">
+          <label>Label <input [name]="'cl' + $index" [(ngModel)]="c.label" placeholder="Early bird"></label>
+          <label>Amount <input type="number" step="0.01" [name]="'ca' + $index" [(ngModel)]="c.amount"></label>
+          <label>If RSVP'd by <input type="datetime-local" [name]="'cu' + $index" [(ngModel)]="c.appliesUntil"></label>
+          <label>Applies to
+            <select [name]="'ct' + $index" [(ngModel)]="c.appliesToUserTypes"><option [ngValue]="0">Everyone</option>
+              @for (o of types; track o.value) { <option [ngValue]="o.value">{{ o.label }}</option> }
+            </select></label>
+          <button type="button" class="small danger" style="flex:0 0 auto" (click)="m.costs.splice($index, 1)">Remove</button>
+        </div>
+      }
+    </div>
+
+    <app-question-editor [questions]="m.questions" [showCosts]="true" />
+
+    <div class="card">
+      <h2 style="margin-top:0">Documents</h2>
+      <app-document-picker [(ids)]="m.documentIds" [(focusId)]="m.focusDocumentId" [known]="known()" kind="event" />
+    </div>
+
+    @if (m.isPublished) {
+      <button type="submit" [disabled]="busy()">Save event</button>
+      <button type="button" class="secondary" [disabled]="busy()" (click)="saveAs(false)" title="Hide it again from members">Unpublish (back to draft)</button>
+    } @else {
+      <button type="button" [disabled]="busy()" (click)="saveAs(true)">Publish</button>
+      <button type="submit" class="secondary" [disabled]="busy()">Save draft</button>
+    }
+    @if (!m.isPublished) { <p class="small muted">Drafts are only visible to Event Managers and Content Writers.</p> }
+
+    <a [routerLink]="id() ? ['/events', id()] : ['/events']" style="margin-left:1rem">Cancel</a>
+    @if (id()) { <button type="button" class="danger" style="float:right" (click)="remove()">Delete event</button> }
+  </form>
+  }`,
+})
+export class EventEditPage {
+  brand = inject(BrandingService);
+  hasFlag = hasFlag; flip = flip;
+  private api = inject(Api);
+  private router = inject(Router);
+  lookups = inject(LookupService);
+  id = input<string>();
+  m = signal<any>(null);
+  /** The event's current attachments, so the picker can name them. */
+  known = signal<any[]>([]);
+  err = signal(''); busy = signal(false);
+  types = userTypeOptions;
+  rankOptions = computed(() => iconOptions(this.lookups.data().ranks));
+
+  async ngOnInit() {
+    this.lookups.load();
+    if (!this.id()) {
+      this.m.set({ title: '', description: '', location: '', start: '', end: '', rsvpBy: '', minAge: null, minRankId: null, swimClassificationId: null,
+        driversNeeded: 0, rsvpUserTypes: 5, unitIds: [], isPublic: false, costs: [], questions: [], documentIds: [], focusDocumentId: null, isPublished: false,
+        equipmentRequired: false, showOn: '', attendanceEnabled: false, selfCheckIn: false });
+      return;
+    }
+    const e = await this.api.get(`/api/events/${this.id()}`);
+    this.known.set(e.documents);
+    this.m.set({
+      title: e.title, description: e.description, location: e.location, start: toLocal(e.startDateTime), end: toLocal(e.endDateTime),
+      rsvpBy: toLocal(e.rsvpBy), showOn: toLocal(e.showOn), minAge: e.minAge, minRankId: e.minRankId, swimClassificationId: e.swimClassificationId,
+      driversNeeded: e.driversNeeded, equipmentRequired: e.equipmentRequired, attendanceEnabled: !!e.attendanceEnabled, selfCheckIn: !!e.selfCheckIn, rsvpUserTypes: e.rsvpUserTypes, unitIds: e.units.map((u: any) => u.unitId), isPublic: e.isPublic,
+      costs: e.costs.map((c: any) => ({ ...c, appliesUntil: toLocal(c.appliesUntil) })),
+      questions: e.questions.map((q: any) => ({ ...q, options: q.options.map((o: any) => ({ ...o })) })),
+      documentIds: e.documents.map((d: any) => d.id), focusDocumentId: e.focusDocumentId ?? null, isPublished: e.isPublished !== false
+    });
+
+  }
+
+  /**
+   * Moving the start moves the end and the RSVP-by date by the same amount, so the event keeps its length. Wall-clock
+   * arithmetic (the inputs read as UTC), so a daylight-saving change in between doesn't shift the times by an hour.
+   */
+  startChanged(value: string) {
+    const m = this.m();
+    const clock = (local: string) => (local ? Date.parse(local + 'Z') : NaN);
+    const delta = clock(value) - clock(m.start);
+    m.start = value;
+    if (isNaN(delta) || delta === 0) return;
+    const shift = (local: string) => (local ? new Date(clock(local) + delta).toISOString().slice(0, 16) : local);
+    m.end = shift(m.end); m.rsvpBy = shift(m.rsvpBy);
+  }
+
+  toggleUnit(id: number) { const m = this.m(); m.unitIds = m.unitIds.includes(id) ? m.unitIds.filter((x: number) => x !== id) : [...m.unitIds, id]; }
+  saveAs(published: boolean) { this.m().isPublished = published; this.save(); }
+
+  async save() {
+    const m = this.m();
+    this.busy.set(true); this.err.set('');
+    const body = {
+      title: m.title, description: m.description, location: m.location, startDateTime: toIso(m.start), endDateTime: toIso(m.end),
+      rsvpBy: toIso(m.rsvpBy), showOn: toIso(m.showOn), minAge: m.minAge || null, minRankId: m.minRankId, swimClassificationId: m.swimClassificationId,
+      driversNeeded: m.driversNeeded || 0, equipmentRequired: !!m.equipmentRequired,
+      attendanceEnabled: !!m.attendanceEnabled, selfCheckIn: !!m.attendanceEnabled && !!m.selfCheckIn, rsvpUserTypes: m.rsvpUserTypes, isPublic: m.isPublic, unitIds: m.unitIds, documentIds: m.documentIds, focusDocumentId: m.focusDocumentId, isPublished: m.isPublished,
+      costs: m.costs.map((c: any) => ({ id: c.id ?? null, label: c.label, amount: +c.amount || 0, appliesUntil: toIso(c.appliesUntil), appliesToUserTypes: c.appliesToUserTypes || 0 })),
+      questions: m.questions.map((q: any) => ({ id: q.id ?? null, text: q.text, type: q.type, isRequired: q.isRequired, yesCost: +q.yesCost || 0,
+        choiceCount: +q.choiceCount || 0, listId: q.type !== 1 ? q.listId ?? null : null, forUserTypes: q.forUserTypes ?? 0, options: q.options.map((o: any) => ({ id: o.id ?? null, text: o.text, additionalCost: +o.additionalCost || 0 })) }))
+    };
+    try {
+      if (this.id()) { await this.api.put(`/api/events/${this.id()}`, body); this.router.navigate(['/events', this.id()]); }
+      else { const r = await this.api.post('/api/events', body); this.router.navigate(['/events', r.id]); }
+    } catch (e) { this.err.set(errorText(e)); }
+    finally { this.busy.set(false); }
+  }
+
+  async remove() {
+    if (!confirm('Delete this event? It will be hidden (records are kept).')) return;
+    await this.api.delete(`/api/events/${this.id()}`);
+    this.router.navigateByUrl('/events');
+  }
+}

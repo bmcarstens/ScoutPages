@@ -1,0 +1,111 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using ScoutPages.Core.Entities;
+using ScoutPages.Core.Enums;
+using ScoutPages.Infrastructure.Data;
+
+namespace ScoutPages.Api.Services;
+
+/// <summary>Site title, colors and logo chosen by a System Manager. Stored in SiteSettings, so a site reset keeps them.</summary>
+public record Branding(string SiteName, string? CustomSiteName, IReadOnlyDictionary<string, string> Colors, string? LogoVersion, string? LogoContentType,
+    bool MessagingEnabled = true, bool EquipmentEnabled = true, UserType MessagingUserTypes = BrandingStore.AllMemberTypes)
+{
+    /// <summary>Whether a member of this type can use Messaging (members without a type always can).</summary>
+    public bool MessagingFor(UserType type) => MessagingEnabled && (type == UserType.None || (MessagingUserTypes & type) != 0);
+}
+
+/// <summary>
+/// Keeps each unit's branding in memory so emails and pages can use the site title without a query. Reloaded at
+/// startup, after every change, and whenever the public branding endpoint is read.
+/// </summary>
+public class BrandingStore(IServiceScopeFactory scopes, IHttpContextAccessor http, OrgDirectory orgs)
+{
+    public const string SiteNameKey = "Branding.SiteName";
+    public const string ColorsKey = "Branding.Colors";
+    /// <summary>"false" turns the feature off; missing means on.</summary>
+    public const string MessagingKey = "Features.Messaging";
+    public const string EquipmentKey = "Features.Equipment";
+    /// <summary>
+    /// The member types that can use Messaging (UserType flags). Missing means the default for the unit's type: everyone
+    /// in a troop; everyone but Scouts in a pack (Cub Scouts are young for chat).
+    /// </summary>
+    public const string MessagingTypesKey = "Features.MessagingUserTypes";
+    public const UserType AllMemberTypes = UserType.Scout | UserType.UnitAdult | UserType.RegisteredLeader
+                                           | UserType.ExternalRegisteredLeader | UserType.ExternalAdult;
+    public static UserType DefaultMessagingTypes(OrgType unitType) => unitType == OrgType.Pack ? AllMemberTypes & ~UserType.Scout : AllMemberTypes;
+
+    /// <summary>A new pack's colors: Cub Scout blue and gold (only colors that differ from the site defaults).</summary>
+    public static readonly IReadOnlyDictionary<string, string> PackColors = new Dictionary<string, string>
+    {
+        ["headerBackground"] = "#003f87", ["headerText"] = "#fcc419", ["button"] = "#003f87", ["background"] = "#fdf7e3",
+        ["text"] = "#1c2633", ["mutedText"] = "#5b6577", ["link"] = "#0b5cad", ["border"] = "#e6d9a8",
+    };
+
+    /** The System Admin unit's colors: burgundy. */
+    public static readonly IReadOnlyDictionary<string, string> AdminColors = new Dictionary<string, string>
+    {
+        ["headerBackground"] = "#6d1a36", ["button"] = "#7b1e3c", ["background"] = "#f7f1f2", ["text"] = "#2a1a1f",
+        ["mutedText"] = "#6e5d63", ["link"] = "#8c2343", ["border"] = "#e0d0d5",
+    };
+
+    /// <summary>
+    /// A new unit's colors (the web app's "Default colors" matches): burgundy for the System Admin unit, blue and gold
+    /// for a pack; null keeps the site's green.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string>? DefaultColors(OrgType unitType, bool systemAdmin = false) =>
+        systemAdmin || unitType == OrgType.Admin ? AdminColors : unitType == OrgType.Pack ? PackColors : null;
+    /// <summary>Path of the logo in the storage location (see SiteAssets).</summary>
+    public const string LogoPathKey = "Branding.LogoPath";
+    /// <summary>Earlier versions kept the logo itself here (base64); moved to storage at startup.</summary>
+    public const string LegacyLogoKey = "Branding.Logo";
+    public const string LogoTypeKey = "Branding.LogoType";
+    public const string LogoVersionKey = "Branding.LogoVersion";
+
+    /// <summary>Colors a System Manager can set. The web app maps each to a CSS variable.</summary>
+    public static readonly string[] ColorKeys =
+        ["headerBackground", "headerText", "background", "card", "text", "mutedText", "link", "button", "buttonText", "border"];
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, Branding> cache = new();
+
+    private int? CurrentOrgId() => http.HttpContext?.RequestServices.GetService<TenantContext>()?.OrganizationId;
+
+    /// <summary>The current unit's branding (the unit of this request).</summary>
+    public Branding Current => For(CurrentOrgId());
+
+    /// <summary>A unit's branding; its name until anything is customized.</summary>
+    public Branding For(int? orgId) =>
+        orgId is int id && cache.TryGetValue(id, out var b) ? b
+            : new Branding(orgs.ById(orgId ?? 0)?.Name ?? "ScoutPages", null, new Dictionary<string, string>(), null, null);
+
+    /// <summary>Reads a unit's branding again (the current unit when none is given).</summary>
+    public async Task<Branding> ReloadAsync(int? orgId = null, CancellationToken ct = default)
+    {
+        if ((orgId ?? CurrentOrgId()) is not int id || orgs.ById(id) is not { } org) return For(null);
+        using var scope = scopes.CreateScope();
+        scope.ServiceProvider.GetRequiredService<TenantContext>().Set(org);
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var keys = new[] { SiteNameKey, ColorsKey, LogoTypeKey, LogoVersionKey, MessagingKey, EquipmentKey, MessagingTypesKey };
+        var rows = await db.SiteSettings.AsNoTracking().Where(s => keys.Contains(s.Key)).ToDictionaryAsync(s => s.Key, s => s.Value, ct);
+        var custom = rows.GetValueOrDefault(SiteNameKey);
+        Dictionary<string, string> colors;
+        try { colors = JsonSerializer.Deserialize<Dictionary<string, string>>(rows.GetValueOrDefault(ColorsKey) ?? "{}") ?? new(); }
+        catch (JsonException) { colors = new(); }
+        var branding = new Branding(string.IsNullOrWhiteSpace(custom) ? org.Name : custom, custom, colors,
+            rows.GetValueOrDefault(LogoVersionKey), rows.GetValueOrDefault(LogoTypeKey),
+            MessagingEnabled: rows.GetValueOrDefault(MessagingKey) != "false",
+            EquipmentEnabled: rows.GetValueOrDefault(EquipmentKey) != "false",
+            MessagingUserTypes: int.TryParse(rows.GetValueOrDefault(MessagingTypesKey), out var types)
+                ? (UserType)types & AllMemberTypes : DefaultMessagingTypes(org.UnitType));
+        cache[id] = branding;
+        return branding;
+    }
+
+    /// <summary>Sets (or with null, removes) a SiteSettings row. The caller saves.</summary>
+    public static async Task SetAsync(AppDbContext db, string key, string? value)
+    {
+        var row = await db.SiteSettings.FirstOrDefaultAsync(s => s.Key == key);
+        if (value == null) { if (row != null) db.SiteSettings.Remove(row); return; }
+        if (row == null) db.SiteSettings.Add(new SiteSetting { Key = key, Value = value });
+        else row.Value = value;
+    }
+}

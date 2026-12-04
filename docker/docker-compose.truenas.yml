@@ -1,0 +1,54 @@
+# ScoutPages on TrueNAS SCALE (24.10 "Electric Eel" or later): Apps → Discover Apps → ⋮ → Install via YAML.
+# Full guide: docs/TRUENAS.md
+#
+# Before installing, replace:
+#   OWNER                 your GitHub user or organization (lowercase), where GitHub Actions publishes the image
+#   /mnt/tank/apps/...    your pool and dataset (create db, storage and keys folders in it, owned by apps 568:568)
+#   every value marked CHANGE
+# Keep the secrets (STORAGE_ENCRYPTION_KEY, JWT_SECRET, passwords) in a password manager too: without the encryption
+# key, stored documents can't be read.
+
+services:
+  scoutpages:
+    image: ghcr.io/OWNER/scoutpages:latest   # or a version tag, e.g. :1.2.0 (recommended once you're set up)
+    pull_policy: always                      # redeploying the app fetches the newest image for the tag
+    user: "568:568"                          # TrueNAS "apps" user, so files on the dataset belong to it
+    ports:
+      - "30080:8080"                         # http://<truenas-ip>:30080 (point your reverse proxy here)
+    volumes:
+      - /mnt/tank/apps/scoutpages/db:/data/db
+      - /mnt/tank/apps/scoutpages/storage:/data/storage
+      - /mnt/tank/apps/scoutpages/keys:/data/keys
+    environment:
+      # ─── Site ───
+      SITE_NAME: "Troop 123"                          # CHANGE
+      DEPLOYMENT_MODE: "single"                       # single | multi (many units on one site)
+      UNIT_TYPE: "troop"                              # troop | pack | custom (single-unit sites, first start only)
+      PUBLIC_URL: "https://scouts.example.org"        # CHANGE: the address people use (https, through your proxy)
+      MAX_UPLOAD_MB: "50"
+      TZ: "America/Chicago"                           # CHANGE: server time zone (logs)
+      # ─── Database (SQLite on the dataset) ───
+      DATABASE_PROVIDER: "sqlite"
+      DATABASE_CONNECTION_STRING: "Data Source=/data/db/scoutpages.db"
+      # ─── Documents ───
+      STORAGE_PROVIDER: "local"
+      STORAGE_LOCAL_PATH: "/data/storage"
+      STORAGE_ENCRYPTION_KEY: ""                      # CHANGE: openssl rand -base64 32 (blank = documents and health forms
+                                                      # are stored UNENCRYPTED; never change it once documents exist)
+      # ─── Sign-in ───
+      JWT_SECRET: ""                                  # blank: generated once and kept in /data/keys
+      AUTH_ALLOW_LOCAL_LOGIN: "true"
+      # AUTH_GOOGLE_CLIENT_ID: ""
+      # AUTH_GOOGLE_CLIENT_SECRET: ""
+      # AUTH_MICROSOFT_CLIENT_ID: ""
+      # AUTH_MICROSOFT_CLIENT_SECRET: ""
+      # ─── Email (SMTP shown; see .env.example for SendGrid / Mailgun) ───
+      EMAIL_PROVIDER: "none"                          # CHANGE to smtp to send email
+      EMAIL_FROM: "noreply@example.org"
+      EMAIL_FROM_NAME: "Troop 123"
+      # SMTP_HOST: "smtp.example.org"
+      # SMTP_PORT: "587"
+      # SMTP_SECURITY: "starttls"
+      # SMTP_USERNAME: ""
+      # SMTP_PASSWORD: ""
+    restart: unless-stopped

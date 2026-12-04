@@ -1,0 +1,48 @@
+# Build and run from source (any Docker host). From the repository root:
+#   cp .env.example .env    # then edit (at least PUBLIC_URL and STORAGE_ENCRYPTION_KEY)
+#   docker compose -f docker/docker-compose.yml --env-file .env up -d --build
+#
+# To run the published image instead of building, replace "build:" with
+#   image: ghcr.io/<github-owner>/scoutpages:latest
+# TrueNAS: see docker/docker-compose.truenas.yml and docs/TRUENAS.md.
+#
+# Default: SQLite + local file storage in ./data. To use another database, uncomment one of the
+# database services below and set DATABASE_PROVIDER / DATABASE_CONNECTION_STRING in .env.
+
+services:
+  scoutpages:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: scoutpages:latest
+    ports:
+      - "${HTTP_PORT:-8080}:8080"
+    env_file: ../.env
+    volumes:
+      - ${DATA_DIR:-../data}/db:/data/db
+      - ${DATA_DIR:-../data}/storage:/data/storage
+      - ${DATA_DIR:-../data}/keys:/data/keys
+    restart: unless-stopped
+
+  # sqlserver:
+  #   image: mcr.microsoft.com/mssql/server:2022-latest
+  #   environment: { ACCEPT_EULA: "Y", MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD}" }
+  #   volumes: [ "mssql:/var/opt/mssql" ]
+  #   # DATABASE_PROVIDER=sqlserver
+  #   # DATABASE_CONNECTION_STRING=Server=sqlserver;Database=scoutpages;User Id=sa;Password=...;TrustServerCertificate=True
+
+  # mysql:
+  #   image: mysql:8.4
+  #   environment: { MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD}", MYSQL_DATABASE: scoutpages }
+  #   volumes: [ "mysql:/var/lib/mysql" ]
+  #   # DATABASE_PROVIDER=mysql
+  #   # DATABASE_CONNECTION_STRING=Server=mysql;Database=scoutpages;User=root;Password=...
+
+  # postgres:
+  #   image: postgres:17
+  #   environment: { POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}", POSTGRES_DB: scoutpages }
+  #   volumes: [ "pg:/var/lib/postgresql/data" ]
+  #   # DATABASE_PROVIDER=postgres
+  #   # DATABASE_CONNECTION_STRING=Host=postgres;Database=scoutpages;Username=postgres;Password=...
+
+# volumes: { mssql: {}, mysql: {}, pg: {} }

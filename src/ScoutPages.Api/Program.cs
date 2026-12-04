@@ -1,0 +1,260 @@
+using System.Security.Claims;
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+using Microsoft.OpenApi;
+using ScoutPages.Api.Controllers;
+using ScoutPages.Api.Hubs;
+using ScoutPages.Api.Services;
+using ScoutPages.Core.Entities;
+using ScoutPages.Core.Interfaces;
+using ScoutPages.Core.Models;
+using ScoutPages.Infrastructure.Data;
+using ScoutPages.Infrastructure.Email;
+using ScoutPages.Infrastructure.Storage;
+
+var builder = WebApplication.CreateBuilder(args);
+EnvConfig.Apply(builder.Configuration);
+
+var settings = new AppSettings();
+builder.Configuration.Bind(settings);
+builder.Services.AddSingleton(settings);
+builder.Services.AddSingleton(settings.Storage);
+builder.Services.AddSingleton(settings.Email);
+
+var dataProtectionPath = Environment.GetEnvironmentVariable("DATA_PROTECTION_PATH") ?? "./data/keys";
+// API documentation (OpenAPI + Swagger UI): on when developing, otherwise only with API_DOCS_ENABLED=true.
+var apiDocsEnabled = builder.Environment.IsDevelopment()
+    || string.Equals(Environment.GetEnvironmentVariable("API_DOCS_ENABLED"), "true", StringComparison.OrdinalIgnoreCase);
+var maxUploadMb = int.TryParse(Environment.GetEnvironmentVariable("MAX_UPLOAD_MB"), out var mb) ? mb : 50;
+
+// ─── Database ───────────────────────────────────────────────────────────────
+builder.Services.AddDbContext<AppDbContext>(o => o.UseConfiguredDatabase(settings.Database));
+
+// ─── Identity (users, password hashing, external logins) ───────────────────
+builder.Services.AddIdentityCore<User>(o =>
+    {
+        o.User.RequireUniqueEmail = true;
+        o.Password.RequiredLength = 10;
+        o.Password.RequireNonAlphanumeric = false;
+        o.Lockout.MaxFailedAccessAttempts = 5;
+    })
+    .AddEntityFrameworkStores<AppDbContext>()
+    .AddSignInManager()
+    .AddDefaultTokenProviders();
+
+builder.Services.AddDataProtection()
+    .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionPath))
+    .SetApplicationName("ScoutPages");
+
+// ─── Authentication ─────────────────────────────────────────────────────────
+var signingKey = TokenService.LoadKey(settings.Auth.JwtSecret, dataProtectionPath);
+builder.Services.AddSingleton<OrgDirectory>();
+builder.Services.AddSingleton(sp => new TokenService(signingKey, settings, sp.GetRequiredService<OrgDirectory>()));
+
+var auth = builder.Services.AddAuthentication(o =>
+    {
+        o.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
+        o.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+    })
+    .AddJwtBearer(o =>
+    {
+        o.MapInboundClaims = false;
+        o.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidIssuer = TokenService.Issuer,
+            ValidAudience = TokenService.Issuer,
+            IssuerSigningKey = signingKey,
+            NameClaimType = ClaimTypes.NameIdentifier,
+            ClockSkew = TimeSpan.FromMinutes(1)
+        };
+        o.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = ctx =>
+            {
+                var token = ctx.Request.Query["access_token"];
+                if (!string.IsNullOrEmpty(token) && ctx.HttpContext.Request.Path.StartsWithSegments("/hubs"))
+                    ctx.Token = token;
+                return Task.CompletedTask;
+            }
+        };
+    })
+    .AddCookie(ExternalAuth.Scheme, o =>
+    {
+        o.Cookie.Name = "sp.external";
+        o.ExpireTimeSpan = TimeSpan.FromMinutes(10);
+        o.Cookie.SameSite = SameSiteMode.Lax;
+    });
+
+// Social providers are only registered when configured.
+if (!string.IsNullOrWhiteSpace(settings.Auth.MicrosoftClientId))
+    auth.AddMicrosoftAccount(o =>
+    {
+        o.SignInScheme = ExternalAuth.Scheme;
+        o.ClientId = settings.Auth.MicrosoftClientId;
+        o.ClientSecret = settings.Auth.MicrosoftClientSecret;
+        var tenant = string.IsNullOrWhiteSpace(settings.Auth.MicrosoftTenant) ? "common" : settings.Auth.MicrosoftTenant;
+        o.AuthorizationEndpoint = $"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize";
+        o.TokenEndpoint = $"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token";
+        o.CallbackPath = "/signin-microsoft";
+    });
+if (!string.IsNullOrWhiteSpace(settings.Auth.GoogleClientId))
+    auth.AddGoogle(o =>
+    {
+        o.SignInScheme = ExternalAuth.Scheme;
+        o.ClientId = settings.Auth.GoogleClientId;
+        o.ClientSecret = settings.Auth.GoogleClientSecret;
+        o.ClaimActions.MapJsonKey("picture", "picture");
+    });
+if (!string.IsNullOrWhiteSpace(settings.Auth.FacebookAppId))
+    auth.AddFacebook(o =>
+    {
+        o.SignInScheme = ExternalAuth.Scheme;
+        o.AppId = settings.Auth.FacebookAppId;
+        o.AppSecret = settings.Auth.FacebookAppSecret;
+        o.Fields.Add("picture");
+    });
+builder.Services.AddAuthorization();
+
+// ─── Storage ────────────────────────────────────────────────────────────────
+builder.Services.AddSingleton<IBlobStore>(_ => settings.Storage.Provider.Trim().ToLowerInvariant() switch
+{
+    "azure" or "azureblob" => new AzureBlobStore(settings.Storage),
+    "s3" or "aws" => new S3BlobStore(settings.Storage),
+    "gcs" or "google" => new GcsBlobStore(settings.Storage),
+    _ => new LocalBlobStore(settings.Storage)
+});
+// Scoped: new files go in the request's unit folder.
+builder.Services.AddScoped<IDocumentStorage, DocumentStorage>();
+
+// ─── Email ──────────────────────────────────────────────────────────────────
+builder.Services.AddHttpClient();
+builder.Services.AddScoped<IEmailSender>(sp => settings.Email.Provider.Trim().ToLowerInvariant() switch
+{
+    "smtp" => new SmtpEmailSender(settings.Email),
+    "sendgrid" => new SendGridEmailSender(sp.GetRequiredService<IHttpClientFactory>().CreateClient(), settings.Email),
+    "mailgun" => new MailgunEmailSender(sp.GetRequiredService<IHttpClientFactory>().CreateClient(), settings.Email),
+    _ => ActivatorUtilities.CreateInstance<LogOnlyEmailSender>(sp)
+});
+builder.Services.AddSingleton<EmailQueue>();
+builder.Services.AddHostedService<EmailWorker>();
+builder.Services.AddHostedService<ScheduledPosts>();
+
+// ─── App services ───────────────────────────────────────────────────────────
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddMemoryCache();
+builder.Services.AddScoped<TenantContext>();
+// The database context filters by the request's unit (TenantContext).
+builder.Services.AddScoped<ScoutPages.Core.Interfaces.ITenantProvider>(sp => sp.GetRequiredService<TenantContext>());
+builder.Services.AddScoped<UnitCatalog>();
+builder.Services.AddSingleton<UnitSetup>();
+builder.Services.AddScoped<CurrentUser>();
+builder.Services.AddScoped<AccessService>();
+builder.Services.AddScoped<Audit>();
+builder.Services.AddScoped<Notifier>();
+builder.Services.AddSingleton<BrandingStore>();
+builder.Services.AddScoped<SiteAssets>();
+builder.Services.AddScoped<ListImport>();
+builder.Services.AddSingleton<IconFetcher>();
+builder.Services.AddSignalR();
+builder.Services.AddControllers().AddJsonOptions(o =>
+{
+    o.JsonSerializerOptions.ReferenceHandler = ReferenceHandler.IgnoreCycles;
+    o.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.Never;
+});
+if (apiDocsEnabled)
+    builder.Services.AddOpenApi(o => o.AddDocumentTransformer((doc, _, _) =>
+    {
+        doc.Info = new OpenApiInfo
+        {
+            Title = "ScoutPages API",
+            Version = "v1",
+            Description = "Every endpoint the web app uses. Sign in with POST /api/auth/login, copy the token, then choose " +
+                          "Authorize and paste it. Permissions are checked on the server for the signed-in member. See docs/API.md.",
+        };
+        doc.Components ??= new OpenApiComponents();
+        doc.Components.SecuritySchemes ??= new Dictionary<string, IOpenApiSecurityScheme>();
+        doc.Components.SecuritySchemes["Bearer"] = new OpenApiSecurityScheme
+        {
+            Type = SecuritySchemeType.Http, Scheme = "bearer", BearerFormat = "JWT",
+            Description = "The token returned by POST /api/auth/login (or /api/auth/exchange after a social sign-in).",
+        };
+        doc.Security ??= [];
+        doc.Security.Add(new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference("Bearer", doc)] = [] });
+        return Task.CompletedTask;
+    }));
+
+builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(o => o.MultipartBodyLengthLimit = maxUploadMb * 1024L * 1024L);
+builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = maxUploadMb * 1024L * 1024L);
+builder.Services.Configure<ForwardedHeadersOptions>(o =>
+{
+    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
+    o.KnownIPNetworks.Clear();
+    o.KnownProxies.Clear();
+});
+var corsOrigins = (Environment.GetEnvironmentVariable("CORS_ORIGINS") ?? "http://localhost:4200")
+    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.WithOrigins(corsOrigins).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
+
+var app = builder.Build();
+
+// ─── Migrate + seed ─────────────────────────────────────────────────────────
+using (var scope = app.Services.CreateScope())
+{
+    var log = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    log.LogInformation("Database provider: {Provider}", DatabaseSetup.Normalize(settings.Database.Provider));
+    // Wait for a database server that is still starting (e.g. in docker compose), then migrate once.
+    for (var attempt = 1; attempt <= 20; attempt++)
+    {
+        try { if (await db.Database.CanConnectAsync()) break; }
+        catch (Exception ex) { log.LogDebug(ex, "Connect attempt failed"); }
+        if (DatabaseSetup.Normalize(settings.Database.Provider) == "sqlite") break; // created on demand
+        log.LogWarning("Waiting for the database ({Attempt}/20)...", attempt);
+        await Task.Delay(3000);
+    }
+    await db.Database.MigrateAsync();
+    // Every unit's lookup data, images, default lists and branding (and the unit itself on a new single-unit site).
+    await scope.ServiceProvider.GetRequiredService<UnitSetup>().EnsureAsync();
+    log.LogInformation("Deployment: {Mode} ({Count} unit(s))", settings.MultiUnit ? "multi-unit" : "single unit",
+        scope.ServiceProvider.GetRequiredService<OrgDirectory>().All.Count);
+    var storage = scope.ServiceProvider.GetRequiredService<IDocumentStorage>();
+    if (!storage.EncryptionEnabled)
+        log.LogWarning("STORAGE_ENCRYPTION_KEY is blank: documents (including health forms) are stored WITHOUT encryption.");
+}
+
+app.UseForwardedHeaders();
+if (apiDocsEnabled)
+{
+    // /openapi/v1.json (the document) and /swagger (the interactive page).
+    app.MapOpenApi();
+    app.UseSwaggerUI(o =>
+    {
+        o.SwaggerEndpoint("/openapi/v1.json", "ScoutPages API v1");
+        o.RoutePrefix = "swagger";
+        o.DocumentTitle = "ScoutPages API";
+        o.EnablePersistAuthorization();
+    });
+}
+app.UseDefaultFiles();
+app.UseStaticFiles();
+app.UseCors();
+app.UseAuthentication();
+app.UseMiddleware<TenantMiddleware>();
+app.UseMiddleware<CurrentUserMiddleware>();
+app.UseMiddleware<FeatureGate>();
+app.UseAuthorization();
+app.MapControllers();
+app.MapHub<MessagingHub>("/hubs/messaging");
+app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }))
+    .WithSummary("Health check for Docker and load balancers.").WithTags("Health");
+app.MapFallbackToFile("index.html");
+
+app.Run();
+
+public partial class Program;

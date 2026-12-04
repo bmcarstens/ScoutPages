@@ -1,0 +1,93 @@
+import { Injectable, computed, inject, signal } from '@angular/core';
+import { Api } from './api';
+
+export interface Branding {
+  siteName: string;
+  /** Title set on the Appearance page (null = SITE_NAME). */
+  customSiteName: string | null;
+  defaultSiteName: string;
+  colors: Record<string, string>;
+  logoUrl: string | null;
+  /** Turned on/off on the Appearance page (both on by default). */
+  features?: { messaging: boolean; equipment: boolean; messagingUserTypes?: number };
+}
+
+/** Brandable colors: key stored by the API, CSS variable in styles.scss, default value and label. */
+/** Cub Scout blue and gold: a new pack's colors (keep in sync with BrandingStore.PackColors). */
+export const packColors: Record<string, string> = {
+  headerBackground: '#003f87', headerText: '#fcc419', button: '#003f87', background: '#fdf7e3',
+  text: '#1c2633', mutedText: '#5b6577', link: '#0b5cad', border: '#e6d9a8',
+};
+
+/** Burgundy: the System Admin unit's colors (keep in sync with BrandingStore.AdminColors). */
+export const adminColors: Record<string, string> = {
+  headerBackground: '#6d1a36', button: '#7b1e3c', background: '#f7f1f2', text: '#2a1a1f',
+  mutedText: '#6e5d63', link: '#8c2343', border: '#e0d0d5',
+};
+
+/** A unit's default colors over the site defaults: green for a troop or custom unit, blue and gold for a pack, burgundy for the System Admin unit. */
+export const unitTypeColors = (unitType: number | undefined, systemAdmin = false): Record<string, string> =>
+  systemAdmin || unitType === 3 ? adminColors : unitType === 2 ? packColors : {};
+
+export const brandColors = [
+  { key: 'headerBackground', cssVar: '--header-bg', default: '#2f5d3a', label: 'Header background' },
+  { key: 'headerText', cssVar: '--header-text', default: '#ffffff', label: 'Header text' },
+  { key: 'button', cssVar: '--button-bg', default: '#2f5d3a', label: 'Buttons' },
+  { key: 'buttonText', cssVar: '--button-text', default: '#ffffff', label: 'Button text' },
+  { key: 'background', cssVar: '--bg', default: '#f4efe4', label: 'Page background' },
+  { key: 'card', cssVar: '--card', default: '#ffffff', label: 'Cards & tables' },
+  { key: 'text', cssVar: '--ink', default: '#1f2a22', label: 'Text' },
+  { key: 'mutedText', cssVar: '--muted', default: '#66706a', label: 'Secondary text' },
+  { key: 'link', cssVar: '--link', default: '#3f7a4d', label: 'Links' },
+  { key: 'border', cssVar: '--line', default: '#d9d4c7', label: 'Borders' },
+] as const;
+
+/** WCAG contrast ratio between two #rrggbb colors (1 to 21). */
+export function contrast(a: string, b: string): number {
+  const lum = (hex: string) => {
+    const [r, g, bl] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map(c => c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** Site title, logo and colors, applied to the whole app. */
+@Injectable({ providedIn: 'root' })
+export class BrandingService {
+  private api = inject(Api);
+  readonly branding = signal<Branding>({ siteName: 'ScoutPages', customSiteName: null, defaultSiteName: 'ScoutPages', colors: {}, logoUrl: null });
+  /** Unsaved title/logo from the Appearance page, shown in the header while editing. */
+  readonly preview = signal<{ siteName: string; logoUrl: string | null } | null>(null);
+  /** What the header shows. */
+  readonly shown = computed(() => this.preview() ?? this.branding());
+  readonly messagingEnabled = computed(() => this.branding().features?.messaging !== false);
+  readonly equipmentEnabled = computed(() => this.branding().features?.equipment !== false);
+  /** Messaging is on and turned on for this member type (members without a type always have it). */
+  messagingFor(userType: number | undefined) {
+    const types = this.branding().features?.messagingUserTypes ?? 31;
+    return this.messagingEnabled() && (!userType || (types & userType) !== 0);
+  }
+
+  async load() {
+    try { this.branding.set(await this.api.get<Branding>('/api/branding')); } catch { /* keep defaults */ }
+    this.apply();
+    return this.branding();
+  }
+
+  /** Applies the saved branding, or a preview of unsaved colors/title/logo. */
+  apply(colors = this.branding().colors, siteName = this.branding().siteName, logoUrl = this.branding().logoUrl) {
+    const root = document.documentElement.style;
+    this.preview.set(siteName === this.branding().siteName && logoUrl === this.branding().logoUrl ? null : { siteName, logoUrl });
+    for (const c of brandColors) {
+      const v = colors[c.key];
+      if (v) root.setProperty(c.cssVar, v); else root.removeProperty(c.cssVar);
+    }
+    document.title = siteName;
+    let icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (!icon) { icon = document.createElement('link'); icon.rel = 'icon'; document.head.appendChild(icon); }
+    icon.removeAttribute('type');
+    icon.href = logoUrl ?? 'favicon.ico';
+  }
+}

@@ -1,0 +1,218 @@
+import { Component, inject, signal } from '@angular/core';
+import { LowerCasePipe } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { Api, errorText } from '../core/api';
+import { Auth } from '../core/auth';
+import { LookupService, groupPositions } from '../core/lookups';
+import { IconEdit } from '../shared/icon-edit';
+import { Roles, flip, hasFlag, orgTypeLabels, userTypeLabels, userTypeOptions } from '../core/enums';
+
+@Component({
+  imports: [FormsModule, LowerCasePipe, IconEdit],
+  template: `
+  <h1>Admin</h1>
+  <p class="muted small">This is a {{ org[lookups.data().unitType] }} (its type is on the System page), so only {{ org[lookups.data().unitType] | lowercase }} ranks, {{ unitWord() }}s and positions are shown.</p>
+  @if (err()) { <div class="error">{{ err() }}</div> }
+  @if (msg()) { <div class="ok">{{ msg() }}</div> }
+  <div class="stack">
+    <div class="card">
+      <h2 style="margin-top:0">{{ unitWord() }}s</h2>
+      @for (u of lookups.data().units; track u.id) {
+        <div class="between admin-row"><span>{{ u.name }} <a href="" class="small" (click)="$event.preventDefault(); removeUnit(u.id)">remove</a></span>
+          <app-icon-edit kind="units" [itemId]="u.id" [url]="u.iconUrl" (changed)="lookups.load()" /></div>
+      }
+      <div class="row" style="margin-top:.6rem">
+        <label>Name <input [(ngModel)]="unit.name" [placeholder]="lookups.data().unitType === 2 ? 'Den 3' : lookups.data().unitType === 4 ? 'Red Group' : 'Eagle Patrol'"></label>
+        <button style="flex:0 0 auto" (click)="addUnit()" [disabled]="!unit.name">Add</button>
+      </div>
+    </div>
+    <details class="card admin-panel" [open]="isOpen('positions')" (toggle)="remember('positions', $event)">
+      <summary><h2>Positions <span class="muted small">({{ lookups.data().positions.length }})</span></h2></summary>
+      <div style="max-height:420px;overflow:auto">
+        @for (g of positionGroups(); track g.userType) {
+          <h3 class="group-heading">{{ g.label }} <span class="muted small">({{ g.items.length }})</span></h3>
+          @for (p of g.items; track p.id) {
+            <div class="between admin-row"><span>{{ p.title }} <a href="" class="small" (click)="$event.preventDefault(); removePos(p.id)">remove</a></span>
+              <app-icon-edit kind="positions" [itemId]="p.id" [url]="p.iconUrl" (changed)="lookups.load()" /></div>
+          }
+        } @empty { <p class="muted small">No positions yet.</p> }
+      </div>
+      <div class="row" style="margin-top:.6rem">
+        <label>Title <input [(ngModel)]="pos.title"></label>
+        <label>For <select [(ngModel)]="pos.userType">@for (o of typeOpts; track o.value) { <option [ngValue]="o.value">{{ o.label }}</option> }</select></label>
+        <button style="flex:0 0 auto" (click)="addPos()" [disabled]="!pos.title">Add</button>
+      </div>
+      <div class="actions" style="margin-top:.6rem">
+        @if (lookups.data().unitType === 2) { <button class="small secondary" (click)="addDefaults('positions', 'cub')">Add Cub Scout positions</button> }
+        @else if (lookups.data().unitType === 1) { <button class="small secondary" (click)="addDefaults('positions', 'scouts')">Add Scouts BSA positions</button> }
+        <button class="small danger" (click)="removeAll('positions')" [disabled]="!lookups.data().positions.length">Remove all positions</button>
+      </div>
+      @if (lookups.data().unitType === 4) {
+        <p class="small muted">A custom unit makes its own positions: add them above. Removing positions hides them; members get theirs back if the
+          position is added again.</p>
+      } @else {
+        <p class="small muted">Adds the official youth and adult positions for this {{ org[lookups.data().unitType] | lowercase }} with their emblems from
+          scoutshop.org, keeping any icon you've uploaded. Removing positions hides them; members get theirs back if the position is added again.</p>
+      }
+    </details>
+    <details class="card admin-panel" [open]="isOpen('eventPositions')" (toggle)="remember('eventPositions', $event)">
+      <summary><h2>Event positions <span class="muted small">({{ lookups.data().eventPositions.length }})</span></h2></summary>
+      <p class="muted small">Positions Event Managers give to youth and registered leaders attending an event. Built-in positions can't be
+        removed: Event Master, Health Officer, Quartermaster, Senior Patrol Leader and Assistant Senior Patrol Leader (these also give access at
+        the event), Patrol Leader, Assistant Patrol Leader and Grubmaster.</p>
+      @for (p of lookups.data().eventPositions; track p.id) {
+        <div class="between admin-row"><span>{{ p.title }}</span>
+          @if (p.canRemove) { <a href="" class="small" (click)="$event.preventDefault(); removeEventPos(p)">remove</a> }
+          @else { <span class="badge" title="Built-in positions can't be removed">built in</span> }</div>
+      }
+      <div class="row" style="margin-top:.6rem">
+        <label>Title <input [(ngModel)]="eventPos" maxlength="100" placeholder="Grubmaster"></label>
+        <button style="flex:0 0 auto" (click)="addEventPos()" [disabled]="!eventPos.trim()">Add</button>
+      </div>
+    </details>
+    <details class="card admin-panel" [open]="isOpen('ranks')" (toggle)="remember('ranks', $event)">
+      <summary><h2>Ranks <span class="muted small">({{ lookups.data().ranks.length }})</span></h2></summary>
+      <p class="muted small">{{ org[lookups.data().unitType] }} ranks. Add an icon or patch for each; it's shown on youth members' profiles.</p>
+      @for (r of lookups.data().ranks; track r.id) {
+        <div class="between admin-row"><span>{{ r.title }}</span>
+          <span class="actions"><app-icon-edit kind="ranks" [itemId]="r.id" [url]="r.iconUrl" (changed)="lookups.load()" />
+            <button class="small secondary" (click)="removeRank(r)" [attr.aria-label]="'Remove ' + r.title">Remove</button></span></div>
+      } @empty { <p class="muted small">No ranks.</p> }
+      <div class="row" style="align-items:flex-end;margin-top:.6rem">
+        <label>New rank <input [(ngModel)]="newRank" maxlength="100" placeholder="Added after the others" (keydown.enter)="addRank()"></label>
+        <button style="flex:0 0 auto" (click)="addRank()" [disabled]="!newRank.trim()">Add</button>
+      </div>
+      <div class="actions" style="margin-top:.6rem">
+        @if (lookups.data().unitType === 2) { <button class="small secondary" (click)="addRanks('cub')">Add Cub Scout ranks</button> }
+        @else if (lookups.data().unitType === 1) { <button class="small secondary" (click)="addRanks('scouts')">Add Scouts BSA ranks</button> }
+        <button class="small danger" (click)="removeAllRanks()" [disabled]="!lookups.data().ranks.length">Remove all ranks</button>
+      </div>
+      @if (lookups.data().unitType === 4) {
+        <p class="small muted">A custom unit makes its own ranks, in the order they're added. Removing ranks hides them; members get theirs back if the
+          rank is added again.</p>
+      } @else {
+        <p class="small muted">Adds the official ranks for this {{ org[lookups.data().unitType] | lowercase }} with their emblems from scoutshop.org,
+          keeping any icon you've uploaded. Removing ranks hides them; members get theirs back if the rank is added again.</p>
+      }
+    </details>
+    <details class="card admin-panel" [open]="isOpen('awards')" (toggle)="remember('awards', $event)">
+      <summary><h2>Awards <span class="muted small">({{ lookups.data().awards.length }})</span></h2></summary>
+      <div style="max-height:320px;overflow:auto">
+        @for (w of lookups.data().awards; track w.id) {
+          <div class="between admin-row"><span>{{ w.title }} @if (w.description) { <span class="muted small">{{ w.description }}</span> }
+            <a href="" class="small" (click)="$event.preventDefault(); removeAward(w.id)">remove</a></span>
+            <app-icon-edit kind="awards" [itemId]="w.id" [url]="w.iconUrl" (changed)="lookups.load()" /></div>
+        } @empty { <p class="muted small">No awards yet.</p> }
+      </div>
+      <div class="row" style="margin-top:.6rem">
+        <label>Title <input [(ngModel)]="award.title" placeholder="Eagle Scout"></label>
+        <label>Description <input [(ngModel)]="award.description"></label>
+        <button style="flex:0 0 auto" (click)="addAward()" [disabled]="!award.title">Add</button>
+      </div>
+      <div class="actions" style="margin-top:.6rem">
+        @if (lookups.data().unitType === 1 || lookups.data().unitType === 2) {
+          <button class="small secondary" (click)="addDefaults('awards')">Add common {{ org[lookups.data().unitType] | lowercase }} awards</button>
+        }
+        <button class="small danger" (click)="removeAll('awards')" [disabled]="!lookups.data().awards.length">Remove all awards</button>
+      </div>
+      @if (lookups.data().unitType === 1 || lookups.data().unitType === 2) {
+        <p class="muted small">Give awards to members from their page (Members). "Add common awards" adds this unit type's common awards (Eagle Scout,
+          NYLT, 50-Miler, Mile Swim, Military Service and more) with their emblems from scoutshop.org. Removing awards hides them; members get theirs
+          back if the award is added again.</p>
+      } @else {
+        <p class="muted small">Give awards to members from their page (Members). A custom unit has no common awards: add its own above. Removing
+          awards hides them; members get theirs back if the award is added again.</p>
+      }
+    </details>
+    <details class="card admin-panel" [open]="isOpen('roles')" (toggle)="remember('roles', $event)">
+      <summary><h2>Roles <span class="muted small">({{ lookups.data().roles.length }})</span></h2></summary>
+      <p class="muted small">Which member types each role can be given to.</p>
+      @for (r of lookups.data().roles; track r.id) {
+        <div style="margin-bottom:.5rem">
+          <strong>{{ r.title }}</strong>
+          <div>
+            @for (o of typeOpts; track o.value) {
+              <label class="check" style="display:inline-flex;margin-right:.8rem">
+                <input type="checkbox" [checked]="hasFlag(r.userTypes, o.value)" [disabled]="!canEditRole(r)" (change)="setRoleTypes(r, flip(r.userTypes, o.value))">{{ o.label }}
+              </label>
+            }
+          </div>
+        </div>
+      }
+    </details>
+  </div>
+  <p class="muted small">Assign roles, positions, guardians and member types from each member's page (Members).</p>`,
+})
+export class AdminPage {
+  private api = inject(Api);
+  private auth = inject(Auth);
+  lookups = inject(LookupService);
+  err = signal(''); msg = signal('');
+  unit = { name: '' }; pos = { title: '', userType: 1 }; award = { title: '', description: '' };
+  org = orgTypeLabels; types = userTypeLabels; typeOpts = userTypeOptions; hasFlag = hasFlag; flip = flip;
+  unitWord = () => this.lookups.groupWord();
+  newRank = '';
+  canEditRole = (r: { title: string }) => r.title !== Roles.SystemManager || this.auth.has(Roles.SystemManager);
+  positionGroups = () => groupPositions(this.lookups.data().positions);
+  ngOnInit() { this.lookups.load(); }
+  /** Positions, Ranks, Awards and Roles start collapsed; the ones you open stay open next time. */
+  private openPanels = new Set<string>(JSON.parse(localStorage.getItem('sp.admin.open') ?? '[]'));
+  isOpen = (key: string) => this.openPanels.has(key);
+  remember(key: string, e: Event) {
+    (e.target as HTMLDetailsElement).open ? this.openPanels.add(key) : this.openPanels.delete(key);
+    localStorage.setItem('sp.admin.open', JSON.stringify([...this.openPanels]));
+  }
+  async run(f: () => Promise<any>, ok = '') {
+    this.err.set(''); this.msg.set('');
+    try { await f(); if (ok) this.msg.set(ok); } catch (e) { this.err.set(errorText(e)); }
+    await this.lookups.load();
+  }
+  addUnit() { this.run(async () => { await this.api.post('/api/lookups/units', this.unit); this.unit = { name: '' }; }); }
+  removeUnit(id: number) { this.run(() => this.api.delete(`/api/lookups/units/${id}`)); }
+  addPos() { this.run(async () => { await this.api.post('/api/lookups/positions', this.pos); this.pos = { ...this.pos, title: '' }; }); }
+  addAward() { this.run(async () => { await this.api.post('/api/lookups/awards', this.award); this.award = { title: '', description: '' }; }); }
+  removeAward(id: number) { if (confirm('Remove this award from the list? Members who have it keep it.')) this.run(() => this.api.delete(`/api/lookups/awards/${id}`)); }
+  eventPos = '';
+  addEventPos() { this.run(async () => { await this.api.post('/api/lookups/event-positions', { title: this.eventPos }); this.eventPos = ''; }); }
+  removeEventPos(p: { id: number; title: string }) {
+    if (confirm(`Remove ${p.title} from the event positions? Events that already used it keep showing it.`))
+      this.run(() => this.api.delete(`/api/lookups/event-positions/${p.id}`));
+  }
+  /** Adds the official positions (set cub or scouts) or the common awards, with emblems. */
+  addDefaults(kind: 'positions' | 'awards', set?: 'cub' | 'scouts') {
+    this.run(async () => {
+      const r = await this.api.post(`/api/lookups/${kind}/defaults${set ? '?set=' + set : ''}`);
+      this.msg.set(`${r.set ? r.set + ' ' + kind : 'Awards'}: ${r.added} added, ${r.restored} restored, ${r.icons} emblem${r.icons === 1 ? '' : 's'} set.`
+);
+    });
+  }
+  removeAll(kind: 'positions' | 'awards') {
+    const n = kind === 'positions' ? this.lookups.data().positions.length : this.lookups.data().awards.length;
+    if (!confirm(`Remove all ${n} ${kind}? Members' ${kind} are hidden until they're added again.`)) return;
+    this.run(async () => { const r = await this.api.delete(`/api/lookups/${kind}`); this.msg.set(`Removed ${r.removed} ${kind}.`); });
+  }
+  addRanks(set: 'cub' | 'scouts') {
+    this.run(async () => {
+      const r = await this.api.post(`/api/lookups/ranks/defaults?set=${set}`);
+      this.msg.set(`${r.set}: ${r.added} added, ${r.restored} restored, ${r.icons} emblem${r.icons === 1 ? '' : 's'} set.`);
+    });
+  }
+  addRank() {
+    const title = this.newRank.trim();
+    if (!title) return;
+    this.run(async () => { await this.api.post('/api/lookups/ranks', { title }); this.newRank = ''; }, `${title} added.`);
+  }
+  removeRank(r: { id: number; title: string }) {
+    if (!confirm(`Remove ${r.title}? Members with it keep it hidden until it's added again.`)) return;
+    this.run(() => this.api.delete(`/api/lookups/ranks/${r.id}`), `${r.title} removed.`);
+  }
+  removeAllRanks() {
+    const n = this.lookups.data().ranks.length;
+    if (!confirm(`Remove all ${n} ranks? Members' ranks are hidden until the ranks are added again.`)) return;
+    this.run(async () => { const r = await this.api.delete('/api/lookups/ranks'); this.msg.set(`Removed ${r.removed} ranks.`); });
+  }
+  removePos(id: number) { this.run(() => this.api.delete(`/api/lookups/positions/${id}`)); }
+  setRoleTypes(r: { id: number; title: string }, userTypes: number) {
+    this.run(() => this.api.put(`/api/lookups/roles/${r.id}`, { userTypes }), `${r.title} updated.`);
+  }
+}

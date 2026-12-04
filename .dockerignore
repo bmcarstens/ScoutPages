@@ -1,0 +1,18 @@
+**/bin
+**/obj
+**/node_modules
+web/dist
+web/.angular
+src/ScoutPages.Api/wwwroot
+data
+# Local dev data (database, sign-in keys, stored documents) must never be baked into the image.
+**/data
+.env
+**/*.db
+# Not needed to build the image (keeps the build context small).
+.git
+.github
+_original-backup-*
+tests
+docs
+**/*.md

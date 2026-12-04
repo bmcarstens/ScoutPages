@@ -1,0 +1,166 @@
+# ScoutPages API
+
+The web app talks to the server only through this JSON API, so anything the app can do, a script can do too.
+This guide covers the conventions; the interactive reference (every endpoint, its parameters and a description)
+is Swagger.
+
+## Interactive reference (Swagger)
+
+| | |
+|---|---|
+| Swagger UI | `/swagger` |
+| OpenAPI document | `/openapi/v1.json` |
+
+Both are on automatically when running locally (`ASPNETCORE_ENVIRONMENT=Development`, which `dotnet run` uses).
+In a container they are off unless `API_DOCS_ENABLED=true`, because the document lists every endpoint. The
+Angular dev server (`npm start`) proxies both, so `http://localhost:4200/swagger` works too (restart `npm start`
+after pulling this change, since proxy settings are read at start-up).
+
+To call protected endpoints from Swagger: run **POST /api/auth/login**, copy the `token` from the response, choose
+**Authorize**, and paste it. The token is remembered while the page is open.
+
+Endpoint descriptions come from the `///` comments on the controllers (`src/ScoutPages.Api/Controllers`), so
+updating a comment updates the documentation.
+
+## Units
+
+Every request works in one unit (pack or troop). Once signed in, the token's unit decides. Before sign-in, single-unit
+sites use their one unit; multi-unit sites (`DEPLOYMENT_MODE=multi`) take it from the `X-Org: <slug>` header, `?org=<slug>`,
+the unit's custom domain (`troop4.com` or `www.troop4.com`) or the subdomain (`troop-12.example.org`); an address naming
+no unit gets the System Admin unit (the site's front page; `isDefault` in `/api/units/context`), and refuse unit data without one (`400`, `"unitRequired": true`).
+Sign in on the unit you belong to: the same email can have an account in several units.
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/units/context` | The deployment mode and the unit this request is for (public) |
+| `GET /api/units` | Every unit (public; the units page), with its city, state, custom domain, site title, logo URL and header colors |
+| `POST /api/units` `{ "name", "slug", "unitType", "city", "state" }` | Multi-unit: creates a unit with its official ranks, positions and awards; the first is the System Admin unit, always type Custom (public) |
+| `PUT /api/units/current` `{ "name", "slug", "unitType", "customDomain", "city", "state", "unlisted" }` | System Manager: the unit's own settings (custom domain: multi-unit only, stored without `www.`; blank removes it) |
+| `GET /api/units/admin` | System Admin unit: every other unit and its System Managers |
+| `POST /api/units/admin/emulate/{userId}` | System Admin unit: a 60-minute token as another unit's System Manager (audited in both units; they're emailed) |
+
+## Signing in
+
+| Method | How |
+|---|---|
+| Email + password | `POST /api/auth/login` `{ "email", "password" }` returns `{ "token" }` |
+| Microsoft / Google / Facebook | The browser goes to `/api/auth/external/{provider}`; the server redirects back to `/auth/callback?code=…`, and `POST /api/auth/exchange` `{ "code" }` returns `{ "token" }` |
+| New account | `POST /api/auth/register` (email + password, a social ticket, or an invitation token) returns `{ "token", "pendingApproval" }` |
+
+Send the token on every request: `Authorization: Bearer <token>`. Tokens last `JWT_EXPIRATION_MINUTES`
+(default 12 hours). They are checked against the database on every request, so deactivating a member, changing
+their roles, or revoking their sessions takes effect immediately.
+
+`GET /api/auth/me` returns the signed-in member: roles, scouts, `isApproved`, and `emulatedBy` while a System
+Manager is emulating them.
+
+### Waiting for approval
+
+New members can sign in but get public-level access only until a User Manager approves them
+(`POST /api/users/{id}/approve`). Until then every other call returns `403` with `"pendingApproval": true`:
+they can use `/api/auth/*`, `/api/public/*`, `/api/branding`, `GET /api/lookups`, public documents, and their own
+profile (`GET /api/users/{me}`, `PUT /api/users/{me}/profile`). Invitations from a User Manager or System Manager
+approve the account on sign-up.
+
+## Permissions
+
+Every rule is enforced on the server for the signed-in member; the web app only hides what you can't use. The
+roles are System Manager, User Manager, Event Manager, Content Writer, Health Officer, Quartermaster and Youth
+Protection Officer, plus the member type (Scout, Unit Adult, Unit Registered Leader, External Registered Leader, External Adult) and confirmed
+guardian links. The rules themselves are described in the README ("How the rules are enforced") and mostly live in
+`src/ScoutPages.Api/Services/AccessService.cs`.
+
+## Conventions
+
+- **JSON** with camelCase names. Dates are ISO 8601 in UTC (`2027-03-01T15:00:00Z`); date-only fields are
+  `yyyy-MM-dd`.
+- **Enums are numbers**, for example member type `1` Scout, `2` Unit Adult, `4` Unit Registered Leader, `8` External
+  Registered Leader, `16` External Adult (these are flags: `5` = Scout + Unit Registered Leader). Questions'
+  `forUserTypes` uses the same flags (`0` = everyone). RSVP status: `1` Yes, `2` No, `3` Want to,
+  `4` Interested. The names are in `src/ScoutPages.Core/Enums/Enums.cs` and `web/src/app/core/enums.ts`.
+- **Errors**: `400` with `{ "error": "message", "errors": ["…"] }` for invalid input; `401` when not signed in or
+  the token is no longer valid; `403` with `{ "error": "…" }` when not allowed; `404` when the item doesn't exist
+  or you can't see it.
+- **Drafts.** Posts and events have `isPublished`; requests that leave it out create published items. Drafts
+  return `404` to members who can't see them.
+- **No deletion.** `DELETE` hides the item (a soft delete) and keeps its history. The only exception is the
+  System Manager's site reset.
+- **Uploads** are `multipart/form-data` with a `file` field. Allowed types: PDF, Word, Excel, PowerPoint,
+  OpenDocument, RTF, TXT, CSV, JPEG, PNG, GIF, WebP and HEIC. The type comes from the extension and the file's
+  first bytes must match it.
+- **Downloads**: `GET /api/documents/{id}` downloads; add `?inline=true` to show images and PDFs in the browser
+  (other types always download).
+
+## Endpoint groups
+
+| Path | What it covers |
+|---|---|
+| `/api/auth` | Sign-in, registration, the signed-in member |
+| `/api/users` | Directory, roster, profiles, profile cards (`/{id}/card`), roles, positions, awards, active/inactive (`PUT /{id}/active`), guardians and emergency contacts (requests and confirmations), approval, photos, health forms (`POST /{id}/health-document` with `storageAuthorized=true`, `PUT /{id}/health-date` for the type and date only, `DELETE /{id}/health-document` deletes the files), swim tests |
+| `/api/events` | Events, RSVPs (for you and your scouts; `PUT …/rsvp/{userId}/status` changes only the status; closed once the event ends), positions, rosters (`?format=csv`), health-form bundles, event messages, event equipment. `showOn` hides a published event until then; upcoming lists keep events until 6 hours after they end |
+| `/api/calendar` | Calendar feeds (iCalendar): `GET /token` and `POST /token/reset` (your private feed's key), `GET /feed/{token}.ics` (no sign-in; the token is the key) and `GET /public.ics` (the unit's public events) |
+| `/api/events/{id}/attendance` | Attendance (events with `attendanceEnabled`): the list for Event Managers and the Event Master (`?format=csv`), and `PUT /{userId}` `{ "present" }` to mark someone (members themselves when `selfCheckIn` is on, from 2 hours before the start to 6 hours after the end) |
+| `/api/posts` | Posts, "I've read this" confirmations, questions: `POST /{id}/responses` to answer, `GET /{id}/responses` (`?format=csv`) for Content Writers. `isPage` and `pageSlug` make a post a page; `showOn` / `hideAfter` limit when a published post is seen |
+| `/api/pages` | Pages you can see (public without signing in): the list with addresses, `GET /home` (pages without a slug, for the home page) and `GET /{slug}` |
+| `/api/documents` | Document library, uploads, versions (`/{id}/replace`), sharing |
+| `/api/channels` | Message channels, members, messages, unread counts, favorites |
+| `/api/equipment` | Equipment, check-out and check-in |
+| `/api/invitations` | Invitations by email |
+| `/api/lists` | Managed lists for event and post questions (Event Managers): items, CSV upload (`/{id}/csv`), item icons |
+| `/api/lookups` | Ranks, dens/patrols, positions, event positions, swim levels, roles and the award catalog (public); event positions; ranks and positions (`DELETE /ranks`, `POST /ranks/defaults?set=cub\|scouts`, same for `/positions`) and awards (`DELETE /awards`, `POST /awards/defaults`) for User Managers |
+| `/api/public` | Public events and posts (no sign-in) |
+| `/api/branding` | Site title, colors, logo, and the Messaging/Equipment switches (`features`, with `messagingUserTypes`: the member-type flags that can use Messaging) |
+| `/api/system` | System Manager tools: unit settings, emulation, test accounts, sample content, site reset. Server setup (`/server`: API, database, storage, email relay) and environment variables (`/environment`, names only) are for the System Admin unit (or a single-unit site's unit) |
+| `/healthz` | Health check |
+
+## Real-time messages (SignalR)
+
+The hub is at `/hubs/messaging`. Browsers pass the token as `?access_token=<token>` because WebSockets can't send
+headers. Each connection automatically receives its member's notifications; call `JoinChannel(channelId)` /
+`LeaveChannel(channelId)` to receive a channel's messages live. Events sent to clients:
+
+| Event | When |
+|---|---|
+| `message` | A message was posted in a joined channel |
+| `notify` | A message was posted in one of your channels (for pop-ups and unread counts) |
+| `channelAdded` / `channelRemoved` | You were added to or removed from a channel |
+| `channelStatus` | A channel was disabled or re-enabled (two-adult rule) |
+| `membersChanged` | A channel's members changed |
+| `relationshipRequested` / `relationshipAnswered` | Someone asked you to be a guardian or emergency contact, or answered your request |
+
+Messages are posted through `POST /api/channels/{id}/messages`, not through the hub.
+
+## Examples
+
+```bash
+BASE=http://localhost:5080
+
+# Sign in and keep the token
+TOKEN=$(curl -s $BASE/api/auth/login -H 'Content-Type: application/json' \
+  -d '{"email":"you@example.org","password":"your-password"}' | python -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+
+# Who am I?
+curl -s $BASE/api/auth/me -H "Authorization: Bearer $TOKEN"
+
+# Upcoming events, with my response and positions
+curl -s $BASE/api/events -H "Authorization: Bearer $TOKEN"
+
+# RSVP "Interested" to event 3 for myself (member id 12)
+curl -s $BASE/api/events/3/rsvp/12 -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"status":4,"answers":[]}'
+
+# Upload a PDF and attach it to a new post (Content Writer)
+DOC=$(curl -s $BASE/api/documents -H "Authorization: Bearer $TOKEN" -F file=@flyer.pdf -F title=Flyer \
+  | python -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+curl -s $BASE/api/posts -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"title\":\"Spring flyer\",\"description\":\"**See attached.**\",\"audience\":0,\"isPublic\":false,\"readRsvpRequired\":false,\"documentIds\":[$DOC],\"notify\":false}"
+```
+
+## Tests
+
+`tests/api_rules_test.py` signs in as several kinds of member and checks about 375 rules end to end against a
+running API with an empty database. It doubles as a set of working examples for most endpoints:
+
+```bash
+BASE_URL=http://localhost:5080 STORAGE_DIR=./data/storage python3 tests/api_rules_test.py
+```

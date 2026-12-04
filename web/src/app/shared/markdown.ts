@@ -1,0 +1,125 @@
+import { Component, ElementRef, computed, input, model, output, signal, viewChild } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { marked } from 'marked';
+
+/**
+ * Markdown to HTML. Raw HTML in the text is escaped, and the [innerHTML] binding is sanitized by Angular
+ * (scripts, event handlers and javascript: links are removed).
+ */
+const renderer = new marked.Renderer();
+renderer.html = ({ text }) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+renderer.link = ({ href, title, tokens }) => {
+  const label = marked.Parser.parseInline(tokens);
+  const t = title ? ` title="${title.replace(/"/g, '&quot;')}"` : '';
+  return `<a href="${href.replace(/"/g, '%22')}"${t} target="_blank" rel="noopener noreferrer">${label}</a>`;
+};
+export const renderMarkdown = (text: string | null | undefined) =>
+  marked.parse(text ?? '', { async: false, gfm: true, breaks: true, renderer }) as string;
+
+/** Shows Markdown text (posts, event descriptions, messages). */
+@Component({
+  selector: 'app-markdown',
+  template: `<div class="md" [innerHTML]="html()"></div>`,
+})
+export class MarkdownView {
+  text = input<string | null | undefined>('');
+  html = computed(() => renderMarkdown(this.text()));
+}
+
+/**
+ * Markdown editor: a toolbar for common formatting, plus Write/Preview tabs. In compact mode (chat) there is no
+ * preview tab and Enter sends (Shift+Enter for a new line).
+ */
+@Component({
+  selector: 'app-markdown-editor',
+  imports: [FormsModule, MarkdownView],
+  template: `
+  <div class="md-editor" [class.compact]="compact()">
+    <div class="md-toolbar">
+      <button type="button" title="Bold (Ctrl+B)" (click)="wrap('**', '**', 'bold')"><b>B</b></button>
+      <button type="button" title="Italic (Ctrl+I)" (click)="wrap('*', '*', 'italic')"><i>I</i></button>
+      <button type="button" title="Link" (click)="link()">🔗</button>
+      @if (!compact()) {
+        <button type="button" title="Heading" (click)="prefix('## ')">H</button>
+        <button type="button" title="Quote" (click)="prefix('> ')">❝</button>
+      }
+      <button type="button" title="Bulleted list" (click)="prefix('- ')">•</button>
+      <button type="button" title="Numbered list" (click)="prefix('1. ')">1.</button>
+      @if (!compact()) {
+        <span class="spacer"></span>
+        <button type="button" class="tab" [class.active]="!previewing()" (click)="previewing.set(false)">Write</button>
+        <button type="button" class="tab" [class.active]="previewing()" (click)="previewing.set(true)">Preview</button>
+      }
+    </div>
+    @if (previewing()) {
+      <div class="md-preview">@if (value()) { <app-markdown [text]="value()" /> } @else { <span class="muted small">Nothing to preview.</span> }</div>
+    } @else {
+      <textarea #area [name]="name()" [ngModel]="value()" (ngModelChange)="value.set($event)" [placeholder]="placeholder()" [rows]="rows()"
+        (keydown)="keydown($event)" [style.min-height]="compact() ? 'auto' : minHeight()"></textarea>
+    }
+    @if (!compact()) { <div class="small muted">Markdown supported: **bold**, *italic*, [link](https://…), lists, ## headings.</div> }
+  </div>`,
+  styles: `
+    .md-toolbar { display: flex; gap: .2rem; flex-wrap: wrap; align-items: center; margin-bottom: .2rem; }
+    .md-toolbar button { background: var(--card); color: var(--ink); border: 1px solid var(--line); padding: .1rem .5rem; font-size: .85rem; min-width: 2rem; justify-content: center; }
+    .md-toolbar .spacer { flex: 1; }
+    .md-toolbar .tab.active { background: var(--button-bg); color: var(--button-text); border-color: var(--button-bg); }
+    .md-preview { border: 1px solid var(--line); border-radius: 6px; padding: .5rem .6rem; min-height: 90px; background: var(--card); }
+    textarea { resize: vertical; }
+  `,
+})
+export class MarkdownEditor {
+  value = model<string>('');
+  name = input('md');
+  placeholder = input('');
+  rows = input(6);
+  minHeight = input('140px');
+  compact = input(false);
+  /** Compact mode: Enter pressed without Shift. */
+  send = output<void>();
+  previewing = signal(false);
+  area = viewChild<ElementRef<HTMLTextAreaElement>>('area');
+
+  keydown(e: KeyboardEvent) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); this.wrap('**', '**', 'bold'); }
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') { e.preventDefault(); this.wrap('*', '*', 'italic'); }
+    else if (this.compact() && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.send.emit(); }
+  }
+
+  /** Wraps the selection (or a placeholder word) in before/after markers. */
+  wrap(before: string, after: string, placeholder: string) {
+    const el = this.area()?.nativeElement;
+    if (!el) return;
+    const v = this.value() ?? '', s = el.selectionStart, e = el.selectionEnd;
+    const sel = v.slice(s, e) || placeholder;
+    this.update(v.slice(0, s) + before + sel + after + v.slice(e), s + before.length, s + before.length + sel.length);
+  }
+
+  link() {
+    const el = this.area()?.nativeElement;
+    if (!el) return;
+    const v = this.value() ?? '', s = el.selectionStart, e = el.selectionEnd;
+    const label = v.slice(s, e) || 'link text';
+    const text = `[${label}](https://)`;
+    const urlStart = s + label.length + 3;
+    this.update(v.slice(0, s) + text + v.slice(e), urlStart, urlStart + 8);
+  }
+
+  /** Adds a prefix to every selected line (lists, headings, quotes). */
+  prefix(p: string) {
+    const el = this.area()?.nativeElement;
+    if (!el) return;
+    const v = this.value() ?? '';
+    const start = v.lastIndexOf('\n', el.selectionStart - 1) + 1;
+    const end = el.selectionEnd;
+    let n = 0;
+    const lines = v.slice(start, end).split('\n').map(l => p === '1. ' ? `${++n}. ${l}` : p + l).join('\n');
+    this.update(v.slice(0, start) + lines + v.slice(end), start + lines.length, start + lines.length);
+  }
+
+  private update(text: string, selStart: number, selEnd: number) {
+    this.value.set(text);
+    const el = this.area()?.nativeElement;
+    setTimeout(() => { if (el) { el.value = text; el.focus(); el.setSelectionRange(selStart, selEnd); } });
+  }
+}

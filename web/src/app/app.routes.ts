@@ -1,0 +1,49 @@
+import { Routes } from '@angular/router';
+import { authGuard, unitGuard } from './core/auth';
+
+export const routes: Routes = [
+  // Multi-unit deployments: the public list of units and creating one.
+  { path: 'privacy', loadComponent: () => import('./pages/privacy').then(m => m.PrivacyPage) },
+  { path: 'units', loadComponent: () => import('./pages/units').then(m => m.UnitsPage) },
+  { path: 'units/new', loadComponent: () => import('./pages/units').then(m => m.CreateUnitPage) },
+  { path: '', canActivateChild: [unitGuard], children: [
+  { path: '', loadComponent: () => import('./pages/home').then(m => m.HomePage) },
+  { path: 'login', loadComponent: () => import('./pages/login').then(m => m.LoginPage) },
+  { path: 'register', loadComponent: () => import('./pages/register').then(m => m.RegisterPage) },
+  { path: 'pages/:slug', loadComponent: () => import('./pages/page-view').then(m => m.PageViewPage) },
+  { path: 'auth/callback', loadComponent: () => import('./pages/login').then(m => m.AuthCallbackPage) },
+  {
+    path: '', canActivate: [authGuard], children: [
+      { path: 'events', loadComponent: () => import('./pages/events').then(m => m.EventsPage) },
+      { path: 'events/new', loadComponent: () => import('./pages/event-edit').then(m => m.EventEditPage) },
+      { path: 'events/:id', loadComponent: () => import('./pages/event-detail').then(m => m.EventDetailPage) },
+      { path: 'events/:id/edit', loadComponent: () => import('./pages/event-edit').then(m => m.EventEditPage) },
+      { path: 'events/:id/manage', loadComponent: () => import('./pages/event-manage').then(m => m.EventManagePage) },
+      { path: 'events/:id/attendance', loadComponent: () => import('./pages/event-attendance').then(m => m.EventAttendancePage) },
+      { path: 'events/:id/roster', loadComponent: () => import('./pages/event-roster').then(m => m.EventRosterPage) },
+      { path: 'posts', loadComponent: () => import('./pages/posts').then(m => m.PostsPage) },
+      { path: 'posts/new', loadComponent: () => import('./pages/post-edit').then(m => m.PostEditPage) },
+      { path: 'posts/:id', loadComponent: () => import('./pages/posts').then(m => m.PostDetailPage) },
+      { path: 'posts/:id/edit', loadComponent: () => import('./pages/post-edit').then(m => m.PostEditPage) },
+      { path: 'documents', loadComponent: () => import('./pages/documents').then(m => m.DocumentsPage) },
+      { path: 'lists', loadComponent: () => import('./pages/lists').then(m => m.ListsPage) },
+      { path: 'invite', loadComponent: () => import('./pages/invite').then(m => m.InvitePage) },
+      { path: 'members', loadComponent: () => import('./pages/members').then(m => m.MembersPage) },
+      { path: 'people/:id', loadComponent: () => import('./pages/person').then(m => m.PersonPage) },
+      { path: 'members/:id', loadComponent: () => import('./pages/member-detail').then(m => m.MemberDetailPage) },
+      { path: 'profile', loadComponent: () => import('./pages/member-detail').then(m => m.MemberDetailPage) },
+      { path: 'equipment', loadComponent: () => import('./pages/equipment').then(m => m.EquipmentPage) },
+      { path: 'channels', loadComponent: () => import('./pages/channels').then(m => m.ChannelsPage) },
+      { path: 'channels/:id', loadComponent: () => import('./pages/channel-detail').then(m => m.ChannelDetailPage) },
+      { path: 'system', loadComponent: () => import('./pages/system').then(m => m.SystemPage) },
+      { path: 'system/appearance', loadComponent: () => import('./pages/appearance').then(m => m.AppearancePage) },
+      { path: 'system/environment', loadComponent: () => import('./pages/environment').then(m => m.EnvironmentPage) },
+      // System Admin unit: every other unit, with sign-in as their System Managers (also a System tab).
+      { path: 'manage-units', loadComponent: () => import('./pages/system-units').then(m => m.SystemUnitsPage) },
+      { path: 'system/units', redirectTo: 'manage-units' },
+      { path: 'admin', loadComponent: () => import('./pages/admin').then(m => m.AdminPage) },
+    ]
+  },
+  ] },
+  { path: '**', redirectTo: '' }
+];

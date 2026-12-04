@@ -1,0 +1,767 @@
+using System.IO.Compression;
+using System.Text;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using ScoutPages.Api.Services;
+using ScoutPages.Core.Entities;
+using ScoutPages.Core.Enums;
+using ScoutPages.Core.Interfaces;
+using ScoutPages.Core.Models;
+using ScoutPages.Infrastructure.Data;
+using static ScoutPages.Api.Services.EventLogic;
+
+namespace ScoutPages.Api.Controllers;
+
+[Authorize, Route("api/events")]
+public class EventsController(AppDbContext db, AccessService access, IDocumentStorage storage, Audit audit, Notifier notifier,
+    AppSettings settings, BrandingStore branding) : ApiControllerBase
+{
+    private bool IsManager => Me.Has(SystemRoles.EventManager);
+
+    /// <summary>An event stays under "upcoming" until this long after it ends (RSVPs close when it ends).</summary>
+    public static readonly TimeSpan UpcomingGrace = TimeSpan.FromHours(6);
+
+    /// <summary>
+    /// Unpublished events, and published ones before their show-on date, are visible only to Content Writers and Event
+    /// Managers (who edit and publish them).
+    /// </summary>
+    private bool SeesDrafts => IsManager || Me.Has(SystemRoles.ContentWriter);
+    private bool CanSee(Event ev) => AccessService.IsShown(ev, DateTime.UtcNow) || SeesDrafts;
+
+    private Task<Event?> LoadEvent(int id) => db.Events
+        .Include(e => e.MinRank).Include(e => e.SwimClassification)
+        .Include(e => e.Units).ThenInclude(u => u.Unit)
+        .Include(e => e.Costs)
+        .Include(e => e.Questions).ThenInclude(q => q.Options)
+        .AsSplitQuery()
+        .FirstOrDefaultAsync(e => e.Id == id);
+
+    /// <summary>
+    /// Upcoming (or past) events with your own response, your family's RSVPs and positions. Events count as upcoming
+    /// until 6 hours after they end.
+    /// </summary>
+    [HttpGet]
+    public async Task<IActionResult> List([FromQuery] bool past = false)
+    {
+        var now = DateTime.UtcNow;
+        var meId = Me.Id;
+        var family = (await access.MyScoutIdsAsync()).Append(meId).ToList();
+        var seesDrafts = SeesDrafts;
+        var q = db.Events.AsNoTracking().Where(e => (e.IsPublished && (e.ShowOn == null || e.ShowOn <= now)) || seesDrafts);
+        var cutoff = now - UpcomingGrace;
+        q = past ? q.Where(e => e.EndDateTime < cutoff).OrderByDescending(e => e.StartDateTime)
+                 : q.Where(e => e.EndDateTime >= cutoff).OrderBy(e => e.StartDateTime);
+        var list = await q.Take(200).Select(e => new
+        {
+            e.Id, e.Title, e.Location, e.StartDateTime, e.EndDateTime, e.IsPublic, e.RsvpBy, e.RsvpUserTypes, e.FocusDocumentId, e.IsPublished, e.EquipmentRequired,
+            e.ShowOn, isVisible = e.IsPublished && (e.ShowOn == null || e.ShowOn <= now),
+            hasRequiredQuestions = e.Questions.Any(x => x.IsRequired),
+            hasQuestions = e.Questions.Any(),
+            units = e.Units.Select(u => u.Unit.Name),
+            attending = e.Rsvps.Count(r => r.IsCurrent && r.Status == RsvpStatus.Yes),
+            // Your own answer, for the dashboard.
+            myStatus = e.Rsvps.Where(r => r.IsCurrent && r.UserId == meId).Select(r => (RsvpStatus?)r.Status).FirstOrDefault(),
+            rsvps = e.Rsvps.Where(r => r.IsCurrent && family.Contains(r.UserId))
+                .Select(r => new { r.UserId, r.User.DisplayName, r.Status, r.IsLocked, needsConfirmation = r.RequiresGuardianConfirmation && r.GuardianConfirmedAt == null }),
+        }).ToListAsync();
+        var familyUsers = await db.Users.AsNoTracking().Where(u => family.Contains(u.Id) && u.IsActive && !u.IsDeleted)
+            .Select(u => new { u.Id, u.DisplayName, u.UserType }).ToListAsync();
+        // Event positions held by you and your scouts (a separate query: a DbSet inside the projection can't be translated).
+        var eventIds = list.Select(e => e.Id).ToList();
+        var positions = await db.EventAssignments.AsNoTracking()
+            .Where(a => eventIds.Contains(a.EventId) && family.Contains(a.UserId))
+            .Select(a => new { a.EventId, a.UserId, a.User.DisplayName, a.PositionTypeId }).ToListAsync();
+        var titles = await PositionTitlesAsync();
+        return Ok(list.Select(e => new
+        {
+            e.Id, e.Title, e.Location, e.StartDateTime, e.EndDateTime, e.IsPublic, e.RsvpBy, e.RsvpUserTypes, e.FocusDocumentId, e.IsPublished, e.EquipmentRequired,
+            e.ShowOn, e.isVisible, e.units, e.attending, e.myStatus, e.rsvps, e.hasRequiredQuestions, e.hasQuestions,
+            rsvpOpen = now <= (e.RsvpBy ?? e.EndDateTime) && now <= e.EndDateTime,
+            // Over: nobody can RSVP any more (still listed as upcoming for a few hours).
+            ended = now > e.EndDateTime,
+            // You and your scouts, if the event asks for your member type, for the quick RSVP buttons.
+            people = familyUsers.Where(u => e.RsvpUserTypes == UserType.None || (e.RsvpUserTypes & u.UserType) != 0)
+                .OrderBy(u => u.Id != meId).ThenBy(u => u.DisplayName)
+                .Select(u =>
+                {
+                    var r = e.rsvps.FirstOrDefault(x => x.UserId == u.Id);
+                    return new { userId = u.Id, u.DisplayName, u.UserType, isSelf = u.Id == meId, status = r?.Status, isLocked = r?.IsLocked ?? false,
+                        needsConfirmation = r?.needsConfirmation ?? false };
+                }),
+            positions = positions.Where(a => a.EventId == e.Id)
+                .Select(a => new { a.UserId, a.DisplayName, position = a.PositionTypeId, title = titles[a.PositionTypeId], isMe = a.UserId == meId }),
+        }));
+    }
+
+    /// <summary>An event with costs, questions, documents, equipment, attendees (with den/patrol and positions), and an RSVP form for you and your scouts.</summary>
+    [HttpGet("{id:int}")]
+    public async Task<IActionResult> Get(int id)
+    {
+        var ev = await LoadEvent(id);
+        if (ev == null || !CanSee(ev)) return NotFound();
+        var scoutIds = await access.MyScoutIdsAsync();
+        var family = await db.Users.AsNoTracking().Include(u => u.Rank).Include(u => u.SwimClassification)
+            .Where(u => u.Id == Me.Id || scoutIds.Contains(u.Id)).ToListAsync();
+        var titles = await PositionTitlesAsync();
+        var mine = await db.EventAssignments.Where(a => a.EventId == id && a.UserId == Me.Id).Select(a => a.PositionTypeId).ToListAsync();
+        var myAssignments = await db.EventPositionTypes.IgnoreQueryFilters(QueryFilters.AllButTenant).Where(p => mine.Contains(p.Id) && p.Builtin != null)
+            .Select(p => p.Builtin!.Value).ToListAsync();
+
+        var people = new List<object>();
+        foreach (var u in family.OrderBy(u => u.Id != Me.Id))
+        {
+            var history = await db.EventRsvps.AsNoTracking().Include(r => r.QuestionResponses).Include(r => r.Documents).ThenInclude(d => d.Document)
+                .Where(r => r.EventId == id && r.UserId == u.Id).OrderByDescending(r => r.CreatedAt).ToListAsync();
+            var current = history.FirstOrDefault(r => r.IsCurrent);
+            var firstYes = history.Where(r => r.Status == RsvpStatus.Yes).Select(r => (DateTime?)r.CreatedAt).Min();
+            var (errors, warnings) = CheckEligibility(ev, u);
+            var contactOptions = await RsvpContactOptionsAsync(u.Id);
+            // The member's primary emergency contact, else their first emergency contact.
+            var defaultContact = contactOptions.Any(o => o.UserId == u.PrimaryContactUserId) ? u.PrimaryContactUserId
+                : await db.UserRelationships.Where(r => r.UserId == u.Id && r.Type == RelationshipType.EmergencyContact)
+                    .Select(r => (int?)r.RelatedUserId).FirstOrDefaultAsync();
+            people.Add(new
+            {
+                userId = u.Id, u.DisplayName, u.UserType, isSelf = u.Id == Me.Id,
+                // Members whose type the event doesn't ask for get no RSVP buttons.
+                forThisEvent = ev.RsvpUserTypes == UserType.None || (ev.RsvpUserTypes & u.UserType) != 0,
+                eligible = errors.Count == 0, errors, warnings,
+                cost = CalculateCost(ev, u, firstYes, current),
+                defaultEmergencyContactUserId = defaultContact,
+                contactOptions,
+                rsvp = current == null ? null : MapRsvp(current),
+                historyCount = history.Count
+            });
+        }
+
+        // Options made from a list show the list item's icon.
+        var optionItemIds = ev.Questions.SelectMany(q => q.Options).Where(o => o.ListItemId != null).Select(o => o.ListItemId!.Value).Distinct().ToList();
+        var optionIcons = (await db.ItemListItems.AsNoTracking().Where(i => optionItemIds.Contains(i.Id) && i.IconVersion != null)
+                .Select(i => new { i.Id, i.IconVersion }).ToListAsync())
+            .ToDictionary(i => i.Id, i => ImageSniffer.IconUrl(ListsController.IconKind, i.Id, i.IconVersion));
+        var docs = await db.EventDocuments.Where(d => d.EventId == id)
+            .Select(d => new { d.Document.Id, d.Document.Title, d.Document.FileName, d.Document.DocumentType, d.Document.ContentType }).ToListAsync();
+        var equipment = await db.EventEquipment.Where(x => x.EventId == id).Select(x => new
+        {
+            x.Equipment.Id, x.Equipment.Title, x.Equipment.AssetTag, x.Equipment.Condition,
+            checkedOutTo = x.Equipment.Checkouts.Where(c => c.CheckinDate == null && !c.IsDeleted).Select(c => new { c.Id, c.UserId, c.User.DisplayName }).FirstOrDefault()
+        }).ToListAsync();
+        // Equipment is turned off on this site, or this outing doesn't need any.
+        if (!branding.Current.EquipmentEnabled || !ev.EquipmentRequired) equipment.Clear();
+        var assignments = (await db.EventAssignments.Where(a => a.EventId == id)
+                .Select(a => new { a.Id, a.UserId, a.User.DisplayName, a.PositionTypeId }).ToListAsync())
+            .Select(a => new { a.Id, a.UserId, a.DisplayName, position = a.PositionTypeId, title = titles[a.PositionTypeId] }).ToList();
+        var drivers = await db.EventRsvps.Where(r => r.EventId == id && r.IsCurrent && r.Status == RsvpStatus.Yes && r.AvailableToDrive == true).CountAsync();
+        // Everyone attending, for the attendee list (grouped by den/patrol on the page) and position/equipment pickers.
+        var attendees = (await db.EventRsvps.AsNoTracking().Where(r => r.EventId == id && r.IsCurrent && r.Status == RsvpStatus.Yes)
+                .Select(r => new { r.UserId, r.User.DisplayName, r.User.UserType, unit = r.User.Unit!.Name }).ToListAsync())
+            .Select(r => new
+            {
+                r.UserId, r.DisplayName, r.UserType,
+                unit = r.unit ?? (r.UserType == UserType.Scout ? "No den/patrol" : "Adults"),
+                positions = assignments.Where(a => a.UserId == r.UserId).Select(a => new { a.Id, a.position, a.title }),
+            }).OrderBy(r => r.unit == "Adults").ThenBy(r => r.unit).ThenBy(r => r.DisplayName).ToList();
+        var isAttendingLeader = Me.IsLeader && await db.EventRsvps.AnyAsync(r => r.EventId == id && r.UserId == Me.Id && r.IsCurrent && r.Status == RsvpStatus.Yes);
+        var myCheckIn = ev.AttendanceEnabled
+            ? await db.EventAttendances.Where(a => a.EventId == id && a.UserId == Me.Id).Select(a => (DateTime?)a.CheckedInAt).FirstOrDefaultAsync() : null;
+
+        return Ok(new
+        {
+            ev.Id, ev.Title, ev.Description, ev.Location, ev.MinAge, ev.MinRankId, minRank = ev.MinRank?.Title, ev.FocusDocumentId,
+            ev.StartDateTime, ev.EndDateTime, ev.RsvpUserTypes, ev.IsPublic, ev.IsPublished, ev.PublishedAt, ev.ShowOn,
+            isVisible = AccessService.IsShown(ev, DateTime.UtcNow), ev.RsvpBy, rsvpDeadline = ev.EffectiveRsvpBy, ended = DateTime.UtcNow > ev.EndDateTime,
+            ev.AttendanceEnabled, ev.SelfCheckIn, myCheckIn, selfCheckInOpen = ev.SelfCheckIn && AttendanceController.SelfCheckInWindow(ev, DateTime.UtcNow),
+            attendedCount = ev.AttendanceEnabled ? await db.EventAttendances.CountAsync(a => a.EventId == id) : 0,
+            canTakeAttendance = ev.AttendanceEnabled && (IsManager || await access.HasEventPositionAsync(id, EventPosition.EventMaster)),
+            ev.DriversNeeded, driversConfirmed = drivers, ev.EquipmentRequired, ev.SwimClassificationId, swimClassification = ev.SwimClassification?.Title,
+            units = ev.Units.Select(u => new { u.UnitId, u.Unit.Name }),
+            costs = ev.Costs.OrderBy(c => c.AppliesUntil == null).ThenBy(c => c.AppliesUntil).Select(c => new { c.Id, c.Label, c.Amount, c.AppliesUntil, c.AppliesToUserTypes }),
+            questions = ev.Questions.OrderBy(q => q.SortOrder).Select(q => new
+            {
+                q.Id, q.Text, q.Type, q.IsRequired, q.SortOrder, q.YesCost, q.ChoiceCount, q.ListId, q.ForUserTypes,
+                options = q.Options.OrderBy(o => o.SortOrder).Select(o => new { o.Id, o.Text, o.AdditionalCost, o.SortOrder,
+                    iconUrl = o.ListItemId is int li && optionIcons.TryGetValue(li, out var url) ? url : null })
+            }),
+            documents = docs, equipment, assignments, people, attendees,
+            myPositions = mine.Select(x => titles[x]),
+            permissions = new
+            {
+                manage = IsManager,
+                roster = await access.CanViewEventRosterAsync(id),
+                healthForms = Me.Has(SystemRoles.HealthOfficer) || myAssignments.Contains(EventPosition.HealthOfficer),
+                postMessage = isAttendingLeader,
+                // Check equipment out and in for attending members.
+                quartermaster = Me.Has(SystemRoles.Quartermaster) || Me.IsLeader || myAssignments.Contains(EventPosition.Quartermaster)
+                    || myAssignments.Contains(EventPosition.SeniorPatrolLeader) || myAssignments.Contains(EventPosition.AssistantSeniorPatrolLeader),
+            }
+        });
+    }
+
+    private static object MapRsvp(EventRsvp r) => new
+    {
+        r.Id, r.Status, r.IsLocked, r.CreatedAt, r.SubmittedByUserId,
+        r.RequiresGuardianConfirmation, r.GuardianConfirmedAt, r.GuardianConfirmedByUserId,
+        r.AvailableToDrive, r.VehicleSeats, r.ContactIfAssistanceRequired, r.EmergencyContactUserId, r.Notes,
+        answers = r.QuestionResponses.GroupBy(a => a.QuestionId).Select(g => new
+        {
+            questionId = g.Key, boolValue = g.Select(a => a.BoolValue).FirstOrDefault(a => a != null),
+            optionIds = g.Where(a => a.OptionId != null).OrderBy(a => a.Rank ?? 0).Select(a => a.OptionId!.Value)
+        }),
+        documents = r.Documents.Select(d => new { d.DocumentId, d.Document?.FileName, d.Document?.Title, d.Document?.ContentType })
+    };
+
+    // ───────────── Create / update ─────────────
+
+    public record CostDto(int? Id, string Label, decimal Amount, DateTime? AppliesUntil, UserType AppliesToUserTypes);
+    public record OptionDto(int? Id, string Text, decimal AdditionalCost);
+    /// <summary>ListId: take the options from a managed list (Event Managers' Lists tab); Options is then ignored.</summary>
+    public record QuestionDto(int? Id, string Text, QuestionType Type, bool IsRequired, decimal YesCost, int ChoiceCount, List<OptionDto>? Options, int? ListId = null,
+        UserType ForUserTypes = UserType.None);
+    public record EventRequest(
+        string Title, string? Description, string? Location, int? MinAge, int? MinRankId, DateTime StartDateTime, DateTime EndDateTime,
+        UserType RsvpUserTypes, bool IsPublic, DateTime? RsvpBy, int DriversNeeded, int? SwimClassificationId,
+        List<int>? UnitIds, List<CostDto>? Costs, List<QuestionDto>? Questions, List<int>? DocumentIds, int? FocusDocumentId = null,
+        bool IsPublished = true, bool EquipmentRequired = false, DateTime? ShowOn = null, bool AttendanceEnabled = false, bool SelfCheckIn = false);
+
+    /// <summary>Event Manager: creates an event with costs, questions, dens/patrols, documents and a focus image.</summary>
+    [HttpPost]
+    public async Task<IActionResult> Create([FromBody] EventRequest req)
+    {
+        if (!IsManager) return Forbidden();
+        var ev = new Event { CreatedByUserId = Me.Id };
+        var err = Apply(ev, req) ?? await FocusImage.ValidateAsync(db, req.FocusDocumentId, req.DocumentIds);
+        if (err != null) return Problem400(err);
+        db.Events.Add(ev);
+        await db.SaveChangesAsync();
+        await SyncChildren(ev, req);
+        return Ok(new { ev.Id });
+    }
+
+    /// <summary>Event Manager: updates an event. Removed questions keep the answers already given.</summary>
+    [HttpPut("{id:int}")]
+    public async Task<IActionResult> Update(int id, [FromBody] EventRequest req)
+    {
+        if (!IsManager) return Forbidden();
+        var ev = await LoadEvent(id);
+        if (ev == null) return NotFound();
+        var err = Apply(ev, req) ?? await FocusImage.ValidateAsync(db, req.FocusDocumentId, req.DocumentIds);
+        if (err != null) return Problem400(err);
+        await db.SaveChangesAsync();
+        await SyncChildren(ev, req);
+        return NoContent();
+    }
+
+    private static string? Apply(Event ev, EventRequest r)
+    {
+        if (string.IsNullOrWhiteSpace(r.Title)) return "Title is required.";
+        if (r.EndDateTime < r.StartDateTime) return "End must be after start.";
+        if (r.RsvpBy != null && r.RsvpBy > r.EndDateTime) return "RSVP-by date must be before the event ends.";
+        ev.Title = r.Title.Trim(); ev.Description = r.Description; ev.Location = r.Location; ev.MinAge = r.MinAge; ev.MinRankId = r.MinRankId;
+        ev.StartDateTime = DateTime.SpecifyKind(r.StartDateTime.ToUniversalTime(), DateTimeKind.Utc);
+        ev.EndDateTime = DateTime.SpecifyKind(r.EndDateTime.ToUniversalTime(), DateTimeKind.Utc);
+        ev.RsvpBy = r.RsvpBy?.ToUniversalTime();
+        ev.RsvpUserTypes = r.RsvpUserTypes; ev.IsPublic = r.IsPublic; ev.DriversNeeded = Math.Max(0, r.DriversNeeded);
+        ev.SwimClassificationId = r.SwimClassificationId;
+        ev.EquipmentRequired = r.EquipmentRequired;
+        ev.FocusDocumentId = r.FocusDocumentId;
+        ev.IsPublished = r.IsPublished;
+        if (r.IsPublished) ev.PublishedAt ??= DateTime.UtcNow;
+        ev.ShowOn = r.ShowOn is { } show ? DateTime.SpecifyKind(show.ToUniversalTime(), DateTimeKind.Utc) : null;
+        ev.AttendanceEnabled = r.AttendanceEnabled; ev.SelfCheckIn = r.AttendanceEnabled && r.SelfCheckIn;
+        return null;
+    }
+
+    private async Task SyncChildren(Event ev, EventRequest req)
+    {
+        // Units
+        var unitIds = req.UnitIds ?? [];
+        var units = await db.EventUnits.Where(u => u.EventId == ev.Id).ToListAsync();
+        foreach (var u in units.Where(u => !unitIds.Contains(u.UnitId))) db.EventUnits.Remove(u);
+        foreach (var uid in unitIds.Distinct().Where(i => units.All(u => u.UnitId != i))) db.EventUnits.Add(new EventUnit { EventId = ev.Id, UnitId = uid });
+
+        // Costs
+        var costs = await db.EventCosts.Where(c => c.EventId == ev.Id).ToListAsync();
+        var reqCosts = req.Costs ?? [];
+        foreach (var c in costs.Where(c => reqCosts.All(r => r.Id != c.Id))) db.EventCosts.Remove(c);
+        foreach (var rc in reqCosts)
+        {
+            var c = rc.Id == null ? null : costs.FirstOrDefault(x => x.Id == rc.Id);
+            if (c == null) { c = new EventCost { EventId = ev.Id }; db.EventCosts.Add(c); }
+            c.Label = rc.Label; c.Amount = rc.Amount; c.AppliesUntil = rc.AppliesUntil?.ToUniversalTime(); c.AppliesToUserTypes = rc.AppliesToUserTypes;
+        }
+
+        // Questions + options (removed ones are soft-deleted; answers already given are kept)
+        var questions = await db.EventQuestions.Include(q => q.Options).Where(q => q.EventId == ev.Id).ToListAsync();
+        var reqQs = req.Questions ?? [];
+        var listIds = reqQs.Where(q => q.Type != QuestionType.Boolean && q.ListId != null).Select(q => q.ListId!.Value).Distinct().ToList();
+        var listItems = new Dictionary<int, List<ItemListItem>>();
+        foreach (var lid in listIds)
+            if (await db.ItemLists.AnyAsync(l => l.Id == lid)) listItems[lid] = await ListOptions.ItemsAsync(db, lid);
+        foreach (var q in questions.Where(q => reqQs.All(r => r.Id != q.Id)))
+        {
+            // Soft delete in place (Remove() would try to sever the loaded options).
+            q.IsDeleted = true; q.DeletedAt = DateTime.UtcNow;
+            foreach (var o in q.Options) { o.IsDeleted = true; o.DeletedAt = DateTime.UtcNow; }
+        }
+        for (var i = 0; i < reqQs.Count; i++)
+        {
+            var rq = reqQs[i];
+            var q = rq.Id == null ? null : questions.FirstOrDefault(x => x.Id == rq.Id);
+            if (q == null) { q = new EventQuestion { EventId = ev.Id }; db.EventQuestions.Add(q); }
+            q.Text = rq.Text; q.Type = rq.Type; q.IsRequired = rq.IsRequired; q.YesCost = rq.YesCost; q.ChoiceCount = Math.Max(0, rq.ChoiceCount); q.SortOrder = i;
+            q.ForUserTypes = rq.ForUserTypes;
+            q.ListId = rq.Type != QuestionType.Boolean && rq.ListId is int l && listItems.ContainsKey(l) ? l : null;
+            if (q.ListId is int listId) { ListOptions.Apply(q, listItems[listId]); continue; }
+            var reqOpts = rq.Type == QuestionType.Boolean ? [] : rq.Options ?? [];
+            foreach (var o in q.Options.Where(o => !o.IsDeleted && reqOpts.All(r => r.Id != o.Id)).ToList()) { o.IsDeleted = true; o.DeletedAt = DateTime.UtcNow; }
+            for (var j = 0; j < reqOpts.Count; j++)
+            {
+                var ro = reqOpts[j];
+                var o = ro.Id == null ? null : q.Options.FirstOrDefault(x => x.Id == ro.Id);
+                if (o == null) { o = new EventQuestionOption(); q.Options.Add(o); }
+                o.Text = ro.Text; o.AdditionalCost = ro.AdditionalCost; o.SortOrder = j;
+            }
+        }
+
+        // Documents
+        var docIds = req.DocumentIds ?? [];
+        var docs = await db.EventDocuments.Where(d => d.EventId == ev.Id).ToListAsync();
+        foreach (var d in docs.Where(d => !docIds.Contains(d.DocumentId))) db.EventDocuments.Remove(d);
+        foreach (var did in docIds.Distinct().Where(i => docs.All(d => d.DocumentId != i)))
+            if (await db.Documents.AnyAsync(d => d.Id == did && (d.DocumentType & DocumentType.Health) == 0))
+                db.EventDocuments.Add(new EventDocument { EventId = ev.Id, DocumentId = did });
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>Event Manager: deletes an event (hidden, not erased).</summary>
+    [HttpDelete("{id:int}")]
+    public async Task<IActionResult> Delete(int id)
+    {
+        if (!IsManager) return Forbidden();
+        var ev = await db.Events.FindAsync(id);
+        if (ev == null) return NotFound();
+        db.Events.Remove(ev); // soft delete
+        await db.SaveChangesAsync();
+        return NoContent();
+    }
+
+    // ───────────── RSVP ─────────────
+
+    /// <summary>Who can be named as a member's emergency contact on an RSVP: their guardians and emergency contacts.</summary>
+    private async Task<List<ContactOption>> RsvpContactOptionsAsync(int userId)
+    {
+        var rels = await db.UserRelationships.AsNoTracking()
+            .Where(r => r.UserId == userId && (r.Type == RelationshipType.Guardian || r.Type == RelationshipType.EmergencyContact)
+                        && r.RelatedUser.IsActive && !r.RelatedUser.IsDeleted)
+            .Select(r => new { r.RelatedUserId, r.RelatedUser.DisplayName, r.RelatedUser.Phone, r.Type })
+            .ToListAsync();
+        // Someone who is both is listed once, as a guardian.
+        return rels.GroupBy(r => r.RelatedUserId)
+            .Select(g => g.OrderBy(r => r.Type).First())
+            .OrderBy(r => r.Type).ThenBy(r => r.DisplayName)
+            .Select(r => new ContactOption(r.RelatedUserId, r.DisplayName, r.Phone, r.Type == RelationshipType.Guardian ? "Guardian" : "Emergency contact"))
+            .ToList();
+    }
+
+    public record ContactOption(int UserId, string DisplayName, string? Phone, string Relation);
+
+    public record RsvpRequest(RsvpStatus Status, bool? AvailableToDrive, int? VehicleSeats, bool? ContactIfAssistanceRequired,
+        int? EmergencyContactUserId, string? Notes, List<AnswerDto>? Answers, List<int>? DocumentIds);
+
+    /// <summary>
+    /// Submit or change an RSVP for yourself, your scout (as guardian) or anyone (Event Manager). Scouts answer
+    /// "Want to" or "No" for themselves; "Yes" for a scout comes from a guardian (or an Event Manager).
+    /// Every change is a new row; the previous row stays as history.
+    /// </summary>
+    [HttpPost("{id:int}/rsvp/{userId:int}")]
+    public async Task<IActionResult> Rsvp(int id, int userId, [FromBody] RsvpRequest req)
+    {
+        var ev = await LoadEvent(id);
+        if (ev == null || !CanSee(ev)) return NotFound();
+        var isSelf = userId == Me.Id;
+        var isGuardian = !isSelf && await access.IsGuardianOfAsync(Me.Id, userId);
+        if (!isSelf && !isGuardian && !IsManager) return Forbidden();
+
+        var user = await db.Users.Include(u => u.Rank).Include(u => u.SwimClassification).FirstOrDefaultAsync(u => u.Id == userId && !u.IsDeleted && u.IsActive);
+        if (user == null) return NotFound();
+        // A scout can say they want to go (or can't); only a guardian, or an Event Manager, marks them as going.
+        if (user.UserType == UserType.Scout && isSelf && req.Status == RsvpStatus.Yes && !IsManager)
+            return Forbidden("Choose \"Want to\". A guardian marks you as going.");
+        var current = await db.EventRsvps.Include(r => r.QuestionResponses).Include(r => r.Documents)
+            .FirstOrDefaultAsync(r => r.EventId == id && r.UserId == userId && r.IsCurrent);
+
+        // Nobody RSVPs to an event that's over, Event Managers included.
+        if (DateTime.UtcNow > ev.EndDateTime) return Forbidden("This event has ended, so RSVPs are closed.");
+        if (!IsManager)
+        {
+            if (current?.IsLocked == true) return Forbidden("This RSVP is locked. Contact an Event Manager to change it.");
+            if (DateTime.UtcNow > ev.EffectiveRsvpBy) return Forbidden("RSVPs for this event are closed.");
+            if (req.Status != RsvpStatus.No)
+            {
+                var (errors, _) = CheckEligibility(ev, user);
+                if (errors.Count > 0) return Problem400(errors.ToArray());
+            }
+        }
+        // The emergency contact must be one of the member's guardians or emergency contacts. Re-saving an RSVP
+        // (e.g. an Event Manager changing its status) may keep the contact it already had.
+        if (req.EmergencyContactUserId is int ec && ec != current?.EmergencyContactUserId
+            && (await RsvpContactOptionsAsync(userId)).All(o => o.UserId != ec))
+            return Problem400("Choose one of this member's guardians or emergency contacts.");
+
+        var answers = req.Answers ?? [];
+        var answerErrors = ValidateAnswers(ev, user.UserType, answers, req.Status == RsvpStatus.Yes);
+        if (answerErrors.Count > 0) return Problem400(answerErrors.ToArray());
+
+        var isLeader = user.UserType == UserType.RegisteredLeader;
+        var row = new EventRsvp
+        {
+            EventId = id, UserId = userId, SubmittedByUserId = Me.Id, Status = req.Status, IsCurrent = true,
+            IsLocked = current?.IsLocked ?? false,
+            AvailableToDrive = isLeader && req.Status == RsvpStatus.Yes ? req.AvailableToDrive : null,
+            VehicleSeats = isLeader && req.Status == RsvpStatus.Yes && req.AvailableToDrive == true ? req.VehicleSeats : null,
+            ContactIfAssistanceRequired = isLeader && req.Status == RsvpStatus.No ? req.ContactIfAssistanceRequired : null,
+            EmergencyContactUserId = req.EmergencyContactUserId, Notes = req.Notes,
+            RequiresGuardianConfirmation = user.UserType == UserType.Scout,
+        };
+        // Scout RSVPs need a guardian's confirmation. A guardian submitting confirms it; an unchanged
+        // status keeps an earlier confirmation.
+        if (row.RequiresGuardianConfirmation)
+        {
+            if (isGuardian) { row.GuardianConfirmedByUserId = Me.Id; row.GuardianConfirmedAt = DateTime.UtcNow; }
+            else if (current != null && current.Status == req.Status && current.GuardianConfirmedAt != null)
+            { row.GuardianConfirmedByUserId = current.GuardianConfirmedByUserId; row.GuardianConfirmedAt = current.GuardianConfirmedAt; }
+        }
+        foreach (var r in ToResponses(ev, answers)) row.QuestionResponses.Add(r);
+        foreach (var did in (req.DocumentIds ?? []).Distinct())
+        {
+            var doc = await db.Documents.FindAsync(did);
+            if (doc == null || !await access.CanViewDocumentAsync(doc)) return Problem400("Attached document not found.");
+            row.Documents.Add(new EventRsvpDocument { DocumentId = did });
+        }
+        if (current != null) current.IsCurrent = false;
+        db.EventRsvps.Add(row);
+        await db.SaveChangesAsync();
+
+        if (row.RequiresGuardianConfirmation && row.GuardianConfirmedAt == null)
+        {
+            var guardians = await db.UserRelationships.Where(r => r.UserId == userId && r.Type == RelationshipType.Guardian && r.RelatedUser.IsActive)
+                .Select(r => r.RelatedUser.Email).ToListAsync();
+            notifier.Send(guardians, $"Please confirm {user.DisplayName}'s RSVP",
+                $"{user.DisplayName} responded \"{req.Status}\" to {ev.Title} ({ev.StartDateTime:MMM d}). Please review and confirm.", $"/events/{id}");
+        }
+        return Ok(MapRsvp(row));
+    }
+
+    /// <summary>Guardian: confirms a scout's RSVP set by an Event Manager.</summary>
+    public record StatusRequest(RsvpStatus Status);
+
+    /// <summary>
+    /// Changes only the RSVP status (the list buttons). Answers, documents, notes, driving and emergency contact are
+    /// carried over from the current RSVP, and the same rules as a full RSVP apply (required questions for Yes, scouts
+    /// can't mark themselves Yes, locks, deadlines).
+    /// </summary>
+    [HttpPut("{id:int}/rsvp/{userId:int}/status")]
+    public async Task<IActionResult> SetStatus(int id, int userId, [FromBody] StatusRequest req)
+    {
+        var current = await db.EventRsvps.AsNoTracking().Include(r => r.QuestionResponses).Include(r => r.Documents)
+            .FirstOrDefaultAsync(r => r.EventId == id && r.UserId == userId && r.IsCurrent);
+        var answers = current?.QuestionResponses.GroupBy(a => a.QuestionId)
+            .Select(g => new AnswerDto(g.Key, g.Select(a => a.BoolValue).FirstOrDefault(a => a != null),
+                g.Where(a => a.OptionId != null).OrderBy(a => a.Rank ?? 0).Select(a => a.OptionId!.Value).ToList()))
+            .ToList() ?? [];
+        return await Rsvp(id, userId, new RsvpRequest(req.Status, current?.AvailableToDrive, current?.VehicleSeats, current?.ContactIfAssistanceRequired,
+            current?.EmergencyContactUserId, current?.Notes, answers, current?.Documents.Select(d => d.DocumentId).ToList()));
+    }
+
+    [HttpPost("{id:int}/rsvp/{userId:int}/confirm")]
+    public async Task<IActionResult> Confirm(int id, int userId)
+    {
+        if (!await access.IsGuardianOfAsync(Me.Id, userId)) return Forbidden("Only a guardian can confirm a youth member's RSVP.");
+        if (await db.Events.AnyAsync(e => e.Id == id && e.EndDateTime < DateTime.UtcNow)) return Forbidden("This event has ended, so RSVPs are closed.");
+        var current = await db.EventRsvps.FirstOrDefaultAsync(r => r.EventId == id && r.UserId == userId && r.IsCurrent);
+        if (current == null) return NotFound();
+        if (current.GuardianConfirmedAt == null)
+        {
+            current.GuardianConfirmedAt = DateTime.UtcNow;
+            current.GuardianConfirmedByUserId = Me.Id;
+            await db.SaveChangesAsync();
+        }
+        return NoContent();
+    }
+
+    /// <summary>Every RSVP submission for a member (the member, their guardian, or an Event Manager).</summary>
+    [HttpGet("{id:int}/rsvp/{userId:int}/history")]
+    public async Task<IActionResult> History(int id, int userId)
+    {
+        if (userId != Me.Id && !IsManager && !await access.IsGuardianOfAsync(Me.Id, userId)) return Forbidden();
+        var rows = await db.EventRsvps.AsNoTracking().Include(r => r.QuestionResponses).Include(r => r.Documents)
+            .Where(r => r.EventId == id && r.UserId == userId).OrderByDescending(r => r.CreatedAt).ToListAsync();
+        var names = await db.Users.Where(u => rows.Select(r => r.SubmittedByUserId).Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.DisplayName);
+        return Ok(rows.Select(r => new { rsvp = MapRsvp(r), submittedBy = names.GetValueOrDefault(r.SubmittedByUserId), r.IsCurrent }));
+    }
+
+    /// <summary>All current RSVPs with answers and costs (Event Managers, Event Master, Health Officers).</summary>
+    [HttpGet("{id:int}/rsvps")]
+    public async Task<IActionResult> AllRsvps(int id)
+    {
+        if (!await access.CanViewEventRosterAsync(id)) return Forbidden();
+        var ev = await LoadEvent(id);
+        if (ev == null) return NotFound();
+        var rows = await db.EventRsvps.AsNoTracking().Include(r => r.User).ThenInclude(u => u.Rank)
+            .Include(r => r.QuestionResponses).Include(r => r.Documents).ThenInclude(d => d.Document)
+            .Where(r => r.EventId == id && r.IsCurrent).OrderBy(r => r.User.DisplayName).ToListAsync();
+        var firstYes = await db.EventRsvps.Where(r => r.EventId == id && r.Status == RsvpStatus.Yes)
+            .GroupBy(r => r.UserId).Select(g => new { g.Key, first = g.Min(r => r.CreatedAt) }).ToDictionaryAsync(x => x.Key, x => x.first);
+        var assignments = await db.EventAssignments.Where(a => a.EventId == id).ToListAsync();
+        var titles = await PositionTitlesAsync();
+        return Ok(rows.Select(r => new
+        {
+            r.UserId, r.User.DisplayName, r.User.UserType, rank = r.User.Rank?.Title,
+            rsvp = MapRsvp(r),
+            cost = CalculateCost(ev, r.User, firstYes.TryGetValue(r.UserId, out var f) ? f : null, r),
+            positions = assignments.Where(a => a.UserId == r.UserId).Select(a => new { a.Id, position = a.PositionTypeId, title = titles[a.PositionTypeId] })
+        }));
+    }
+
+    /// <summary>Event Manager: locks or unlocks an RSVP so only managers can change it.</summary>
+    [HttpPut("{id:int}/rsvp/{userId:int}/lock")]
+    public async Task<IActionResult> Lock(int id, int userId, [FromQuery] bool locked = true)
+    {
+        if (!IsManager) return Forbidden();
+        var current = await db.EventRsvps.FirstOrDefaultAsync(r => r.EventId == id && r.UserId == userId && r.IsCurrent);
+        if (current == null) return NotFound();
+        current.IsLocked = locked;
+        await db.SaveChangesAsync();
+        return NoContent();
+    }
+
+    public record AssignmentRequest(int UserId, int Position);
+
+    /// <summary>
+    /// Event positions are assigned by Event Managers to scouts and registered leaders who are attending. Position is an
+    /// event position id from /api/lookups. Event Master and Health Officer: one person per event.
+    /// </summary>
+    [HttpPost("{id:int}/assignments")]
+    public async Task<IActionResult> Assign(int id, [FromBody] AssignmentRequest req)
+    {
+        if (!IsManager) return Forbidden();
+        if (!await db.Events.AnyAsync(e => e.Id == id)) return NotFound();
+        var type = await db.EventPositionTypes.FirstOrDefaultAsync(p => p.Id == req.Position);
+        if (type == null) return Problem400("Choose an event position.");
+        if (type.OrgType != null && type.OrgType != UnitType) return Problem400($"{type.Title} isn't used by a {UnitType.ToString().ToLowerInvariant()}.");
+        var attendee = await db.EventRsvps.Where(r => r.EventId == id && r.UserId == req.UserId && r.IsCurrent && r.Status == RsvpStatus.Yes)
+            .Select(r => new { r.User.UserType }).FirstOrDefaultAsync();
+        if (attendee == null) return Problem400("Event positions can only be given to people attending (RSVP Yes).");
+        if ((attendee.UserType & EventPositions.HolderTypes) == 0) return Problem400("Event positions can only be given to youth and registered leaders.");
+        if (await db.EventAssignments.AnyAsync(a => a.EventId == id && a.UserId == req.UserId && a.PositionTypeId == type.Id)) return NoContent();
+        if (type.Builtin is { } b && EventPositions.OnePerEvent(b) && await db.EventAssignments.AnyAsync(a => a.EventId == id && a.PositionTypeId == type.Id))
+            return Problem400($"This event already has a {type.Title}. Remove them first.");
+        db.EventAssignments.Add(new EventAssignment { EventId = id, UserId = req.UserId, PositionTypeId = type.Id, AssignedByUserId = Me.Id });
+        await db.SaveChangesAsync();
+        await audit.LogAsync("EventPositionAssigned", "Event", id, $"{type.Title} -> {req.UserId}");
+        return NoContent();
+    }
+
+    /// <summary>Every event position's title, including removed ones (events that used them keep showing them).</summary>
+    private Task<Dictionary<int, string>> PositionTitlesAsync() =>
+        db.EventPositionTypes.IgnoreQueryFilters(QueryFilters.AllButTenant).AsNoTracking().ToDictionaryAsync(p => p.Id, p => p.Title);
+
+    /// <summary>Event Manager: removes an event position.</summary>
+    [HttpDelete("{id:int}/assignments/{assignmentId:int}")]
+    public async Task<IActionResult> Unassign(int id, int assignmentId)
+    {
+        if (!IsManager) return Forbidden();
+        var a = await db.EventAssignments.FirstOrDefaultAsync(x => x.Id == assignmentId && x.EventId == id);
+        if (a == null) return NotFound();
+        db.EventAssignments.Remove(a);
+        await db.SaveChangesAsync();
+        await audit.LogAsync("EventPositionRemoved", "Event", id, $"{a.PositionTypeId} -> {a.UserId}");
+        return NoContent();
+    }
+
+    // ───────────── Roster & health forms ─────────────
+
+    /// <summary>
+    /// Event roster: attendees (current "Yes") with their answers to the event's questions (one CSV column per
+    /// question). Health form type/date only; downloading forms needs the Health Officer role or the event's
+    /// Health Officer position.
+    /// </summary>
+    [HttpGet("{id:int}/roster")]
+    public async Task<IActionResult> Roster(int id, [FromQuery] string? format)
+    {
+        if (!await access.CanViewEventRosterAsync(id)) return Forbidden();
+        var ev = await db.Events.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id);
+        if (ev == null) return NotFound();
+        var canHealth = Me.Has(SystemRoles.HealthOfficer) || await access.HasEventPositionAsync(id, EventPosition.HealthOfficer);
+        var rsvps = await db.EventRsvps.AsNoTracking()
+            .Where(r => r.EventId == id && r.IsCurrent && r.Status == RsvpStatus.Yes)
+            .Select(r => new
+            {
+                r.Id, r.UserId, r.User.DisplayName, r.User.Email, r.User.Phone, r.User.UserType, r.User.Allergies,
+                rank = r.User.Rank!.Title, swim = r.User.SwimClassification!.Title, r.User.SwimClassificationDate,
+                r.User.HealthDocumentType, r.User.HealthDocumentDate, hasHealth = r.User.HealthDocumentId != null,
+                ecId = r.EmergencyContactUserId, primary = r.User.PrimaryContactUserId,
+                needsConfirmation = r.RequiresGuardianConfirmation && r.GuardianConfirmedAt == null
+            }).OrderBy(r => r.UserType).ThenBy(r => r.DisplayName).ToListAsync();
+
+        // Emergency contact: the one on the RSVP, else the member's primary contact, else their first emergency contact, else a guardian.
+        var userIds = rsvps.Select(r => r.UserId).ToList();
+        var rels = await db.UserRelationships.AsNoTracking().Where(r => userIds.Contains(r.UserId))
+            .Select(r => new { r.UserId, r.Type, r.RelatedUserId }).ToListAsync();
+        var contactIds = rsvps.Select(r => r.ecId).Where(x => x != null).Select(x => x!.Value).Concat(rels.Select(r => r.RelatedUserId)).Distinct().ToList();
+        var contacts = await db.Users.AsNoTracking().Where(u => contactIds.Contains(u.Id))
+            .ToDictionaryAsync(u => u.Id, u => new { u.DisplayName, u.Phone, u.Email });
+        var positions = await db.EventAssignments.Where(a => a.EventId == id).ToListAsync();
+        var titles = await PositionTitlesAsync();
+        // Answers to the event's questions; options removed since keep their text.
+        var questions = await db.EventQuestions.AsNoTracking().Where(q => q.EventId == id).OrderBy(q => q.SortOrder)
+            .Select(q => new { q.Id, q.Text, q.Type }).ToListAsync();
+        var qIds = questions.Select(q => q.Id).ToList();
+        var optionText = await db.EventQuestionOptions.IgnoreQueryFilters(QueryFilters.AllButTenant).AsNoTracking().Where(o => qIds.Contains(o.QuestionId))
+            .ToDictionaryAsync(o => o.Id, o => o.Text);
+        var rsvpIds = rsvps.Select(r => r.Id).ToList();
+        var answerRows = await db.EventQuestionResponses.AsNoTracking().Where(a => rsvpIds.Contains(a.RsvpId))
+            .Select(a => new { a.RsvpId, a.QuestionId, a.BoolValue, a.OptionId, a.Rank }).ToListAsync();
+        List<string> AnswersFor(int rsvpId) => questions.Select(q => Questions.Describe(q.Type,
+            answerRows.Where(a => a.RsvpId == rsvpId && a.QuestionId == q.Id).Select(a => (a.BoolValue, a.OptionId, a.Rank)),
+            o => optionText.TryGetValue(o, out var t) ? t : null)).ToList();
+
+        var rows = rsvps.Select(r =>
+        {
+            var cid = r.ecId
+                ?? (rels.Any(x => x.UserId == r.UserId && x.RelatedUserId == r.primary) ? r.primary : null)
+                ?? rels.Where(x => x.UserId == r.UserId && x.Type == RelationshipType.EmergencyContact).Select(x => (int?)x.RelatedUserId).FirstOrDefault()
+                ?? rels.Where(x => x.UserId == r.UserId && x.Type == RelationshipType.Guardian).Select(x => (int?)x.RelatedUserId).FirstOrDefault();
+            var c = cid != null && contacts.TryGetValue(cid.Value, out var cc) ? cc : null;
+            return new
+            {
+                r.UserId, name = r.DisplayName, r.Email, r.Phone, r.UserType, r.rank, r.Allergies,
+                swimClassification = r.swim, r.SwimClassificationDate, healthFormType = r.HealthDocumentType, healthFormDate = r.HealthDocumentDate,
+                emergencyContactName = c?.DisplayName, emergencyContactPhone = c?.Phone, emergencyContactEmail = c?.Email,
+                positions = positions.Where(p => p.UserId == r.UserId).Select(p => titles[p.PositionTypeId]).ToList(),
+                answers = AnswersFor(r.Id),
+                r.needsConfirmation, canDownloadHealth = canHealth && r.hasHealth
+            };
+        }).ToList();
+
+        await audit.LogAsync("EventRosterViewed", "Event", id, format);
+        if (format == "csv")
+        {
+            var sb = new StringBuilder(string.Join(",", new[] { "Name", "Type", "Rank", "Email", "Phone", "Swim Classification", "Swim Date",
+                "Health Form Type", "Health Form Date", "Allergies", "Emergency Contact", "EC Phone", "EC Email", "Positions" }
+                .Concat(questions.Select(q => q.Text)).Select(Csv)) + "\n");
+            foreach (var r in rows)
+                sb.AppendLine(string.Join(",", new[] { r.name, UserTypes.Label(r.UserType), r.rank, r.Email, r.Phone, r.swimClassification,
+                    r.SwimClassificationDate?.ToString("yyyy-MM-dd"), r.healthFormType?.ToString(), r.healthFormDate?.ToString("yyyy-MM-dd"),
+                    r.Allergies, r.emergencyContactName, r.emergencyContactPhone, r.emergencyContactEmail, string.Join(" / ", r.positions) }
+                    .Concat(r.answers).Select(Csv)));
+            return File(Encoding.UTF8.GetBytes(sb.ToString()), "text/csv", $"roster-{id}.csv");
+        }
+        return Ok(new { ev.Id, ev.Title, ev.StartDateTime, ev.EndDateTime, ev.Location, canDownloadHealth = canHealth,
+            questions = questions.Select(q => new { q.Id, q.Text }), rows });
+    }
+
+    private static string Csv(string? v) => v == null ? "" : v.Contains(',') || v.Contains('"') || v.Contains('\n') ? $"\"{v.Replace("\"", "\"\"")}\"" : v;
+
+    /// <summary>All attendee health forms in one zip: Health Officer role or the event's assigned Health Officer only.</summary>
+    [HttpGet("{id:int}/health-forms")]
+    public async Task<IActionResult> HealthForms(int id)
+    {
+        if (!Me.Has(SystemRoles.HealthOfficer) && !await access.HasEventPositionAsync(id, EventPosition.HealthOfficer))
+        {
+            await audit.LogAsync("HealthFormsBundleDenied", "Event", id);
+            return Forbidden();
+        }
+        var attendees = await db.EventRsvps.Where(r => r.EventId == id && r.IsCurrent && r.Status == RsvpStatus.Yes && r.User.HealthDocumentId != null)
+            .Select(r => new { r.UserId, r.User.DisplayName, docId = r.User.HealthDocumentId!.Value }).ToListAsync();
+        var tmp = new FileStream(Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose);
+        using (var zip = new ZipArchive(tmp, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var a in attendees)
+            {
+                if (!await access.CanViewHealthAsync(a.UserId)) continue;
+                var doc = await db.Documents.AsNoTracking().FirstAsync(d => d.Id == a.docId);
+                var entry = zip.CreateEntry($"{Sanitize(a.DisplayName)}-{a.UserId}{Path.GetExtension(doc.FileName)}");
+                await using var es = await entry.OpenAsync();
+                await using var src = await storage.OpenAsync(doc.StoragePath, doc.IsEncrypted);
+                await src.CopyToAsync(es);
+                await audit.LogAsync("HealthDocumentViewed", "Document", doc.Id, $"subject={a.UserId} via event {id} bundle");
+            }
+        }
+        tmp.Position = 0;
+        Response.Headers.CacheControl = "no-store";
+        return File(tmp, "application/zip", $"health-forms-event-{id}.zip");
+    }
+
+    private static string Sanitize(string s) => string.Concat(s.Select(c => char.IsLetterOrDigit(c) ? c : '_'));
+
+    // ───────────── Event messages ─────────────
+
+    /// <summary>Event messages (attendees and followers), with photos. Expiring messages disappear after 24 hours.</summary>
+    [HttpGet("{id:int}/messages")]
+    public async Task<IActionResult> Messages(int id)
+    {
+        var ev = await db.Events.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id);
+        if (ev == null || !CanSee(ev)) return NotFound();
+        var cutoff = DateTime.UtcNow.AddHours(-24);
+        return Ok(await db.EventMessages.AsNoTracking().Where(m => m.EventId == id && (!m.Expires || m.PostedAt >= cutoff))
+            .OrderByDescending(m => m.PostedAt).Select(m => new
+            {
+                m.Id, m.UserId, m.User.DisplayName, m.Message, m.PostedAt, m.Expires,
+                expiresAt = m.Expires ? m.PostedAt.AddHours(24) : (DateTime?)null,
+                photos = m.Photos.Select(p => p.DocumentId)
+            }).ToListAsync());
+    }
+
+    public record EventMessageRequest(string Message, bool Expires, List<int>? PhotoDocumentIds);
+
+    /// <summary>Any attending Registered Leader may post.</summary>
+    [HttpPost("{id:int}/messages")]
+    public async Task<IActionResult> PostMessage(int id, [FromBody] EventMessageRequest req)
+    {
+        var ev = await db.Events.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id);
+        if (ev == null || !CanSee(ev)) return NotFound();
+        var attending = await db.EventRsvps.AnyAsync(r => r.EventId == id && r.UserId == Me.Id && r.IsCurrent && r.Status == RsvpStatus.Yes);
+        if (!Me.IsLeader || !attending) return Forbidden("Only attending Registered Leaders can post event messages.");
+        if (string.IsNullOrWhiteSpace(req.Message) && (req.PhotoDocumentIds?.Count ?? 0) == 0) return Problem400("Message is empty.");
+        var m = new EventMessage { EventId = id, UserId = Me.Id, Message = req.Message?.Trim() ?? "", Expires = req.Expires };
+        foreach (var pid in (req.PhotoDocumentIds ?? []).Distinct())
+        {
+            var doc = await db.Documents.FindAsync(pid);
+            if (doc == null || doc.IsHealth || doc.UploadedByUserId != Me.Id) return Problem400("Photo not found.");
+            m.Photos.Add(new EventMessagePhoto { DocumentId = pid });
+        }
+        db.EventMessages.Add(m);
+        await db.SaveChangesAsync();
+        return Ok(new { m.Id });
+    }
+
+    // ───────────── Equipment for event ─────────────
+
+    /// <summary>Event Manager or Quartermaster: makes an item available for the event (only events marked as needing equipment).</summary>
+    [HttpPost("{id:int}/equipment/{equipmentId:int}")]
+    public async Task<IActionResult> AddEquipment(int id, int equipmentId)
+    {
+        if (!IsManager && !Me.Has(SystemRoles.Quartermaster) && !await access.HasEventPositionAsync(id, EventPosition.Quartermaster)) return Forbidden();
+        var ev = await db.Events.FirstOrDefaultAsync(e => e.Id == id);
+        if (ev == null) return NotFound();
+        if (!ev.EquipmentRequired) return Problem400("This event isn't marked as needing equipment. Edit the event and tick \"Equipment required\" first.");
+        if (!await db.EventEquipment.AnyAsync(x => x.EventId == id && x.EquipmentId == equipmentId))
+        {
+            db.EventEquipment.Add(new EventEquipment { EventId = id, EquipmentId = equipmentId });
+            await db.SaveChangesAsync();
+        }
+        return NoContent();
+    }
+
+    /// <summary>Event Manager or Quartermaster: removes an item from the event.</summary>
+    [HttpDelete("{id:int}/equipment/{equipmentId:int}")]
+    public async Task<IActionResult> RemoveEquipment(int id, int equipmentId)
+    {
+        if (!IsManager && !Me.Has(SystemRoles.Quartermaster) && !await access.HasEventPositionAsync(id, EventPosition.Quartermaster)) return Forbidden();
+        var x = await db.EventEquipment.FirstOrDefaultAsync(x => x.EventId == id && x.EquipmentId == equipmentId);
+        if (x != null) { db.EventEquipment.Remove(x); await db.SaveChangesAsync(); }
+        return NoContent();
+    }
+}

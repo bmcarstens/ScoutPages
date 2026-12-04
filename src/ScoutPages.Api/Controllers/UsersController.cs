@@ -1,0 +1,700 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
+using ScoutPages.Api.Hubs;
+using ScoutPages.Api.Services;
+using ScoutPages.Core.Entities;
+using ScoutPages.Core.Enums;
+using ScoutPages.Core.Interfaces;
+using ScoutPages.Core.Models;
+using ScoutPages.Infrastructure.Data;
+
+namespace ScoutPages.Api.Controllers;
+
+[Authorize, Route("api/users")]
+public class UsersController(AppDbContext db, AccessService access, IDocumentStorage storage, Audit audit,
+    UserManager<User> userManager, IHubContext<MessagingHub> hub, AppSettings settings, Notifier notifier) : ApiControllerBase
+{
+    /// <summary>Member directory (names only) for pickers: channel members, emergency contacts, etc.</summary>
+    [HttpGet("directory")]
+    public async Task<IActionResult> Directory() =>
+        Ok(await db.Users.AsNoTracking().Where(u => !u.IsDeleted && u.IsActive && u.ApprovedAt != null).OrderBy(u => u.DisplayName)
+            .Select(u => new { u.Id, u.DisplayName, u.UserType, u.PhotoDocumentId, unit = u.Unit!.Name }).ToListAsync());
+
+    /// <summary>
+    /// Member roster: Registered Leaders, User Managers, Health Officers and System Managers (to pick someone to
+    /// emulate). Health form type/date are shown; only Health Officers get the download flag.
+    /// </summary>
+    [HttpGet("roster")]
+    public async Task<IActionResult> Roster([FromQuery] bool includeInactive = false)
+    {
+        if (!Me.IsLeader && !Me.Has(SystemRoles.UserManager) && !Me.Has(SystemRoles.HealthOfficer) && !Me.Has(SystemRoles.SystemManager))
+            return Forbidden();
+        var canHealth = Me.Has(SystemRoles.HealthOfficer);
+        var q = db.Users.AsNoTracking().Where(u => !u.IsDeleted);
+        if (!includeInactive) q = q.Where(u => u.IsActive);
+        var rows = await q.OrderBy(u => u.UserType).ThenBy(u => u.DisplayName).Select(u => new
+        {
+            u.Id, u.DisplayName, u.Email, u.Phone, u.UserType, u.IsActive, u.IsTestAccount, isApproved = u.ApprovedAt != null, u.ScoutAccountId,
+            rank = u.UserType == UserType.Scout ? u.Rank!.Title : null, unit = u.Unit!.Name,
+            swimClassification = u.SwimClassification!.Title, u.SwimClassificationDate,
+            u.HealthDocumentType, u.HealthDocumentDate,
+            hasHealthDocument = u.HealthDocumentId != null,
+        }).ToListAsync();
+        return Ok(rows.Select(r => new { r.Id, r.DisplayName, r.Email, r.Phone, r.UserType, r.IsActive, r.IsTestAccount, r.isApproved, r.ScoutAccountId, r.rank, r.unit,
+            r.swimClassification, r.SwimClassificationDate, r.HealthDocumentType, r.HealthDocumentDate,
+            canDownloadHealth = canHealth && r.hasHealthDocument }));
+    }
+
+    /// <summary>Profile card for any signed-in, approved member: name, photo, rank and positions only.</summary>
+    [HttpGet("{id:int}/card")]
+    public async Task<IActionResult> Card(int id)
+    {
+        var card = await db.Users.AsNoTracking()
+            .Where(u => u.Id == id && !u.IsDeleted && u.IsActive && u.ApprovedAt != null)
+            .Select(u => new
+            {
+                u.Id, u.DisplayName, u.PhotoDocumentId, isScout = u.UserType == UserType.Scout, u.RankId,
+                rank = u.Rank!.Title, rankIcon = u.Rank!.IconVersion, u.UnitId, unit = u.Unit!.Name, unitIcon = u.Unit!.IconVersion,
+                positions = u.Positions.OrderBy(p => p.Position.Title).Select(p => new { p.PositionId, p.Position.Title, p.Position.IconVersion }).ToList(),
+                awards = u.Awards.OrderByDescending(a => a.DateEarned).Select(a => new { a.AwardId, a.Award.Title, a.DateEarned, a.Award.IconVersion }).ToList(),
+            }).FirstOrDefaultAsync();
+        if (card == null) return NotFound();
+        return Ok(new
+        {
+            card.Id, card.DisplayName, card.PhotoDocumentId,
+            rank = card.isScout ? card.rank : null,
+            rankIconUrl = card.isScout && card.RankId != null ? ImageSniffer.IconUrl("ranks", card.RankId.Value, card.rankIcon) : null,
+            card.unit, unitIconUrl = card.UnitId != null ? ImageSniffer.IconUrl("units", card.UnitId.Value, card.unitIcon) : null,
+            positions = card.positions.Select(p => new { p.Title, iconUrl = ImageSniffer.IconUrl("positions", p.PositionId, p.IconVersion) }),
+            awards = card.awards.Select(a => new { a.Title, a.DateEarned, iconUrl = ImageSniffer.IconUrl("awards", a.AwardId, a.IconVersion) }),
+        });
+    }
+
+    /// <summary>A member's full profile: the member, their guardians, User Managers, leaders and Health Officers. Others get 403 (use /card).</summary>
+    [HttpGet("{id:int}")]
+    public async Task<IActionResult> Get(int id)
+    {
+        var full = await access.CanActForUserAsync(id);
+        // Health Officers open member pages to keep health forms and swim tests up to date.
+        var isHealthOfficer = Me.Has(SystemRoles.HealthOfficer);
+        if (!full && !Me.IsLeader && !isHealthOfficer) return Forbidden();
+        var u = await db.Users.AsNoTracking()
+            .Include(x => x.SwimClassification)
+            .Include(x => x.RoleAssignments).ThenInclude(r => r.Role)
+            .FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+        if (u == null) return NotFound();
+        // Rank, positions and awards are projected so their icon images aren't loaded, only the icon versions.
+        var unitRow = await db.Units.Where(x => x.Id == u.UnitId).Select(x => new { x.Id, x.Name, x.IconVersion }).FirstOrDefaultAsync();
+        var rank = u.UserType != UserType.Scout ? null : await db.Ranks.Where(r => r.Id == u.RankId).Select(r => new { r.Id, r.Title, r.IconVersion }).FirstOrDefaultAsync();
+        var userPositions = await db.UserPositions.AsNoTracking().Where(p => p.UserId == id)
+            .Select(p => new { p.Id, p.PositionId, p.Position.Title, p.Position.OrgType, p.Position.IconVersion }).ToListAsync();
+        var userAwards = await db.UserAwards.AsNoTracking().Where(a => a.UserId == id).OrderByDescending(a => a.DateEarned)
+            .Select(a => new { a.Id, a.AwardId, a.Award.Title, a.DateEarned, a.Notes, a.Award.IconVersion }).ToListAsync();
+        var rels = await db.UserRelationships.AsNoTracking().Where(r => r.UserId == id || r.RelatedUserId == id)
+            .Select(r => new { r.Id, r.Type, r.UserId, userName = r.User.DisplayName, r.RelatedUserId, relatedName = r.RelatedUser.DisplayName,
+                relatedPhone = r.RelatedUser.Phone, relatedEmail = r.RelatedUser.Email }).ToListAsync();
+        var pending = await PendingRelationships()
+            .Where(r => r.UserId == id || r.RelatedUserId == id)
+            .Select(r => new { r.Id, r.Type, r.UserId, userName = r.User.DisplayName, r.RelatedUserId, relatedName = r.RelatedUser.DisplayName, r.CreatedAt })
+            .ToListAsync();
+        return Ok(new
+        {
+            u.Id, u.Email, u.DisplayName, u.Phone, u.UserType, u.IsActive, u.PhotoDocumentId, u.Gender, u.TimeZone,
+            isApproved = u.ApprovedAt != null, u.ApprovedAt,
+            address = full || Me.IsLeader ? u.Address : null,
+            dateOfBirth = full || Me.IsLeader || isHealthOfficer ? u.DateOfBirth : null,
+            allergies = full || Me.IsLeader || isHealthOfficer ? u.Allergies : null,
+            scoutAccountId = full || Me.IsLeader ? u.ScoutAccountId : null,
+            canEditSwim = Me.Has(SystemRoles.UserManager) || isHealthOfficer,
+            u.RankId, rank = rank?.Title, rankIconUrl = rank == null ? null : ImageSniffer.IconUrl("ranks", rank.Id, rank.IconVersion),
+            u.UnitId, unit = unitRow?.Name, unitIconUrl = unitRow == null ? null : ImageSniffer.IconUrl("units", unitRow.Id, unitRow.IconVersion),
+            u.SwimClassificationId, swimClassification = u.SwimClassification?.Title, u.SwimClassificationDate,
+            u.HealthDocumentType, u.HealthDocumentDate,
+            hasHealthForm = u.HealthDocumentId != null,
+            canViewHealth = u.HealthDocumentId != null && await access.CanViewHealthAsync(id),
+            canUploadHealth = await access.CanUploadHealthForAsync(id),
+            canEdit = full,
+            // Only while that person is still a confirmed guardian or emergency contact.
+            primaryContactUserId = rels.Any(r => r.UserId == id && r.RelatedUserId == u.PrimaryContactUserId
+                && r.Type is RelationshipType.Guardian or RelationshipType.EmergencyContact) ? u.PrimaryContactUserId : null,
+            positions = userPositions.Select(p => new { p.Id, p.PositionId, p.Title, p.OrgType, iconUrl = ImageSniffer.IconUrl("positions", p.PositionId, p.IconVersion) }),
+            awards = userAwards.Select(a => new { a.Id, a.AwardId, a.Title, a.DateEarned, a.Notes, iconUrl = ImageSniffer.IconUrl("awards", a.AwardId, a.IconVersion) }),
+            roles = u.RoleAssignments.Select(r => new { r.RoleId, r.Role.Title }),
+            guardians = rels.Where(r => r.Type == RelationshipType.Guardian && r.UserId == id)
+                .Select(r => new { r.Id, userId = r.RelatedUserId, name = r.relatedName }),
+            scouts = rels.Where(r => r.Type == RelationshipType.Guardian && r.RelatedUserId == id)
+                .Select(r => new { r.Id, userId = r.UserId, name = r.userName }),
+            emergencyContacts = rels.Where(r => r.Type == RelationshipType.EmergencyContact && r.UserId == id)
+                .Select(r => new { r.Id, userId = r.RelatedUserId, name = r.relatedName, phone = r.relatedPhone, email = r.relatedEmail }),
+            // The people this member is the (confirmed) emergency contact for.
+            emergencyContactFor = rels.Where(r => r.Type == RelationshipType.EmergencyContact && r.RelatedUserId == id)
+                .Select(r => new { r.Id, r.UserId, name = r.userName }),
+            // Requests this member made that the other person hasn't answered yet.
+            pendingOutgoing = pending.Where(r => r.UserId == id)
+                .Select(r => new { r.Id, r.Type, userId = r.RelatedUserId, name = r.relatedName, r.CreatedAt }),
+            // Requests waiting for this member to confirm or decline.
+            pendingIncoming = pending.Where(r => r.RelatedUserId == id)
+                .Select(r => new { r.Id, r.Type, r.UserId, name = r.userName, r.CreatedAt, canRespond = id == Me.Id }),
+        });
+    }
+
+    /// <summary>
+    /// A member's first confirmed guardian or emergency contact becomes their primary emergency contact (when they
+    /// don't have one, or the one they had is no longer linked).
+    /// </summary>
+    private async Task MakePrimaryIfFirstAsync(int userId, int relatedUserId)
+    {
+        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == userId);
+        if (u == null) return;
+        var current = u.PrimaryContactUserId;
+        if (current != null && await db.UserRelationships.AnyAsync(r => r.UserId == userId && r.RelatedUserId == current)) return;
+        u.PrimaryContactUserId = relatedUserId;
+        await db.SaveChangesAsync();
+    }
+
+    public record PrimaryContactRequest(int? UserId);
+
+    /// <summary>
+    /// Sets (or clears, with null) the member's primary emergency contact: one of their confirmed guardians or emergency
+    /// contacts. The member, their guardian or a User Manager.
+    /// </summary>
+    [HttpPut("{id:int}/primary-contact")]
+    public async Task<IActionResult> SetPrimaryContact(int id, [FromBody] PrimaryContactRequest req)
+    {
+        if (!await access.CanActForUserAsync(id)) return Forbidden();
+        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+        if (u == null) return NotFound();
+        if (req.UserId is int c && !await db.UserRelationships.AnyAsync(r => r.UserId == id && r.RelatedUserId == c
+                && (r.Type == RelationshipType.Guardian || r.Type == RelationshipType.EmergencyContact)))
+            return Problem400("Choose one of this member's guardians or emergency contacts.");
+        u.PrimaryContactUserId = req.UserId;
+        await db.SaveChangesAsync();
+        await audit.LogAsync("PrimaryContactSet", "User", id, req.UserId?.ToString());
+        return NoContent();
+    }
+
+    public record AllergiesUpdate(string? Allergies);
+
+    /// <summary>Self, guardian (for their youth member), or User Manager: the member's allergies (blank clears them).</summary>
+    [HttpPut("{id:int}/allergies")]
+    public async Task<IActionResult> UpdateAllergies(int id, [FromBody] AllergiesUpdate req)
+    {
+        if (!await access.CanActForUserAsync(id)) return Forbidden();
+        if (req.Allergies?.Trim().Length > 1000) return Problem400("Allergies can be at most 1000 characters.");
+        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+        if (u == null) return NotFound();
+        u.Allergies = string.IsNullOrWhiteSpace(req.Allergies) ? null : req.Allergies.Trim();
+        await db.SaveChangesAsync();
+        return Ok(new { u.Allergies });
+    }
+
+    public record ProfileUpdate(string? DisplayName, string? Phone, string? Address, string? TimeZone, DateOnly? DateOfBirth, string? Gender, int? UnitId,
+        string? Allergies, string? ScoutAccountId = null);
+
+    /// <summary>Self, guardian (for their scout), or User Manager: basic profile fields.</summary>
+    [HttpPut("{id:int}/profile")]
+    public async Task<IActionResult> UpdateProfile(int id, [FromBody] ProfileUpdate req)
+    {
+        if (!await access.CanActForUserAsync(id)) return Forbidden();
+        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+        if (u == null) return NotFound();
+        if (string.IsNullOrWhiteSpace(req.DisplayName)) return Problem400("Display name is required.");
+        if (u.UserType is UserType.Scout or UserType.RegisteredLeader && req.DateOfBirth == null)
+            return Problem400("Date of birth is required.");
+        if (u.UserType is UserType.Scout or UserType.RegisteredLeader && string.IsNullOrWhiteSpace(req.Gender))
+            return Problem400("Gender is required.");
+        if (req.Allergies?.Trim().Length > 1000) return Problem400("Allergies can be at most 1000 characters.");
+        if (req.ScoutAccountId?.Trim().Length > 50) return Problem400("Scout Account ID can be at most 50 characters.");
+        u.DisplayName = req.DisplayName.Trim(); u.Phone = req.Phone; u.Address = req.Address; u.TimeZone = req.TimeZone;
+        u.DateOfBirth = req.DateOfBirth; u.Gender = string.IsNullOrWhiteSpace(req.Gender) ? null : req.Gender.Trim(); u.UnitId = req.UnitId;
+        u.Allergies = string.IsNullOrWhiteSpace(req.Allergies) ? null : req.Allergies.Trim();
+        u.ScoutAccountId = string.IsNullOrWhiteSpace(req.ScoutAccountId) ? null : req.ScoutAccountId.Trim();
+        await db.SaveChangesAsync();
+        return NoContent();
+    }
+
+    public record AdminUpdate(UserType UserType, int? RankId, bool IsActive, string? Email);
+
+    /// <summary>User Manager only: type, rank, swim classification, active flag.</summary>
+    [HttpPut("{id:int}/admin")]
+    public async Task<IActionResult> AdminUpdateUser(int id, [FromBody] AdminUpdate req)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+        if (u == null) return NotFound();
+        var typeOrActiveChanged = u.UserType != req.UserType || u.IsActive != req.IsActive;
+        if (u.IsActive && !req.IsActive && await SystemManagerGuardAsync(id) is { } blocked) return blocked;
+        if (req.RankId != null && req.RankId != u.RankId && !await db.Ranks.AnyAsync(r => r.Id == req.RankId && r.OrgType == UnitType))
+            return Problem400($"Choose a {UnitType.ToString().ToLowerInvariant()} rank.");
+        if (!string.IsNullOrWhiteSpace(req.Email) && req.Email != u.Email)
+        {
+            var r = await userManager.SetEmailAsync(u, req.Email.Trim());
+            if (!r.Succeeded) return Problem400(r.Errors.Select(e => e.Description).ToArray());
+            await userManager.SetUserNameAsync(u, req.Email.Trim());
+        }
+        u.UserType = req.UserType;
+        u.RankId = req.UserType == UserType.Scout ? req.RankId : null; // rank only applies to scouts
+        if (u.IsActive && !req.IsActive) u.SecurityStamp = Guid.NewGuid().ToString(); // revoke sessions
+        u.IsActive = req.IsActive;
+        await db.SaveChangesAsync();
+        await audit.LogAsync("UserAdminUpdate", "User", id, $"type={req.UserType} active={req.IsActive}");
+        if (typeOrActiveChanged) await RefreshChannels(id);
+        return NoContent();
+    }
+
+    public record ActiveUpdate(bool IsActive);
+
+    /// <summary>
+    /// User Manager: deactivates a member (they can't sign in, their sessions end, and they drop out of lists and
+    /// channels; their records stay) or reactivates them. You can't deactivate yourself.
+    /// </summary>
+    [HttpPut("{id:int}/active")]
+    public async Task<IActionResult> SetActive(int id, [FromBody] ActiveUpdate req)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+        if (u == null) return NotFound();
+        if (u.IsActive == req.IsActive) return NoContent();
+        if (!req.IsActive)
+        {
+            if (id == Me.Id) return Problem400("You can't deactivate your own account.");
+            if (await SystemManagerGuardAsync(id) is { } blocked) return blocked;
+            u.SecurityStamp = Guid.NewGuid().ToString(); // revoke sessions
+        }
+        u.IsActive = req.IsActive;
+        await db.SaveChangesAsync();
+        await audit.LogAsync(req.IsActive ? "UserReactivated" : "UserDeactivated", "User", id);
+        await RefreshChannels(id);
+        return NoContent();
+    }
+
+    /// <summary>Members waiting for a User Manager's approval (newest first).</summary>
+    [HttpGet("pending-approval")]
+    public async Task<IActionResult> PendingApproval()
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        return Ok(await db.Users.AsNoTracking().Where(u => !u.IsDeleted && u.ApprovedAt == null).OrderByDescending(u => u.CreatedAt)
+            .Select(u => new { u.Id, u.DisplayName, u.Email, u.Phone, u.UserType, u.DateOfBirth, rank = u.Rank!.Title, u.CreatedAt })
+            .ToListAsync());
+    }
+
+    /// <summary>User Manager: gives a new member full access for their member type.</summary>
+    [HttpPost("{id:int}/approve")]
+    public async Task<IActionResult> Approve(int id)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+        if (u == null) return NotFound();
+        if (u.ApprovedAt != null) return NoContent();
+        u.ApprovedAt = DateTime.UtcNow; u.ApprovedByUserId = Me.Id;
+        await db.SaveChangesAsync();
+        await audit.LogAsync("UserApproved", "User", id);
+        notifier.Send([u.Email], "Your account is approved",
+            $"Hi {u.DisplayName}, a User Manager approved your account. You now have full access for a {UserTypeNames.Of(u.UserType)}.", "/");
+        return NoContent();
+    }
+
+    public record SwimUpdate(int? SwimClassificationId, DateOnly? SwimClassificationDate);
+
+    /// <summary>User Managers and Health Officers record a member's swim classification and test date.</summary>
+    [HttpPut("{id:int}/swim")]
+    public async Task<IActionResult> UpdateSwim(int id, [FromBody] SwimUpdate req)
+    {
+        if (!Me.Has(SystemRoles.UserManager) && !Me.Has(SystemRoles.HealthOfficer)) return Forbidden();
+        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+        if (u == null) return NotFound();
+        if (req.SwimClassificationId != null && !await db.SwimClassifications.AnyAsync(s => s.Id == req.SwimClassificationId))
+            return Problem400("Choose a swim classification.");
+        if (req.SwimClassificationId != null && req.SwimClassificationDate == null) return Problem400("Enter the date of the swim test.");
+        if (req.SwimClassificationDate > DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1))) return Problem400("The swim test date can't be in the future.");
+        u.SwimClassificationId = req.SwimClassificationId;
+        u.SwimClassificationDate = req.SwimClassificationId == null ? null : req.SwimClassificationDate;
+        await db.SaveChangesAsync();
+        await audit.LogAsync("SwimClassificationChanged", "User", id, $"classification={req.SwimClassificationId} date={req.SwimClassificationDate}");
+        return NoContent();
+    }
+
+    /// <summary>No deletion: flags the user deleted, hides them and revokes sessions.</summary>
+    [HttpDelete("{id:int}")]
+    public async Task<IActionResult> Delete(int id)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+        if (u == null) return NotFound();
+        if (await SystemManagerGuardAsync(id) is { } blocked) return blocked;
+        u.IsDeleted = true; u.DeletedAt = DateTime.UtcNow; u.IsActive = false; u.SecurityStamp = Guid.NewGuid().ToString();
+        await db.SaveChangesAsync();
+        await audit.LogAsync("UserDeleted", "User", id);
+        await RefreshChannels(id);
+        return NoContent();
+    }
+
+    /// <summary>Only a System Manager can deactivate or remove a System Manager, and the last active one can't be.</summary>
+    private async Task<IActionResult?> SystemManagerGuardAsync(int userId)
+    {
+        var managers = await db.UserRoleAssignments
+            .Where(a => a.Role.Title == SystemRoles.SystemManager && a.User.IsActive && !a.User.IsDeleted)
+            .Select(a => a.UserId).Distinct().ToListAsync();
+        if (!managers.Contains(userId)) return null;
+        if (!Me.Has(SystemRoles.SystemManager)) return Forbidden("Only a System Manager can deactivate or remove a System Manager.");
+        if (managers.Count == 1) return Problem400("There must be at least one active System Manager.");
+        return null;
+    }
+
+    private async Task RefreshChannels(int userId)
+    {
+        foreach (var c in await ChannelRules.RefreshForUserAsync(db, userId))
+            await hub.Clients.Group(MessagingHub.ChannelGroup(c.Id)).SendAsync("channelStatus", new { channelId = c.Id, c.IsDisabled });
+    }
+
+    /// <summary>
+    /// User Managers assign roles; only a System Manager can grant or remove System Manager. A role can only be
+    /// granted to the member types it applies to.
+    /// </summary>
+    [HttpPut("{id:int}/roles")]
+    public async Task<IActionResult> SetRoles(int id, [FromBody] List<int> roleIds)
+    {
+        var isUm = Me.Has(SystemRoles.UserManager);
+        var isSm = Me.Has(SystemRoles.SystemManager);
+        if (!isUm && !isSm) return Forbidden();
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id && !u.IsDeleted);
+        if (user == null) return NotFound();
+        var roles = await db.Roles.ToDictionaryAsync(r => r.Id);
+        var wanted = roleIds.Where(roles.ContainsKey).ToHashSet();
+        var current = await db.UserRoleAssignments.Where(r => r.UserId == id).ToListAsync();
+        var removed = current.Where(r => !wanted.Contains(r.RoleId)).ToList();
+        var added = wanted.Where(rid => current.All(c => c.RoleId != rid)).Select(rid => roles[rid]).ToList();
+        var changed = removed.Select(r => roles.GetValueOrDefault(r.RoleId)?.Title).Concat(added.Select(r => r.Title)).ToList();
+
+        if (changed.Contains(SystemRoles.SystemManager))
+        {
+            if (!isSm) return Forbidden("Only a System Manager can grant or remove the System Manager role.");
+            if (removed.Any(r => roles.GetValueOrDefault(r.RoleId)?.Title == SystemRoles.SystemManager) && !await db.UserRoleAssignments.AnyAsync(a =>
+                    a.UserId != id && a.Role.Title == SystemRoles.SystemManager && a.User.IsActive && !a.User.IsDeleted))
+                return Problem400("There must be at least one active System Manager.");
+        }
+        if (!isUm && changed.Any(t => t != SystemRoles.SystemManager)) return Forbidden();
+        var notApplicable = added.Where(r => (r.UserTypes & user.UserType) == UserType.None).Select(r => r.Title).ToList();
+        if (notApplicable.Count > 0)
+            return Problem400($"{string.Join(", ", notApplicable)} can't be given to a {UserTypeNames.Of(user.UserType)}.");
+
+        foreach (var r in removed) db.UserRoleAssignments.Remove(r); // soft delete
+        foreach (var r in added) db.UserRoleAssignments.Add(new UserRoleAssignment { UserId = id, RoleId = r.Id, AssignedByUserId = Me.Id });
+        await db.SaveChangesAsync();
+        await audit.LogAsync("RolesChanged", "User", id, string.Join(",", wanted));
+        return NoContent();
+    }
+
+    /// <summary>User Manager: sets a member's unit positions.</summary>
+    [HttpPut("{id:int}/positions")]
+    public async Task<IActionResult> SetPositions(int id, [FromBody] List<int> positionIds)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var current = await db.UserPositions.Where(p => p.UserId == id).ToListAsync();
+        foreach (var p in current.Where(p => !positionIds.Contains(p.PositionId))) db.UserPositions.Remove(p);
+        foreach (var pid in positionIds.Distinct().Where(pid => current.All(c => c.PositionId != pid)))
+            if (await db.Positions.AnyAsync(p => p.Id == pid && p.OrgType == UnitType))
+                db.UserPositions.Add(new UserPosition { UserId = id, PositionId = pid });
+        await db.SaveChangesAsync();
+        return NoContent();
+    }
+
+    public record AwardGrant(int AwardId, DateOnly? DateEarned, string? Notes);
+
+    /// <summary>User Manager: gives a member an award (any member type), with an optional date earned and note.</summary>
+    [HttpPost("{id:int}/awards")]
+    public async Task<IActionResult> AddAward(int id, [FromBody] AwardGrant req)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        if (!await db.Users.AnyAsync(u => u.Id == id && !u.IsDeleted)) return NotFound();
+        if (!await db.Awards.AnyAsync(a => a.Id == req.AwardId)) return Problem400("Choose an award.");
+        if (req.DateEarned > DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1))) return Problem400("The date earned can't be in the future.");
+        if (req.Notes?.Trim().Length > 500) return Problem400("Notes can be at most 500 characters.");
+        var ua = new UserAward { UserId = id, AwardId = req.AwardId, DateEarned = req.DateEarned, AwardedByUserId = Me.Id,
+            Notes = string.IsNullOrWhiteSpace(req.Notes) ? null : req.Notes.Trim() };
+        db.UserAwards.Add(ua);
+        await db.SaveChangesAsync();
+        await audit.LogAsync("AwardGiven", "User", id, $"award={req.AwardId}");
+        return Ok(new { ua.Id });
+    }
+
+    /// <summary>User Manager: removes an award from a member.</summary>
+    [HttpDelete("{id:int}/awards/{userAwardId:int}")]
+    public async Task<IActionResult> RemoveAward(int id, int userAwardId)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var ua = await db.UserAwards.FirstOrDefaultAsync(a => a.Id == userAwardId && a.UserId == id);
+        if (ua == null) return NotFound();
+        db.UserAwards.Remove(ua); // soft delete
+        await db.SaveChangesAsync();
+        await audit.LogAsync("AwardRemoved", "User", id, $"award={ua.AwardId}");
+        return NoContent();
+    }
+
+    public record RelationshipRequest(int RelatedUserId, RelationshipType Type);
+
+    /// <summary>Unanswered requests (hidden from normal queries by the relationship filter).</summary>
+    private IQueryable<UserRelationship> PendingRelationships() =>
+        db.UserRelationships.IgnoreQueryFilters(QueryFilters.AllButTenant).AsNoTracking().Where(r => !r.IsDeleted && r.ConfirmedAt == null);
+
+    private static string Describe(RelationshipType type, string subject) =>
+        type == RelationshipType.Guardian ? $"a guardian of {subject}" : $"an emergency contact for {subject}";
+
+    /// <summary>
+    /// Requests a link; the related person (the guardian or emergency contact) must confirm it before it counts.
+    /// Guardian links grant access to a scout's health form, so only User Managers request them. Emergency contacts
+    /// can be requested by the member, their guardian or a User Manager. Links added by a User Manager, or naming
+    /// yourself, count straight away (the person named is told by email).
+    /// </summary>
+    [HttpPost("{id:int}/relationships")]
+    public async Task<IActionResult> AddRelationship(int id, [FromBody] RelationshipRequest req)
+    {
+        if (req.Type == RelationshipType.Guardian ? !Me.Has(SystemRoles.UserManager) : !await access.CanActForUserAsync(id))
+            return Forbidden();
+        if (req.RelatedUserId == id) return Problem400("A user can't be related to themselves.");
+        var subject = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id && !u.IsDeleted);
+        var related = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == req.RelatedUserId && !u.IsDeleted && u.IsActive && u.ApprovedAt != null);
+        if (subject == null || related == null) return NotFound();
+        if (req.Type == RelationshipType.Guardian && subject.UserType != UserType.Scout)
+            return Problem400("Guardians can only be assigned to youth members.");
+        var existing = await db.UserRelationships.IgnoreQueryFilters(QueryFilters.AllButTenant)
+            .FirstOrDefaultAsync(r => !r.IsDeleted && r.UserId == id && r.RelatedUserId == req.RelatedUserId && r.Type == req.Type);
+        var byUserManager = Me.Has(SystemRoles.UserManager);
+        if (existing != null)
+        {
+            // A User Manager adding a link that's still waiting confirms it.
+            if (existing.ConfirmedAt == null && byUserManager)
+            {
+                existing.ConfirmedAt = DateTime.UtcNow;
+                await db.SaveChangesAsync();
+                await MakePrimaryIfFirstAsync(id, req.RelatedUserId);
+                await audit.LogAsync("RelationshipConfirmedByUserManager", "User", id, $"{req.Type} -> {req.RelatedUserId}");
+            }
+            return Ok(new { existing.Id, pending = existing.ConfirmedAt == null });
+        }
+
+        var selfConfirmed = req.RelatedUserId == Me.Id || byUserManager;
+        var rel = new UserRelationship
+        {
+            UserId = id, RelatedUserId = req.RelatedUserId, Type = req.Type, RequestedByUserId = Me.Id,
+            ConfirmedAt = selfConfirmed ? DateTime.UtcNow : null,
+        };
+        db.UserRelationships.Add(rel);
+        await db.SaveChangesAsync();
+        await audit.LogAsync(selfConfirmed ? "RelationshipAdded" : "RelationshipRequested", "User", id, $"{req.Type} -> {req.RelatedUserId}");
+        if (selfConfirmed) await MakePrimaryIfFirstAsync(id, req.RelatedUserId);
+        if (byUserManager && req.RelatedUserId != Me.Id)
+            notifier.Send([related.Email], "You were added as a family/contact link",
+                $"{Me.User!.DisplayName} (User Manager) listed you as {Describe(req.Type, subject.DisplayName)}."
+                + (req.Type == RelationshipType.Guardian ? " Guardians can RSVP for the youth member and open their health form." : "")
+                + " If that's not right, ask a User Manager to remove it.", "/");
+        if (!selfConfirmed)
+        {
+            var text = $"{Me.User!.DisplayName} asked to list you as {Describe(req.Type, subject.DisplayName)}.";
+            await hub.Clients.Group(MessagingHub.UserGroup(related.Id)).SendAsync("relationshipRequested", new { rel.Id, text });
+            notifier.Send([related.Email], "Please confirm a family/contact link",
+                text + (req.Type == RelationshipType.Guardian ? " Guardians can RSVP for the youth member and open their health form." : "")
+                + " Sign in to confirm or decline.", "/");
+        }
+        return Ok(new { rel.Id, pending = !selfConfirmed });
+    }
+
+    /// <summary>Requests waiting for the signed-in member to confirm.</summary>
+    [HttpGet("relationship-requests")]
+    public async Task<IActionResult> MyRelationshipRequests() =>
+        Ok(await PendingRelationships().Where(r => r.RelatedUserId == Me.Id).OrderBy(r => r.CreatedAt)
+            .Select(r => new { r.Id, r.Type, r.UserId, name = r.User.DisplayName, r.CreatedAt,
+                requestedBy = db.Users.Where(u => u.Id == r.RequestedByUserId).Select(u => u.DisplayName).FirstOrDefault() })
+            .ToListAsync());
+
+    /// <summary>Accepts a request to be someone's guardian or emergency contact (only the person named).</summary>
+    [HttpPost("relationship-requests/{relId:int}/confirm")]
+    public Task<IActionResult> ConfirmRelationship(int relId) => AnswerRelationship(relId, true);
+
+    /// <summary>Declines a request to be someone's guardian or emergency contact.</summary>
+    [HttpPost("relationship-requests/{relId:int}/decline")]
+    public Task<IActionResult> DeclineRelationship(int relId) => AnswerRelationship(relId, false);
+
+    /// <summary>Only the person being named (the guardian or emergency contact) can answer.</summary>
+    private async Task<IActionResult> AnswerRelationship(int relId, bool accept)
+    {
+        var rel = await db.UserRelationships.IgnoreQueryFilters(QueryFilters.AllButTenant).Include(r => r.User)
+            .FirstOrDefaultAsync(r => r.Id == relId && !r.IsDeleted && r.ConfirmedAt == null);
+        if (rel == null) return NotFound();
+        if (rel.RelatedUserId != Me.Id) return Forbidden("Only the person being named can answer this request.");
+        if (accept) rel.ConfirmedAt = DateTime.UtcNow;
+        else db.UserRelationships.Remove(rel); // soft delete
+        await db.SaveChangesAsync();
+        if (accept) await MakePrimaryIfFirstAsync(rel.UserId, rel.RelatedUserId);
+        await audit.LogAsync(accept ? "RelationshipConfirmed" : "RelationshipDeclined", "User", rel.UserId, $"{rel.Type} -> {rel.RelatedUserId}");
+        var text = $"{Me.User!.DisplayName} {(accept ? "confirmed" : "declined")} being {Describe(rel.Type, rel.User.DisplayName)}.";
+        foreach (var uid in new[] { rel.RequestedByUserId, rel.UserId }.OfType<int>().Distinct().Where(u => u != Me.Id))
+            await hub.Clients.Group(MessagingHub.UserGroup(uid)).SendAsync("relationshipAnswered", new { rel.Id, accepted = accept, text });
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Removes a link or withdraws a pending request. Guardian links: User Managers. Emergency contacts: the member,
+    /// their guardian, a User Manager, or the contact themselves. Whoever made a pending request can withdraw it.
+    /// </summary>
+    [HttpDelete("{id:int}/relationships/{relId:int}")]
+    public async Task<IActionResult> RemoveRelationship(int id, int relId)
+    {
+        var rel = await db.UserRelationships.IgnoreQueryFilters(QueryFilters.AllButTenant).FirstOrDefaultAsync(r => r.Id == relId && r.UserId == id && !r.IsDeleted);
+        if (rel == null) return NotFound();
+        var allowed = rel.Type == RelationshipType.Guardian
+            ? Me.Has(SystemRoles.UserManager)
+            : await access.CanActForUserAsync(id) || rel.RelatedUserId == Me.Id;
+        if (!allowed && !(rel.ConfirmedAt == null && rel.RequestedByUserId == Me.Id)) return Forbidden();
+        db.UserRelationships.Remove(rel); // soft delete
+        await db.SaveChangesAsync();
+        await audit.LogAsync(rel.ConfirmedAt == null ? "RelationshipRequestWithdrawn" : "RelationshipRemoved", "User", id, $"{rel.Type} -> {rel.RelatedUserId}");
+        return NoContent();
+    }
+
+    /// <summary>Uploads a profile photo (JPEG, PNG, GIF or WebP): the member, their guardian, or a User Manager.</summary>
+    [HttpPost("{id:int}/photo"), RequestSizeLimit(20 * 1024 * 1024)]
+    public async Task<IActionResult> UploadPhoto(int id, IFormFile file)
+    {
+        if (!await access.CanActForUserAsync(id)) return Forbidden();
+        var (error, ext, type) = await UploadCheck.CheckAsync(file, imagesOnly: true);
+        if (error != null) return Problem400(error);
+        var u = await db.Users.FirstAsync(x => x.Id == id);
+        await using var s = file.OpenReadStream();
+        var (path, enc) = await storage.StoreAsync(s, file.FileName, type);
+        var doc = new Document
+        {
+            UserId = id, UploadedByUserId = Me.Id, StoragePath = path, IsEncrypted = enc, FileName = Path.GetFileName(file.FileName),
+            ContentType = type, Extension = ext, FileSizeBytes = file.Length, Visibility = DocumentVisibility.Private,
+            DocumentType = DocumentType.General, Title = "Profile photo", ReplacesDocumentId = u.PhotoDocumentId
+        };
+        db.Documents.Add(doc);
+        await db.SaveChangesAsync();
+        if (u.PhotoDocumentId is int old)
+        {
+            var prev = await db.Documents.FindAsync(old);
+            if (prev != null) prev.ReplacedByDocumentId = doc.Id;
+        }
+        u.PhotoDocumentId = doc.Id;
+        await db.SaveChangesAsync();
+        return Ok(new { photoDocumentId = doc.Id });
+    }
+
+    // ───────────── Health document (HIPAA) ─────────────
+
+    /// <summary>
+    /// Uploads a health form (PDF or image): the member, their guardian, a Health Officer or a User Manager. Uploading
+    /// never grants viewing. The uploader must authorize storing the form electronically (storageAuthorized=true); the
+    /// authorization is recorded in the audit log.
+    /// </summary>
+    [HttpPost("{id:int}/health-document"), RequestSizeLimit(50 * 1024 * 1024)]
+    public async Task<IActionResult> UploadHealth(int id, IFormFile file, [FromForm] DateOnly completedOn, [FromForm] HealthDocumentType type,
+        [FromForm] bool storageAuthorized = false)
+    {
+        if (!await access.CanUploadHealthForAsync(id)) return Forbidden();
+        if (!storageAuthorized) return Problem400("Confirm that you authorize the electronic storage of this health form.");
+        if (completedOn > DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1))) return Problem400("Completion date can't be in the future.");
+        var (error, ext, mime) = await UploadCheck.CheckAsync(file);
+        if (error != null) return Problem400(error);
+        if (!FileTypes.IsPreviewable(mime)) return Problem400("Upload the health form as a PDF or a photo (JPEG, PNG).");
+        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+        if (u == null) return NotFound();
+        await using var s = file.OpenReadStream();
+        var (path, enc) = await storage.StoreAsync(s, file.FileName, mime);
+        var doc = new Document
+        {
+            UserId = id, UploadedByUserId = Me.Id, StoragePath = path, IsEncrypted = enc,
+            FileName = Path.GetFileName(file.FileName), ContentType = mime, Extension = ext, FileSizeBytes = file.Length,
+            Visibility = DocumentVisibility.Private, DocumentType = DocumentType.Health, Title = "Health form",
+            CompletedOn = completedOn, HealthDocumentType = type, ReplacesDocumentId = u.HealthDocumentId
+        };
+        db.Documents.Add(doc);
+        await db.SaveChangesAsync();
+        if (u.HealthDocumentId is int old)
+        {
+            var prev = await db.Documents.FindAsync(old);
+            if (prev != null) prev.ReplacedByDocumentId = doc.Id;
+        }
+        u.HealthDocumentId = doc.Id; u.HealthDocumentDate = completedOn; u.HealthDocumentType = type;
+        await db.SaveChangesAsync();
+        await audit.LogAsync("HealthDocumentUploaded", "User", id,
+            $"document={doc.Id}; electronic storage authorized by {Me.User!.DisplayName} (user {Me.Id})");
+        return Ok(new { documentId = doc.Id, u.HealthDocumentDate, u.HealthDocumentType });
+    }
+
+    public record HealthDateRequest(DateOnly CompletedOn, HealthDocumentType? Type = null);
+
+    /// <summary>
+    /// Sets the health form's type and the date it was completed, without uploading a new form (for example when the form
+    /// on file was renewed). The same people as uploading: the member, their guardian, a Health Officer or a User Manager.
+    /// </summary>
+    [HttpPut("{id:int}/health-date")]
+    public async Task<IActionResult> SetHealthDate(int id, [FromBody] HealthDateRequest req)
+    {
+        if (!await access.CanUploadHealthForAsync(id)) return Forbidden();
+        if (req.CompletedOn > DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1))) return Problem400("Completion date can't be in the future.");
+        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+        if (u == null) return NotFound();
+        if (req.Type is { } t && !Enum.IsDefined(t)) return Problem400("Choose the form type.");
+        var before = $"{u.HealthDocumentType?.ToString() ?? "none"} {u.HealthDocumentDate?.ToString("yyyy-MM-dd") ?? "none"}";
+        u.HealthDocumentDate = req.CompletedOn;
+        if (req.Type is { } type) u.HealthDocumentType = type;
+        if (u.HealthDocumentId is int docId && await db.Documents.FindAsync(docId) is { } doc)
+        {
+            doc.CompletedOn = req.CompletedOn;
+            if (req.Type is { } dt) doc.HealthDocumentType = dt;
+        }
+        await db.SaveChangesAsync();
+        await audit.LogAsync("HealthDateUpdated", "User", id, $"{before} -> {u.HealthDocumentType?.ToString() ?? "none"} {req.CompletedOn:yyyy-MM-dd}");
+        return Ok(new { u.HealthDocumentDate, u.HealthDocumentType });
+    }
+
+    /// <summary>
+    /// Removes the member's health form: the files are deleted from storage (the current form and earlier versions it
+    /// replaced) and their records are marked deleted. The form type and date completed stay (a paper copy may still be
+    /// given to leaders). The same people as uploading: the member, their guardian, a Health Officer or a User Manager.
+    /// </summary>
+    [HttpDelete("{id:int}/health-document")]
+    public async Task<IActionResult> RemoveHealth(int id)
+    {
+        if (!await access.CanUploadHealthForAsync(id)) return Forbidden();
+        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+        if (u == null) return NotFound();
+        if (u.HealthDocumentId == null) return Problem400("There's no health form on file.");
+        var docs = await db.Documents.Where(d => d.UserId == id && (d.DocumentType & DocumentType.Health) != 0).ToListAsync();
+        var paths = docs.Select(d => d.StoragePath).Where(p => p != "").Distinct().ToList();
+        db.Documents.RemoveRange(docs); // marked deleted
+        u.HealthDocumentId = null;
+        await db.SaveChangesAsync();
+        // The files go too, unless another document still points at the same stored file.
+        var shared = await db.Documents.Where(d => paths.Contains(d.StoragePath)).Select(d => d.StoragePath).ToListAsync();
+        var deleted = 0;
+        foreach (var path in paths.Except(shared))
+        {
+            try { await storage.DeleteAsync(path); deleted++; }
+            catch (Exception ex) { HttpContext.RequestServices.GetRequiredService<ILogger<UsersController>>().LogWarning(ex, "Couldn't delete health form file {Path}", path); }
+        }
+        await audit.LogAsync("HealthDocumentRemoved", "User", id, $"documents={string.Join(",", docs.Select(d => d.Id))} files deleted={deleted}");
+        return NoContent();
+    }
+
+    /// <summary>Downloads a health form under the HIPAA rules. Every view and denial is audited.</summary>
+    [HttpGet("{id:int}/health-document")]
+    public async Task<IActionResult> DownloadHealth(int id)
+    {
+        var docId = await db.Users.Where(u => u.Id == id).Select(u => u.HealthDocumentId).FirstOrDefaultAsync();
+        if (docId == null) return NotFound();
+        if (!await access.CanViewHealthAsync(id))
+        {
+            await audit.LogAsync("HealthDocumentDenied", "User", id);
+            return Forbidden();
+        }
+        var doc = await db.Documents.FirstAsync(d => d.Id == docId);
+        await audit.LogAsync("HealthDocumentViewed", "User", id, $"document={doc.Id}");
+        Response.Headers.CacheControl = "no-store";
+        return File(await storage.OpenAsync(doc.StoragePath, doc.IsEncrypted), doc.ContentType, doc.FileName);
+    }
+}

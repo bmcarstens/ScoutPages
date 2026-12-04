@@ -1,0 +1,984 @@
+# End-to-end permission checks against a FRESH, empty database (registers the first user).
+# Usage: BASE_URL=http://localhost:5080 STORAGE_DIR=./data/storage python3 tests/api_rules_test.py
+import json, urllib.request, sys, os, glob, uuid, re, base64
+B = os.environ.get("BASE_URL", "http://localhost:5080")
+def req(method, path, body=None, token=None, files=None, raw=False):
+    headers = {}
+    data = None
+    if files:
+        bnd = uuid.uuid4().hex; parts = []
+        for k, v in files.items():
+            if isinstance(v, tuple):
+                parts.append(f'--{bnd}\r\nContent-Disposition: form-data; name="{k}"; filename="{v[0]}"\r\nContent-Type: {v[2]}\r\n\r\n'.encode() + v[1] + b'\r\n')
+            else:
+                parts.append(f'--{bnd}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
+        data = b''.join(parts) + f'--{bnd}--\r\n'.encode()
+        headers['Content-Type'] = f'multipart/form-data; boundary={bnd}'
+    elif body is not None:
+        data = json.dumps(body).encode(); headers['Content-Type'] = 'application/json'
+    if token: headers['Authorization'] = 'Bearer ' + token
+    r = urllib.request.Request(B + path, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(r) as resp:
+            b = resp.read(); return resp.status, (b if raw else (json.loads(b) if b else None))
+    except urllib.error.HTTPError as e:
+        b = e.read()
+        try: return e.code, json.loads(b)
+        except: return e.code, b
+ok = True
+
+def make_png(w, h, pixel):
+    """A real RGBA PNG; pixel(x, y) gives (r, g, b, a)."""
+    import zlib, struct
+    raw = b"".join(b"\x00" + bytes(c for x in range(w) for c in pixel(x, y)) for y in range(h))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+png_size = lambda b: (int.from_bytes(b[16:20], "big"), int.from_bytes(b[20:24], "big"), b[25])  # width, height, color type
+# Site images are kept at the top of the storage location: icons/<list>/ and logo/ (documents are under yyyy/MM/).
+SITE_DIR = re.compile(r"[\\/](icons[\\/](ranks|awards|positions|units|listitems)|logo)[\\/][^\\/]+$")
+site_files = lambda: [f for f in glob.glob(os.environ.get("STORAGE_DIR", "./data/storage") + "/**/*", recursive=True)
+                      if os.path.isfile(f) and SITE_DIR.search(f)]
+def check(name, cond, extra=""):
+    global ok
+    print(("PASS " if cond else "FAIL ") + name, "" if cond else extra)
+    ok = ok and cond
+
+def reg(email, name, t, dob="1980-01-01", rank=None, gender="Female"):
+    s, b = req("POST", "/api/auth/register", {"email": email, "password": "Password1234", "displayName": name, "userType": t, "dateOfBirth": dob, "rankId": rank, "gender": gender})
+    assert s == 200, (s, b); return b["token"]
+
+lk = req("GET", "/api/lookups")[1]
+troop = lk["ranks"]
+check("lookups limited to the unit type (troop by default)", lk["unitType"] == 1 and all(r["orgType"] == 1 for r in troop) and all(p["orgType"] == 1 for p in lk["positions"]))
+check("award catalog is seeded", {"Eagle Scout", "Arrow of Light", "Order of the Arrow", "Recruiter"} <= {a["title"] for a in lk["awards"]})
+check("swim classifications aren't unit-specific", [x["title"] for x in lk["swimClassifications"]] == ["Non-Swimmer", "Beginner", "Swimmer"], lk["swimClassifications"])
+star = next(r for r in troop if r["title"] == "Star"); tender = next(r for r in troop if r["title"] == "Tenderfoot")
+A = reg("a@x.org", "Leader A", 4)
+Bt = reg("b@x.org", "Leader B", 4)
+C = reg("c@x.org", "MBC C", 8)
+S = reg("s@x.org", "Scout S", 1, "2012-05-01", tender["id"])
+G = reg("g@x.org", "Guardian G", 2, None)
+D = reg("d@x.org", "Leader D", 4)
+me = lambda t: req("GET", "/api/auth/me", token=t)[1]
+check("first user has all roles", len(me(A)["roles"]) == 7 and "System Manager" in me(A)["roles"], me(A)["roles"])
+s, b = req("POST", "/api/auth/register", {"email": "nog@x.org", "password": "Password1234", "displayName": "No Gender", "userType": 1, "dateOfBirth": "2012-01-01", "rankId": tender["id"]})
+check("gender required for scouts", s == 400 and "Gender" in b["error"], b)
+s, b = req("POST", "/api/auth/register", {"email": "nog@x.org", "password": "Password1234", "displayName": "No Gender", "userType": 4, "dateOfBirth": "1980-01-01"})
+check("gender required for registered leaders", s == 400 and "Gender" in b["error"], b)
+check("second user has no roles", len(me(Bt)["roles"]) == 0)
+ids = {k: me(t)["id"] for k, t in dict(A=A, B=Bt, C=C, S=S, G=G, D=D).items()}
+
+# Member types: Scout, Unit Adult, Unit Registered Leader, External Registered Leader, External Adult
+X = reg("x@x.org", "External Adult X", 16)
+check("External Adult can register", me(X)["userType"] == 16)
+req("POST", f"/api/users/{me(X)['id']}/approve", token=A)
+
+# Approval
+check("first account is approved", me(A)["isApproved"] is True)
+check("new account waits for approval", me(Bt)["isApproved"] is False)
+s, b = req("GET", "/api/events", token=Bt)
+check("pending member can't see member content", s == 403 and b.get("pendingApproval") is True, (s, b))
+check("pending member sees public content", req("GET", "/api/public/events", token=Bt)[0] == 200 and req("GET", "/api/lookups", token=Bt)[0] == 200)
+check("pending member sees own profile", req("GET", f"/api/users/{ids['B']}", token=Bt)[0] == 200)
+check("pending member edits own profile", req("PUT", f"/api/users/{ids['B']}/profile", {"displayName": "Leader B", "dateOfBirth": "1980-01-01", "gender": "Male"}, Bt)[0] == 204)
+check("pending member can't open others' profiles", req("GET", f"/api/users/{ids['A']}", token=Bt)[0] == 403)
+check("pending member can't use messaging", req("GET", "/api/channels", token=Bt)[0] == 403)
+check("pending members aren't in pickers", ids["B"] not in [u["id"] for u in req("GET", "/api/users/directory", token=A)[1]])
+check("UM sees the approval queue", {ids[k] for k in "BCSGD"} <= {u["id"] for u in req("GET", "/api/users/pending-approval", token=A)[1]})
+check("non-UM can't approve", req("POST", f"/api/users/{ids['C']}/approve", token=Bt)[0] == 403)
+for k in "BCSGD":
+    req("POST", f"/api/users/{ids[k]}/approve", token=A)
+check("UM approves", me(Bt)["isApproved"] is True and req("GET", "/api/events", token=Bt)[0] == 200)
+check("approval queue empty", req("GET", "/api/users/pending-approval", token=A)[1] == [])
+
+s, _ = req("POST", f"/api/users/{ids['S']}/relationships", {"relatedUserId": ids['G'], "type": 1}, Bt)
+check("non-UM can't link guardian", s == 403)
+s, b = req("POST", f"/api/users/{ids['S']}/relationships", {"relatedUserId": ids['G'], "type": 1}, A)
+check("the first confirmed guardian becomes the scout's primary contact", req("GET", f"/api/users/{ids['S']}", token=A)[1]["primaryContactUserId"] == ids["G"])
+check("a User Manager's guardian link counts straight away", s == 200 and b["pending"] is False
+      and ids["S"] in [x["id"] for x in me(G)["scouts"]] and req("GET", "/api/users/relationship-requests", token=G)[1] == [], b)
+s, b = req("POST", f"/api/users/{ids['S']}/relationships", {"relatedUserId": ids['C'], "type": 2}, S)
+check("emergency contact request is pending", s == 200 and b["pending"] is True, b)
+check("pending emergency contact isn't listed yet", req("GET", f"/api/users/{ids['S']}", token=S)[1]["emergencyContacts"] == [])
+check("requester sees it waiting", [r["userId"] for r in req("GET", f"/api/users/{ids['S']}", token=S)[1]["pendingOutgoing"]] == [ids["C"]])
+creqs = req("GET", "/api/users/relationship-requests", token=C)[1]
+check("the named person sees the request", len(creqs) == 1 and creqs[0]["name"] == "Scout S" and creqs[0]["type"] == 2, creqs)
+creq = creqs[0]
+check("only the named person can answer", req("POST", f"/api/users/relationship-requests/{creq['id']}/confirm", token=S)[0] == 403)
+s, b = req("POST", f"/api/users/{ids['S']}/relationships", {"relatedUserId": ids['D'], "type": 2}, S)
+dreq = req("GET", "/api/users/relationship-requests", token=D)[1][0]
+check("the named person confirms", req("POST", f"/api/users/relationship-requests/{dreq['id']}/confirm", token=D)[0] == 204)
+s, b = req("POST", f"/api/users/{ids['B']}/relationships", {"relatedUserId": me(X)["id"], "type": 2}, A)
+check("the first confirmed emergency contact becomes primary", req("GET", f"/api/users/{ids['B']}", token=A)[1]["primaryContactUserId"] == me(X)["id"])
+check("a User Manager's emergency contact link counts straight away", s == 200 and b["pending"] is False
+      and [c["name"] for c in req("GET", f"/api/users/{ids['B']}", token=A)[1]["emergencyContacts"]] == ["External Adult X"]
+      and req("GET", "/api/users/relationship-requests", token=X)[1] == [], b)
+ecf = req("GET", f"/api/users/{ids['D']}", token=D)[1]["emergencyContactFor"]
+check("profile lists who you're an emergency contact for", [x["userId"] for x in ecf] == [ids["S"]], ecf)
+check("contact can step down", req("DELETE", f"/api/users/{ids['S']}/relationships/{ecf[0]['id']}", token=D)[0] == 204
+      and req("GET", f"/api/users/{ids['D']}", token=D)[1]["emergencyContactFor"] == [])
+# Primary emergency contact (one of the member's guardians or emergency contacts)
+check("only the member, their guardian or a User Manager sets the primary contact",
+      req("PUT", f"/api/users/{ids['S']}/primary-contact", {"userId": ids['G']}, Bt)[0] == 403)
+check("primary contact must be a guardian or emergency contact", req("PUT", f"/api/users/{ids['S']}/primary-contact", {"userId": ids['C']}, G)[0] == 400)
+check("a guardian sets their scout's primary contact", req("PUT", f"/api/users/{ids['S']}/primary-contact", {"userId": ids['G']}, G)[0] == 204
+      and req("GET", f"/api/users/{ids['S']}", token=S)[1]["primaryContactUserId"] == ids["G"])
+check("a guardian updates their scout's profile", req("PUT", f"/api/users/{ids['S']}/profile",
+      {"displayName": "Scout S", "dateOfBirth": "2012-05-01", "gender": "Female", "phone": "555-0101"}, G)[0] == 204
+      and req("GET", f"/api/users/{ids['S']}", token=G)[1]["phone"] == "555-0101")
+sm_pos = next(x for x in lk["positions"] if x["title"] == "Scoutmaster")
+req("PUT", f"/api/users/{ids['D']}/positions", [sm_pos["id"]], A)
+card = req("GET", f"/api/users/{ids['D']}/card", token=S)
+check("any member can view a profile card", card[0] == 200 and set(card[1]) == {"id", "displayName", "photoDocumentId", "rank", "rankIconUrl", "unit", "unitIconUrl", "positions", "awards"}, card)
+check("profile card has no private details", "email" not in card[1] and "phone" not in card[1])
+eagle = next(a["id"] for a in lk["awards"] if a["title"] == "Eagle Scout")
+check("non-UM can't give awards", req("POST", f"/api/users/{ids['D']}/awards", {"awardId": eagle}, S)[0] == 403)
+s, b = req("POST", f"/api/users/{ids['D']}/awards", {"awardId": eagle, "dateEarned": "1998-06-01", "notes": "Troop 7"}, A)
+check("UM gives an adult an award", s == 200, b)
+check("awards on the profile and card", req("GET", f"/api/users/{ids['D']}", token=A)[1]["awards"][0]["title"] == "Eagle Scout"
+      and req("GET", f"/api/users/{ids['D']}/card", token=S)[1]["awards"][0]["title"] == "Eagle Scout")
+check("UM removes an award", req("DELETE", f"/api/users/{ids['D']}/awards/{b['id']}", token=A)[0] == 204
+      and req("GET", f"/api/users/{ids['D']}", token=A)[1]["awards"] == [])
+s, b = req("POST", "/api/lookups/awards", {"title": "Mile Swim"}, A)
+check("UM adds an award to the catalog", s == 200 and any(a["title"] == "Mile Swim" for a in req("GET", "/api/lookups")[1]["awards"]))
+check("UM removes it from the catalog", req("DELETE", f"/api/lookups/awards/{b['id']}", token=A)[0] == 204)
+req("PUT", f"/api/users/{ids['D']}/admin", {"userType": 4, "rankId": star["id"], "isActive": True}, A)
+check("rank only applies to scouts", req("GET", f"/api/users/{ids['D']}", token=A)[1]["rankId"] is None)
+check("profile card lists positions", [x["title"] for x in card[1]["positions"]] == ["Scoutmaster"], card[1])
+check("NYLT and OKPIK are default awards", {"NYLT", "OKPIK"} <= {a["title"] for a in lk["awards"]})
+png_icon = bytes([0x89]) + b"PNG\r\n\x1a\n" + bytes(40)
+icon_file = {"file": ("patch.png", png_icon, "image/png")}
+# Rank buttons: remove all, add the official ranks with emblems
+check("only User Managers remove ranks", req("DELETE", "/api/lookups/ranks", token=G)[0] == 403)
+s, b = req("POST", "/api/lookups/ranks/defaults?set=scouts", token=A)
+rk = req("GET", "/api/lookups")[1]["ranks"]
+check("a new unit starts with the Scouts BSA ranks and their emblems (adding again changes nothing)", s == 200 and b["added"] == 0 and b["restored"] == 0
+      and [r["title"] for r in rk if r["title"] != "No Rank"] == ["Scout", "Tenderfoot", "Second Class", "First Class", "Star", "Life", "Eagle"]
+      and all(r["iconUrl"] for r in rk if r["title"] != "No Rank"), (b, rk))
+check("the emblems are stored as PNGs with the white background removed",
+      png_size(req("GET", next(r for r in rk if r["title"] == "Eagle")["iconUrl"], raw=True)[1])[2] == 6)
+s, b = req("POST", "/api/lookups/ranks/defaults?set=cub", token=A)
+check("a troop can't add Cub Scout ranks", s == 400 and "packs" in b["error"], b)
+s, b = req("DELETE", "/api/lookups/ranks", token=A)
+check("remove all ranks", s == 200 and b["removed"] == 8 and req("GET", "/api/lookups")[1]["ranks"] == [], b)
+check("a scout's rank is hidden while ranks are removed", req("GET", f"/api/users/{ids['S']}", token=A)[1]["rank"] is None)
+s, b = req("POST", "/api/lookups/ranks/defaults?set=scouts", token=A)
+check("adding them again restores the same ranks, keeping their emblems", s == 200 and b["restored"] == 7 and b["added"] == 0 and b["icons"] == 0, b)
+check("...and the scout's rank comes back", req("GET", f"/api/users/{ids['S']}", token=A)[1]["rank"] == "Tenderfoot")
+check("unknown rank set rejected", req("POST", "/api/lookups/ranks/defaults?set=nope", token=A)[0] == 400)
+check("only User Managers add official positions", req("POST", "/api/lookups/positions/defaults?set=scouts", token=G)[0] == 403)
+s, b = req("POST", "/api/lookups/positions/defaults?set=scouts", token=A)
+pl = {x["title"]: x for x in req("GET", "/api/lookups")[1]["positions"]}
+scouts_bsa = ["Senior Patrol Leader", "Troop Guide", "Den Chief", "Junior Assistant Scoutmaster", "Webmaster", "Order of the Arrow Unit Representative",
+              "Scoutmaster", "Chaplain", "Order of the Arrow Unit Adviser", "Chartered Organization Representative"]
+check("a new unit starts with the Scouts BSA positions for youth and adults, with emblems", s == 200 and b["added"] == 0
+      and all(t in pl and pl[t]["iconUrl"] for t in scouts_bsa) and pl["Webmaster"]["userType"] == 1 and pl["Chaplain"]["userType"] == 4, (b, sorted(pl)))
+s, b = req("POST", "/api/lookups/positions/defaults?set=cub", token=A)
+check("a troop can't add Cub Scout positions", s == 400 and "packs" in b["error"], b)
+s, b = req("DELETE", "/api/lookups/positions", token=A)
+check("remove all positions", s == 200 and b["removed"] == 24 and req("GET", "/api/lookups")[1]["positions"] == [], b)
+s, b = req("POST", "/api/lookups/positions/defaults?set=scouts", token=A)
+check("adding them again restores them", s == 200 and b["restored"] == 24 and b["added"] == 0, b)
+check("only User Managers remove awards", req("DELETE", "/api/lookups/awards", token=G)[0] == 403)
+s, b = req("DELETE", "/api/lookups/awards", token=A)
+check("remove all awards", s == 200 and b["removed"] == 50 and req("GET", "/api/lookups")[1]["awards"] == [], b)
+s, b = req("POST", "/api/lookups/awards/defaults", token=A)
+aw = {x["title"]: x for x in req("GET", "/api/lookups")[1]["awards"]}
+check("add the common awards with emblems (a new unit has them all; OKPIK has no emblem)", s == 200 and b["restored"] == 50 and b["added"] == 0 and len(aw) == 50
+      and all(a["iconUrl"] for t, a in aw.items() if t != "OKPIK") and "50-Miler Award" in aw and "Firem'n Chit" in aw and "Military Service Award" in aw and "Scouter's Key" in aw and aw["Silver Buffalo"]["iconUrl"] and aw["Whitney M. Young Jr. Service Award"]["iconUrl"] and aw["Arrow of Light (Youth)"]["iconUrl"], (b, sorted(aw)))
+white_bg = make_png(64, 64, lambda x, y: (200, 30, 30, 255) if 20 <= x < 44 and 20 <= y < 44 else (255, 255, 255, 255))
+wid = next(r["id"] for r in req("GET", "/api/lookups")[1]["ranks"] if r["title"] == "Star")
+s, b = req("PUT", f"/api/lookups/ranks/{wid}/icon", token=A, files={"file": ("w.png", white_bg, "image/png")})
+w, h, ct = png_size(req("GET", b["iconUrl"], raw=True)[1]) if s == 200 else (0, 0, 0)
+check("an uploaded icon's white background is removed and the margin trimmed", s == 200 and ct == 6 and w < 40 and h < 40, (s, w, h, ct))
+check("non-UM can't set icons", req("PUT", f"/api/lookups/positions/{sm_pos['id']}/icon", token=S, files=icon_file)[0] == 403)
+check("icons must be images", req("PUT", f"/api/lookups/positions/{sm_pos['id']}/icon", token=A, files={"file": ("x.png", b"not an image", "image/png")})[0] == 400)
+for kind, item in [("positions", sm_pos["id"]), ("ranks", tender["id"]), ("awards", eagle)]:
+    s, b = req("PUT", f"/api/lookups/{kind}/{item}/icon", token=A, files=icon_file)
+    check(f"UM sets a {kind[:-1]} icon, served publicly", s == 200 and req("GET", b["iconUrl"], raw=True) == (200, png_icon), b)
+unit_id = req("POST", "/api/lookups/units", {"name": "Owl Patrol"}, A)[1]["id"]
+s, b = req("PUT", f"/api/lookups/units/{unit_id}/icon", token=A, files=icon_file)
+check("icons are kept in the storage location", sum(1 for f in site_files() if open(f, "rb").read() == png_icon) >= 3, site_files())
+check("UM sets a patrol icon", s == 200 and any(u["iconUrl"] for u in req("GET", "/api/lookups")[1]["units"] if u["id"] == unit_id), b)
+card2 = req("GET", f"/api/users/{ids['D']}/card", token=S)[1]
+check("profile card shows position icon", card2["positions"][0]["iconUrl"], card2)
+check("member page shows rank icon", req("GET", f"/api/users/{ids['S']}", token=A)[1]["rankIconUrl"])
+check("UM removes an icon", req("DELETE", f"/api/lookups/ranks/{tender['id']}/icon", token=A)[0] == 204
+      and req("GET", f"/api/users/{ids['S']}", token=A)[1]["rankIconUrl"] is None)
+check("full profile still restricted", req("GET", f"/api/users/{ids['D']}", token=S)[0] == 403)
+check("contact declines", req("POST", f"/api/users/relationship-requests/{creq['id']}/decline", token=C)[0] == 204
+      and req("GET", f"/api/users/{ids['S']}", token=S)[1]["emergencyContacts"] == [] and req("GET", "/api/users/relationship-requests", token=C)[1] == [])
+prof = lambda uid, t: req("GET", f"/api/users/{uid}", token=t)[1]
+base = {"displayName": "Scout S", "dateOfBirth": "2012-05-01", "gender": "Female"}
+check("allergies are optional", req("PUT", f"/api/users/{ids['S']}/profile", base, G)[0] == 204 and prof(ids['S'], S)["allergies"] is None)
+s, b = req("POST", "/api/auth/register", {"email": "said@x.org", "password": "Password1234", "displayName": "Has ID", "userType": 2, "scoutAccountId": " 123456789 "})
+check("Scout Account ID is optional at registration and stored", s == 200 and req("GET", f"/api/users/{me(b['token'])['id']}", token=b["token"])[1]["scoutAccountId"] == "123456789", b)
+check("guardian records scout allergies", req("PUT", f"/api/users/{ids['S']}/profile", {**base, "allergies": "Peanuts (EpiPen)"}, G)[0] == 204)
+check("allergies on the profile", prof(ids['S'], S)["allergies"] == "Peanuts (EpiPen)")
+check("leaders see allergies", prof(ids['S'], Bt)["allergies"] == "Peanuts (EpiPen)")
+
+pdf = b"%PDF-1.4 secret health info"
+check("a health form needs the uploader's authorization to store it", req("POST", f"/api/users/{ids['S']}/health-document", token=G,
+      files={"file": ("health.pdf", pdf, "application/pdf"), "completedOn": "2026-01-15", "type": "2"})[0] == 400)
+s, b = req("POST", f"/api/users/{ids['S']}/health-document", token=G, files={"file": ("health.pdf", pdf, "application/pdf"), "completedOn": "2026-01-15", "type": "2", "storageAuthorized": "true"})
+check("guardian uploads scout health form", s == 200, b)
+files = [f for f in glob.glob(os.environ.get("STORAGE_DIR", "./data/storage") + "/**/*", recursive=True) if os.path.isfile(f)]
+check("health form encrypted at rest", all(b"secret health" not in open(f, "rb").read() for f in files) and len(files) > 0)
+root = os.path.abspath(os.environ.get("STORAGE_DIR", "./data/storage"))
+check("files are in the unit's folder (its organization id)", all(os.path.relpath(f, root).split(os.sep)[0] == "1" for f in files), [os.path.relpath(f, root) for f in files][:5])
+check("guardian can download", req("GET", f"/api/users/{ids['S']}/health-document", token=G, raw=True) == (200, pdf))
+check("scout (owner) can download", req("GET", f"/api/users/{ids['S']}/health-document", token=S, raw=True)[0] == 200)
+check("other leader denied", req("GET", f"/api/users/{ids['S']}/health-document", token=Bt)[0] == 403)
+check("HO role can download", req("GET", f"/api/users/{ids['S']}/health-document", token=A, raw=True)[0] == 200)
+s, hd = req("PUT", f"/api/users/{ids['S']}/health-date", {"completedOn": "2026-03-01", "type": 1}, G)
+check("a guardian saves the form type and date completed without a file", s == 200 and hd["healthDocumentDate"] == "2026-03-01"
+      and (lambda u: u["healthDocumentDate"] == "2026-03-01" and u["healthDocumentType"] == 1)(req("GET", f"/api/users/{ids['S']}", token=G)[1]), hd)
+check("...not someone else", req("PUT", f"/api/users/{ids['S']}/health-date", {"completedOn": "2026-03-01"}, Bt)[0] == 403)
+check("...and not a future date", req("PUT", f"/api/users/{ids['S']}/health-date", {"completedOn": "2099-01-01"}, G)[0] == 400)
+s, al = req("PUT", f"/api/users/{ids['S']}/allergies", {"allergies": "  Peanuts (EpiPen)  "}, G)
+check("a guardian saves allergies on their own", s == 200 and al["allergies"] == "Peanuts (EpiPen)"
+      and req("GET", f"/api/users/{ids['S']}", token=G)[1]["allergies"] == "Peanuts (EpiPen)", al)
+check("...not someone else", req("PUT", f"/api/users/{ids['S']}/allergies", {"allergies": "x"}, Bt)[0] == 403)
+docid = b["documentId"]
+check("generic doc endpoint also denies leader", req("GET", f"/api/documents/{docid}", token=Bt)[0] == 403)
+check("anonymous denied", req("GET", f"/api/documents/{docid}")[0] in (401, 403))
+
+# Events
+ev = {"title": "Campout", "startDateTime": "2027-03-01T15:00:00Z", "endDateTime": "2027-03-03T15:00:00Z", "rsvpUserTypes": 5,
+      "isPublic": False, "driversNeeded": 2, "minRankId": tender["id"],
+      "costs": [{"label": "Early", "amount": 40, "appliesUntil": "2027-12-31T00:00:00Z", "appliesToUserTypes": 0}, {"label": "Late", "amount": 55, "appliesToUserTypes": 0}],
+      "questions": [{"text": "T-shirt", "type": 2, "isRequired": True, "yesCost": 0, "choiceCount": 0, "options": [{"text": "S", "additionalCost": 0}, {"text": "XXL", "additionalCost": 3}]},
+                    {"text": "250th badge", "type": 1, "isRequired": False, "yesCost": 5, "choiceCount": 0},
+                    {"text": "Merit badges", "type": 4, "isRequired": False, "yesCost": 0, "choiceCount": 2, "options": [{"text": "Swimming", "additionalCost": 10}, {"text": "Cooking", "additionalCost": 0}, {"text": "Camping", "additionalCost": 0}]}]}
+check("non-EM can't create event", req("POST", "/api/events", ev, Bt)[0] == 403)
+s, b = req("POST", "/api/events", ev, A); eid = b["id"]
+d = req("GET", f"/api/events/{eid}", token=G)[1]
+qs = d["questions"]; shirt, badge, mb = qs
+xxl = shirt["options"][1]["id"]
+ans = [{"questionId": shirt["id"], "optionIds": [xxl]}, {"questionId": badge["id"], "boolValue": True}, {"questionId": mb["id"], "optionIds": [mb["options"][0]["id"], mb["options"][1]["id"]]}]
+check("scout can't mark themselves going", req("POST", f"/api/events/{eid}/rsvp/{ids['S']}", {"status": 1, "answers": ans}, S)[0] == 403)
+s, b = req("POST", f"/api/events/{eid}/rsvp/{ids['S']}", {"status": 3, "answers": ans}, S)
+check("scout says want to go", s == 200 and b["status"] == 3, b)
+check("scout's answer waits for a guardian", b["requiresGuardianConfirmation"] and b["guardianConfirmedAt"] is None)
+gd = req("GET", f"/api/events/{eid}", token=G)[1]["people"]
+check("guardian's event page lists them and their scout", [x["userId"] for x in gd] == [ids["G"], ids["S"]], [x["userId"] for x in gd])
+check("other leader can't RSVP for scout", req("POST", f"/api/events/{eid}/rsvp/{ids['S']}", {"status": 2}, Bt)[0] == 403)
+s, b = req("POST", f"/api/events/{eid}/rsvp/{ids['S']}", {"status": 1, "answers": []}, G)
+check("required question enforced", s == 400, b)
+s, b = req("POST", f"/api/events/{eid}/rsvp/{ids['S']}", {"status": 1, "answers": ans}, G)
+check("guardian marks scout as going (confirmed)", s == 200 and b["status"] == 1 and b["guardianConfirmedAt"], b)
+d = req("GET", f"/api/events/{eid}", token=S)[1]
+p = d["people"][0]
+check("cost = 40 + 3 + 5 + 10 = 58", float(p["cost"]) == 58.0, p["cost"])
+s, b = req("POST", f"/api/events/{eid}/rsvp/{ids['S']}", {"status": 2, "answers": ans}, S)
+check("scout can say no", s == 200 and b["status"] == 2, b)
+s, b = req("POST", f"/api/events/{eid}/rsvp/{ids['S']}", {"status": 4, "answers": ans}, S)
+check("scout can say interested", s == 200 and b["status"] == 4 and b["requiresGuardianConfirmation"], b)
+check("interested doesn't count as attending", req("GET", f"/api/events/{eid}", token=S)[1]["people"][0]["cost"] == 0)
+h = req("GET", f"/api/events/{eid}/rsvp/{ids['S']}/history", token=G)[1]
+check("RSVP history kept (4 rows, 1 current)", len(h) == 4 and sum(1 for x in h if x["isCurrent"]) == 1, h)
+req("POST", f"/api/events/{eid}/rsvp/{ids['S']}", {"status": 1, "answers": ans}, G)
+gev = req("GET", f"/api/events/{eid}", token=G)[1]
+check("no RSVP for member types the event doesn't ask for", {x["userId"]: x["forThisEvent"] for x in gev["people"]} == {ids["G"]: False, ids["S"]: True}, gev["people"])
+check("the scout's RSVP defaults to their primary contact", next(x for x in gev["people"] if x["userId"] == ids["S"])["defaultEmergencyContactUserId"] == ids["G"])
+check("a Unit Adult can't RSVP to an event for scouts and leaders", req("POST", f"/api/events/{eid}/rsvp/{ids['G']}", {"status": 1, "answers": []}, G)[0] == 400)
+people = next(e for e in req("GET", "/api/events", token=G)[1] if e["id"] == eid)["people"]
+check("events list offers RSVP for the people the event asks for", [x["userId"] for x in people] == [ids["S"]] and people[0]["status"] == 1, people)
+check("quick status: scout can't mark themselves Yes", req("PUT", f"/api/events/{eid}/rsvp/{ids['S']}/status", {"status": 1}, S)[0] == 403)
+s, b = req("PUT", f"/api/events/{eid}/rsvp/{ids['S']}/status", {"status": 4}, S)
+check("quick status keeps the answers", s == 200 and b["status"] == 4 and len(b["answers"]) == 3, b)
+s, b = req("PUT", f"/api/events/{eid}/rsvp/{ids['S']}/status", {"status": 1}, G)
+check("quick Yes with the kept answers works", s == 200 and b["status"] == 1 and b["guardianConfirmedAt"], b)
+# Ineligible scout: raise min rank
+ev2 = dict(ev); ev2["minRankId"] = star["id"]
+check("event update ok", req("PUT", f"/api/events/{eid}", ev2, A)[0] == 204)
+check("min rank enforced", req("POST", f"/api/events/{eid}/rsvp/{ids['S']}", {"status": 1, "answers": ans}, G)[0] == 400)
+check("event update 2 ok", req("PUT", f"/api/events/{eid}", ev, A)[0] == 204)
+d2 = req("GET", f"/api/events/{eid}", token=A)[1]
+check("questions replaced, not duplicated", len(d2["questions"]) == 3, len(d2["questions"]))
+shirt, badge, mb = d2["questions"]; xxl = shirt["options"][1]["id"]
+# Positions
+EP = {p["title"]: p for p in req("GET", "/api/lookups")[1]["eventPositions"]}
+check("default event positions include Grubmaster and the built-in ones",
+      {"Grubmaster", "Event Master", "Health Officer", "Quartermaster", "Senior Patrol Leader"} <= set(EP), sorted(EP))
+check("built-in positions can't be removed (including Patrol Leader, Assistant Patrol Leader and Grubmaster)",
+      not any(EP[t]["canRemove"] for t in ["Event Master", "Quartermaster", "Patrol Leader", "Assistant Patrol Leader", "Grubmaster"])
+      and all(EP[t]["builtin"] for t in ["Patrol Leader", "Assistant Patrol Leader", "Grubmaster"]), EP)
+check("removing a built-in position is refused", req("DELETE", f"/api/lookups/event-positions/{EP['Grubmaster']['id']}", token=A)[0] == 400)
+EM, HO = EP["Event Master"]["id"], EP["Health Officer"]["id"]
+req("POST", f"/api/events/{eid}/rsvp/{ids['B']}", {"status": 1, "answers": [{"questionId": shirt["id"], "optionIds": [xxl]}], "availableToDrive": True, "vehicleSeats": 4}, Bt)
+check("positions only for attendees", req("POST", f"/api/events/{eid}/assignments", {"userId": ids['C'], "position": EM}, A)[0] == 400)
+s, b = req("POST", f"/api/events/{eid}/rsvp/{ids['C']}", {"status": 1, "answers": [{"questionId": shirt["id"], "optionIds": [xxl]}]},A)  # an Event Manager signs the counselor up (skips the swim/age checks)
+s, b = req("POST", f"/api/events/{eid}/assignments", {"userId": ids['C'], "position": EP["Grubmaster"]["id"]}, A)
+check("event positions only for scouts and registered leaders (not an attending counselor)", s == 400 and "youth and registered leaders" in b["error"], b)
+req("POST", f"/api/events/{eid}/rsvp/{ids['C']}", {"status": 2, "answers": []}, A)
+check("unknown event position rejected", req("POST", f"/api/events/{eid}/assignments", {"userId": ids['B'], "position": 99999}, A)[0] == 400)
+check("assign Event Master", req("POST", f"/api/events/{eid}/assignments", {"userId": ids['B'], "position": EM}, A)[0] == 204)
+req("POST", f"/api/events/{eid}/rsvp/{ids['D']}", {"status": 1, "answers": [{"questionId": shirt["id"], "optionIds": [xxl]}]}, D)
+check("only one Event Master", req("POST", f"/api/events/{eid}/assignments", {"userId": ids['D'], "position": EM}, A)[0] == 400)
+ev_list = req("GET", "/api/events", token=Bt)[1]
+check("events list shows your own response", next(e for e in req("GET", "/api/events", token=S)[1] if e["id"] == eid)["myStatus"] in (1, 2, 3, 4))
+check("events list shows your position", any(p["isMe"] and p["position"] == EM and p["title"] == "Event Master" for e in ev_list if e["id"] == eid for p in e["positions"]), ev_list)
+att = req("GET", f"/api/events/{eid}", token=G)[1]["attendees"]
+check("event page lists attendees by unit with positions", {a["userId"] for a in att} >= {ids["S"], ids["B"], ids["D"]}
+      and next(a for a in att if a["userId"] == ids["B"])["unit"] == "Adults"
+      and [p["position"] for p in next(a for a in att if a["userId"] == ids["B"])["positions"]] == [EM], att)
+s, r = req("GET", f"/api/events/{eid}/roster", token=Bt)
+check("Event Master sees roster", s == 200, r)
+check("Event Master can't download health", s == 200 and not r["canDownloadHealth"] and req("GET", f"/api/events/{eid}/health-forms", token=Bt)[0] == 403)
+check("roster has health form type/date", any(x["healthFormDate"] for x in r["rows"]))
+check("roster shows allergies", any(x["allergies"] == "Peanuts (EpiPen)" for x in r["rows"]), r["rows"])
+check("roster includes everyone's answers", [q["text"] for q in r["questions"]] == [q["text"] for q in d2["questions"]]
+      and all(len(x["answers"]) == len(r["questions"]) for x in r["rows"]) and any(a for x in r["rows"] for a in x["answers"]), r)
+s, rcsv = req("GET", f"/api/events/{eid}/roster?format=csv", token=Bt, raw=True)
+check("roster download has a column per question", s == 200 and rcsv.decode("utf-8").splitlines()[0].endswith(
+      ",".join('"' + q["text"] + '"' if "," in q["text"] else q["text"] for q in d2["questions"])), rcsv[:300])
+check("Event Master still blocked from health doc", req("GET", f"/api/users/{ids['S']}/health-document", token=Bt)[0] == 403)
+req("POST", f"/api/events/{eid}/assignments", {"userId": ids['D'], "position": HO}, A)
+check("roster lists position titles", any(x["positions"] == ["Health Officer"] for x in req("GET", f"/api/events/{eid}/roster", token=A)[1]["rows"]))
+check("event Health Officer can download attendee form", req("GET", f"/api/users/{ids['S']}/health-document", token=D, raw=True)[0] == 200)
+check("event HO bundle", req("GET", f"/api/events/{eid}/health-forms", token=D, raw=True)[0] == 200)
+check("non-attending leader can't post event message", req("POST", f"/api/events/{eid}/messages", {"message": "hi", "expires": True}, A)[0] == 403)
+check("attending leader posts event message", req("POST", f"/api/events/{eid}/messages", {"message": "Bus leaves 5pm", "expires": True}, Bt)[0] == 200)
+opts = req("GET", f"/api/events/{eid}", token=S)[1]["people"][0]["contactOptions"]
+check("RSVP contact choices are the scout's guardians/emergency contacts", [o["userId"] for o in opts] == [ids["G"]] and opts[0]["relation"] == "Guardian", opts)
+ans2 = [{"questionId": shirt["id"], "optionIds": [xxl]}]
+s, b = req("POST", f"/api/events/{eid}/rsvp/{ids['S']}", {"status": 1, "answers": ans2, "emergencyContactUserId": ids["D"]}, G)
+check("RSVP rejects an unrelated emergency contact", s == 400, b)
+s, b = req("POST", f"/api/events/{eid}/rsvp/{ids['S']}", {"status": 1, "answers": ans2, "emergencyContactUserId": ids["G"]}, G)
+check("RSVP accepts a guardian as emergency contact", s == 200 and b["emergencyContactUserId"] == ids["G"], b)
+
+# Channels
+check("channel needs 2 adults", req("POST", "/api/channels", {"name": "x", "memberIds": [ids['S'], ids['A']]}, S)[0] == 400)
+check("2 MBC-only not enough", req("POST", "/api/channels", {"name": "x", "memberIds": [ids['C']]}, S)[0] == 400)
+s, b = req("POST", "/api/channels", {"name": "Patrol", "memberIds": [ids['S'], ids['B'], ids['C']]}, S)
+check("RL + MBC channel ok", s == 200, b); cid = b["id"]
+check("post message", req("POST", f"/api/channels/{cid}/messages", {"message": "hello"}, S)[0] == 200)
+check("non-member can't read", req("GET", f"/api/channels/{cid}/messages", token=G)[0] == 403)
+check("YPO can read without membership", req("GET", f"/api/channels/{cid}/messages", token=A)[0] == 200)
+check("leader can't leave and break 2-deep", req("DELETE", f"/api/channels/{cid}/members/{ids['B']}", token=Bt)[0] == 400)
+req("PUT", f"/api/users/{ids['B']}/admin", {"userType": 4, "isActive": False}, A)
+c = req("GET", f"/api/channels/{cid}", token=S)[1]
+check("channel disabled when leader deactivated", c["isDisabled"] is True, c)
+check("posting blocked while disabled", req("POST", f"/api/channels/{cid}/messages", {"message": "x"}, S)[0] == 400)
+check("deactivated user's token rejected", req("GET", "/api/auth/me", token=Bt)[0] == 401)
+req("POST", f"/api/channels/{cid}/members", [ids['D']], S)
+c = req("GET", f"/api/channels/{cid}", token=S)[1]
+check("adding leader re-enables", c["isDisabled"] is False, c)
+m = req("GET", f"/api/channels/{cid}/messages", token=D)[1]
+check("new member sees full history", len(m) == 1)
+unread = lambda t: req("GET", "/api/channels/unread", token=t)[1]["total"]
+chan = lambda t: next(c for c in req("GET", "/api/channels", token=t)[1] if c["id"] == cid)
+check("new member has the history as unread", unread(D) == 1 and chan(D)["unreadCount"] == 1, (unread(D), chan(D)))
+check("mark read", req("POST", f"/api/channels/{cid}/read", token=D)[0] == 204 and unread(D) == 0 and chan(D)["lastReadAt"])
+req("POST", f"/api/channels/{cid}/messages", {"message": "second"}, S)
+check("new message is unread for others, not the sender", unread(D) == 1 and chan(S)["unreadCount"] == 0)
+check("last seen shown to members", any(x["userId"] == ids["D"] and x["lastReadAt"] for x in req("GET", f"/api/channels/{cid}", token=S)[1]["members"]))
+check("member favorites a channel", req("PUT", f"/api/channels/{cid}/favorite", {"favorite": True}, D)[0] == 204 and chan(D)["isFavorite"] and not chan(S)["isFavorite"])
+check("non-member can't favorite", req("PUT", f"/api/channels/{cid}/favorite", {"favorite": True}, G)[0] == 403)
+req("POST", f"/api/channels/{cid}/members", [ids['G']], S)
+check("any member can remove another member", req("DELETE", f"/api/channels/{cid}/members/{ids['G']}", token=S)[0] == 204)
+check("removed member can't read the channel", req("GET", f"/api/channels/{cid}/messages", token=G)[0] == 403)
+check("non-member can't remove members", req("DELETE", f"/api/channels/{cid}/members/{ids['S']}", token=G)[0] == 403)
+s, b = req("POST", "/api/lookups/event-positions", {"title": "Chaplain Aide"}, G)
+check("only User/Event Managers add event positions", s == 403)
+s, b = req("POST", "/api/lookups/event-positions", {"title": "Chaplain Aide"}, A)
+check("add an event position", s == 200 and any(p["title"] == "Chaplain Aide" for p in req("GET", "/api/lookups")[1]["eventPositions"]), b)
+check("no duplicate event positions", req("POST", "/api/lookups/event-positions", {"title": "Chaplain Aide"}, A)[0] == 400)
+check("can't remove an event position that gives access", req("DELETE", f"/api/lookups/event-positions/{HO}", token=A)[0] == 400)
+req("POST", f"/api/events/{eid}/assignments", {"userId": ids['S'], "position": b["id"]}, A)
+check("remove an event position", req("DELETE", f"/api/lookups/event-positions/{b['id']}", token=A)[0] == 204
+      and not any(p["title"] == "Chaplain Aide" for p in req("GET", "/api/lookups")[1]["eventPositions"]))
+check("events that used a removed position still show it",
+      any(a["title"] == "Chaplain Aide" for a in req("GET", f"/api/events/{eid}", token=A)[1]["assignments"]))
+check("removal still keeps two adult leaders", req("DELETE", f"/api/channels/{cid}/members/{ids['C']}", token=S)[0] == 400)
+
+# Documents
+s, b = req("POST", "/api/documents", token=G, files={"file": ("flyer.pdf", b"%PDF-1.4 flyer", "application/pdf"), "documentType": "4", "visibility": "1"})
+check("non-writer can't publish flyer", s == 403)
+s, b = req("POST", "/api/documents", token=A, files={"file": ("flyer.pdf", b"%PDF-1.4 flyer v1", "application/pdf"), "documentType": "4", "visibility": "4"})
+fid = b["id"]
+pid = req("POST", "/api/posts", {"title": "Flyer", "description": "x", "audience": 0, "isPublic": False, "readRsvpRequired": True, "documentIds": [fid], "notify": False}, A)[1]["id"]
+s, att = req("POST", "/api/documents", token=A, files={"file": ("trip.pdf", b"%PDF-1.4 trip", "application/pdf"), "title": "Trip info"})
+pubid = req("POST", "/api/posts", {"title": "Public trip", "description": "x", "audience": 0, "isPublic": True, "readRsvpRequired": False, "documentIds": [att["id"]], "notify": False}, A)[1]["id"]
+check("attachment uploaded while writing a public post becomes public", req("GET", f"/api/documents/{att['id']}", raw=True)[0] == 200
+      and any(d["id"] == att["id"] for p in req("GET", "/api/public/posts")[1] if p["id"] == pubid for d in p["documents"]))
+lib = lambda t: {d["documentType"] for d in req("GET", "/api/documents", token=t)[1]}
+check("members see only forms and flyers in the library", lib(G) and all(x & 6 for x in lib(G)), lib(G))
+check("Content Writers see every type", 1 in lib(A), lib(A))
+jpg2 = bytes([0xFF, 0xD8, 0xFF, 0xE0]) + bytes(60)
+s, fimg = req("POST", "/api/documents", token=A, files={"file": ("cover.jpg", jpg2, "image/jpeg"), "title": "Cover"})
+fpost = {"title": "With focus", "description": "x", "audience": 0, "isPublic": True, "readRsvpRequired": False, "notify": False}
+check("focus image must be attached", req("POST", "/api/posts", {**fpost, "documentIds": [], "focusDocumentId": fimg["id"]}, A)[0] == 400)
+check("focus image must be an image", req("POST", "/api/posts", {**fpost, "documentIds": [att["id"]], "focusDocumentId": att["id"]}, A)[0] == 400)
+s, b = req("POST", "/api/posts", {**fpost, "documentIds": [fimg["id"], att["id"]], "focusDocumentId": fimg["id"]}, A)
+check("post saves a focus image", s == 200 and req("GET", f"/api/posts/{b['id']}", token=G)[1]["focusDocumentId"] == fimg["id"], b)
+check("public post shows its public focus image", any(p.get("focusDocumentId") == fimg["id"] for p in req("GET", "/api/public/posts")[1]))
+s, nimg = req("POST", f"/api/documents/{fimg['id']}/replace", token=A, files={"file": ("cover2.jpg", jpg2, "image/jpeg")})
+check("replacing the image moves the focus", req("GET", f"/api/posts/{b['id']}", token=G)[1]["focusDocumentId"] == nimg["id"])
+# Drafts
+role_types = {r["title"]: r["userTypes"] for r in req("GET", "/api/lookups")[1]["roles"]}
+check("role defaults", role_types == {"Content Writer": 31, "Event Manager": 4, "Health Officer": 4, "Quartermaster": 5,
+      "System Manager": 4, "User Manager": 4, "Youth Protection Officer": 4}, role_types)
+s, dp = req("POST", "/api/posts", {"title": "Draft post", "description": "x", "audience": 0, "isPublic": True, "readRsvpRequired": False,
+                                    "documentIds": [], "notify": False, "isPublished": False}, A)
+check("draft post hidden from members", s == 200 and req("GET", f"/api/posts/{dp['id']}", token=G)[0] == 404
+      and not any(p["id"] == dp["id"] for p in req("GET", "/api/posts", token=G)[1])
+      and not any(p["id"] == dp["id"] for p in req("GET", "/api/public/posts")[1]), dp)
+check("draft post visible to its author, flagged", req("GET", f"/api/posts/{dp['id']}", token=A)[1]["isPublished"] is False)
+check("publish the post", req("PUT", f"/api/posts/{dp['id']}", {"title": "Draft post", "description": "x", "audience": 0, "isPublic": True,
+      "readRsvpRequired": False, "documentIds": [], "notify": False, "isPublished": True}, A)[0] == 204
+      and req("GET", f"/api/posts/{dp['id']}", token=G)[0] == 200)
+s, de = req("POST", "/api/events", {**ev, "title": "Draft event", "questions": [], "costs": [], "isPublished": False}, A)
+check("draft event hidden from members", s == 200 and req("GET", f"/api/events/{de['id']}", token=S)[0] == 404
+      and not any(e["id"] == de["id"] for e in req("GET", "/api/events", token=S)[1])
+      and req("POST", f"/api/events/{de['id']}/rsvp/{ids['S']}", {"status": 3}, S)[0] == 404, de)
+check("Event Manager sees the draft, flagged", next(e for e in req("GET", "/api/events", token=A)[1] if e["id"] == de["id"])["isPublished"] is False)
+check("unpublish a post", req("PUT", f"/api/posts/{dp['id']}", {"title": "Draft post", "description": "x", "audience": 0, "isPublic": True,
+      "readRsvpRequired": False, "documentIds": [], "notify": False, "isPublished": False}, A)[0] == 204
+      and req("GET", f"/api/posts/{dp['id']}", token=G)[0] == 404 and req("GET", f"/api/posts/{dp['id']}", token=A)[1]["isPublished"] is False)
+check("publish the event", req("PUT", f"/api/events/{de['id']}", {**ev, "title": "Draft event", "questions": [], "costs": [], "isPublished": True}, A)[0] == 204
+      and req("GET", f"/api/events/{de['id']}", token=S)[0] == 200)
+check("unpublish the event", req("PUT", f"/api/events/{de['id']}", {**ev, "title": "Draft event", "questions": [], "costs": [], "isPublished": False}, A)[0] == 204
+      and req("GET", f"/api/events/{de['id']}", token=S)[0] == 404 and req("GET", f"/api/events/{de['id']}", token=A)[1]["isPublished"] is False)
+check("guardian sees guardian-visible doc", req("GET", f"/api/documents/{fid}", token=G, raw=True)[0] == 200)
+s, nb = req("POST", f"/api/documents/{fid}/replace", token=A, files={"file": ("flyer2.pdf", b"%PDF-1.4 flyer v2", "application/pdf")})
+post = req("GET", f"/api/posts/{pid}", token=G)[1]
+check("replace updates post reference", post["documents"][0]["id"] == nb["id"], post)
+check("old version still retrievable (immutable)", req("GET", f"/api/documents/{fid}", token=A, raw=True)[1] == b"%PDF-1.4 flyer v1")
+
+# Document types
+up = lambda name, data, ctype="application/octet-stream": req("POST", "/api/documents", token=G, files={"file": (name, data, ctype)})
+s, b = up("notes.docx", b"PK\x03\x04" + bytes(40), "application/octet-stream")
+check("Word document accepted, type from the extension", s == 200 and b["extension"] == ".docx" and b["contentType"].endswith("wordprocessingml.document"), b)
+check("program rejected", up("setup.exe", b"MZ" + bytes(40))[0] == 400)
+check("renamed program rejected", up("budget.xlsx", b"MZ" + bytes(40))[0] == 400)
+check("HTML rejected", up("page.html", b"<html><script>alert(1)</script></html>", "text/html")[0] == 400)
+check("SVG rejected as a document", up("x.svg", b"<svg></svg>", "image/svg+xml")[0] == 400)
+check("CSV accepted", up("roster.csv", b"name,rank\nA,Scout\n", "text/csv")[0] == 200)
+jpg = bytes([0xFF, 0xD8, 0xFF, 0xE0]) + bytes(60)
+s, img = up("camp.jpg", jpg, "image/jpeg")
+check("image accepted with its type", s == 200 and img["contentType"] == "image/jpeg" and img["extension"] == ".jpg", img)
+s, _ = req("GET", f"/api/documents/{img['id']}?inline=true", token=G, raw=True)
+check("image can be shown inline", s == 200)
+did = up("notes2.docx", b"PK\x03\x04" + bytes(40))[1]["id"]
+r = urllib.request.Request(B + f"/api/documents/{did}?inline=true", headers={"Authorization": "Bearer " + G})
+with urllib.request.urlopen(r) as resp:
+    check("other types always download, even when inline is asked for", "attachment" in (resp.headers.get("Content-Disposition") or ""), resp.headers.get("Content-Disposition"))
+check("profile photo must be an image", req("POST", f"/api/users/{ids['G']}/photo", token=G, files={"file": ("me.pdf", b"%PDF-1.4", "application/pdf")})[0] == 400)
+check("profile photo image accepted", req("POST", f"/api/users/{ids['G']}/photo", token=G, files={"file": ("me.jpg", jpg, "image/jpeg")})[0] == 200)
+req("POST", f"/api/posts/{pid}/rsvp", token=G)
+check("post read ack", req("GET", f"/api/posts/{pid}", token=G)[1]["read"] is True)
+
+# Post questions (surveys)
+pq = {"title": "Trip survey", "description": "x", "audience": 0, "isPublic": False, "readRsvpRequired": False, "documentIds": [], "notify": False,
+      "questions": [{"text": "Coming?", "type": 1, "isRequired": True, "choiceCount": 0, "options": []},
+                    {"text": "Meal", "type": 2, "isRequired": False, "choiceCount": 0, "options": [{"text": "Pizza"}, {"text": "Tacos"}]},
+                    {"text": "Rank activities", "type": 4, "isRequired": False, "choiceCount": 2, "options": [{"text": "Hike"}, {"text": "Swim"}, {"text": "Fish"}]}]}
+check("only Content Writers add post questions", req("POST", "/api/posts", pq, G)[0] == 403)
+check("a choice question needs options", req("POST", "/api/posts", {**pq, "questions": [{"text": "Meal", "type": 2, "isRequired": False, "choiceCount": 0, "options": []}]}, A)[0] == 400)
+s, b = req("POST", "/api/posts", pq, A); sid = b["id"]
+P = req("GET", f"/api/posts/{sid}", token=G)[1]
+check("post has its questions in order", s == 200 and [q["text"] for q in P["questions"]] == ["Coming?", "Meal", "Rank activities"], P)
+qs = {q["text"]: q for q in P["questions"]}
+check("a post with questions isn't confirmed with the read button", req("POST", f"/api/posts/{sid}/rsvp", token=G)[0] == 400)
+check("required post question enforced", req("POST", f"/api/posts/{sid}/responses", {"answers": []}, G)[0] == 400)
+pizza = qs["Meal"]["options"][0]["id"]; hike, swim = [o["id"] for o in qs["Rank activities"]["options"][:2]]
+ans_p = [{"questionId": qs["Coming?"]["id"], "boolValue": True}, {"questionId": qs["Meal"]["id"], "optionIds": [pizza]},
+         {"questionId": qs["Rank activities"]["id"], "optionIds": [swim, hike]}]
+check("answer a post's questions", req("POST", f"/api/posts/{sid}/responses", {"answers": ans_p}, G)[0] == 204)
+P = req("GET", f"/api/posts/{sid}", token=G)[1]
+check("answering marks the post read and keeps your answers", P["read"] and P["respondedAt"] and len(P["myAnswers"]) == 3, P)
+pl = next(x for x in req("GET", "/api/posts", token=G)[1] if x["id"] == sid)
+check("posts list shows the post answered", pl["hasQuestions"] and pl["read"], pl)
+check("only Content Writers see responses", req("GET", f"/api/posts/{sid}/responses", token=G)[0] == 403)
+pr = req("GET", f"/api/posts/{sid}/responses", token=A)[1]
+check("responses: one row per member, one answer per question",
+      [x["answers"] for x in pr["rows"]] == [["Yes", "Pizza", "1. Swim, 2. Hike"]] and pr["rows"][0]["displayName"] == "Guardian G"
+      and all(x["id"] != ids["G"] for x in pr["notAnswered"]) and any(x["id"] == ids["S"] for x in pr["notAnswered"]), pr)
+s, csvb = req("GET", f"/api/posts/{sid}/responses?format=csv", token=A, raw=True)
+text = csvb.decode("utf-8-sig")
+check("responses download has a column per question", s == 200 and text.splitlines()[0] == "Name,Email,Answered,Coming?,Meal,Rank activities"
+      and '"1. Swim, 2. Hike"' in text, text)
+req("POST", f"/api/posts/{sid}/responses", {"answers": [{"questionId": qs["Coming?"]["id"], "boolValue": False}]}, G)
+check("answering again replaces the answers", req("GET", f"/api/posts/{sid}/responses", token=A)[1]["rows"][0]["answers"] == ["No", "", ""])
+sq = {**pq, "title": "Scouts only survey", "questions": [{"text": "Favorite game?", "type": 1, "isRequired": True, "choiceCount": 0, "options": [], "forUserTypes": 1}]}
+s, b = req("POST", "/api/posts", {**sq, "readRsvpRequired": True}, A); sqid = b["id"]
+gp = req("GET", f"/api/posts/{sqid}", token=G)[1]
+check("a scouts-only question isn't for a Unit Adult, who confirms reading instead", gp["questions"][0]["forMe"] is False
+      and not next(x for x in req("GET", "/api/posts", token=G)[1] if x["id"] == sqid)["hasQuestions"]
+      and req("POST", f"/api/posts/{sqid}/rsvp", token=G)[0] == 204, gp)
+check("...and can't answer it", req("POST", f"/api/posts/{sqid}/responses", {"answers": [{"questionId": gp["questions"][0]["id"], "boolValue": True}]}, G)[0] == 400)
+check("a scout answers it", req("GET", f"/api/posts/{sqid}", token=S)[1]["questions"][0]["forMe"] is True
+      and req("POST", f"/api/posts/{sqid}/responses", {"answers": [{"questionId": gp["questions"][0]["id"], "boolValue": True}]}, S)[0] == 204)
+no_q = {k: v for k, v in pq.items() if k != "questions"}
+check("saving a post without sending questions keeps them", req("PUT", f"/api/posts/{sid}", no_q, A)[0] == 204
+      and len(req("GET", f"/api/posts/{sid}", token=A)[1]["questions"]) == 3)
+check("removing a question keeps the answers to the others", req("PUT", f"/api/posts/{sid}", {**pq, "questions": [
+      {**qs["Coming?"], "options": []}]}, A)[0] == 204
+      and req("GET", f"/api/posts/{sid}/responses", token=A)[1]["rows"][0]["answers"] == ["No"])
+
+# Equipment
+eq = req("POST", "/api/equipment", {"title": "Tent 1", "assetTag": "T1", "condition": 2}, A)[1]["id"]
+check("non-QM can't checkout non-event gear", req("POST", "/api/equipment/checkout", {"equipmentId": eq}, S)[0] == 403)
+check("gear can't be assigned to an event that doesn't need equipment", req("POST", f"/api/events/{eid}/equipment/{eq}", token=A)[0] == 400)
+ev = {**ev, "equipmentRequired": True}
+check("mark the event as needing equipment", req("PUT", f"/api/events/{eid}", ev, A)[0] == 204
+      and req("GET", f"/api/events/{eid}", token=A)[1]["equipmentRequired"] is True)
+req("POST", f"/api/events/{eid}/equipment/{eq}", token=A)
+check("event page lists its equipment", [x["id"] for x in req("GET", f"/api/events/{eid}", token=S)[1]["equipment"]] == [eq])
+s, b = req("POST", "/api/equipment/checkout", {"equipmentId": eq, "eventId": eid}, S)
+check("member checks out event gear", s == 200, b)
+check("double checkout blocked", req("POST", "/api/equipment/checkout", {"equipmentId": eq, "eventId": eid}, G)[0] == 400)
+check("checkin with condition and notes", req("POST", f"/api/equipment/checkouts/{b['id']}/checkin", {"condition": 3, "notes": "Pole bag torn"}, S)[0] == 204)
+eqh = req("GET", f"/api/equipment/{eq}/history", token=A)[1][0]
+check("check-in notes kept in history", eqh["checkinCondition"] == 3 and eqh["checkinNotes"] == "Pole bag torn", eqh)
+eq2 = req("POST", "/api/equipment", {"title": "Stove", "assetTag": "S1", "condition": 2}, A)[1]["id"]
+req("POST", f"/api/events/{eid}/equipment/{eq2}", token=A)
+check("member without a role or position can't check out for others", req("POST", "/api/equipment/checkout", {"equipmentId": eq2, "eventId": eid, "userId": ids['S']}, G)[0] == 403)
+check("can't check out event gear to someone not attending", req("POST", "/api/equipment/checkout", {"equipmentId": eq2, "eventId": eid, "userId": ids['C']}, D)[0] == 400)
+s, b = req("POST", "/api/equipment/checkout", {"equipmentId": eq2, "eventId": eid, "userId": ids['S']}, D)
+check("registered leader checks out event gear for an attendee", s == 200, b)
+check("...and checks it in", req("POST", f"/api/equipment/checkouts/{b['id']}/checkin", {"condition": 2}, D)[0] == 204)
+check("event that no longer needs equipment hides it and refuses check-out",
+      req("PUT", f"/api/events/{eid}", {**ev, "equipmentRequired": False}, A)[0] == 204
+      and req("GET", f"/api/events/{eid}", token=S)[1]["equipment"] == []
+      and req("POST", "/api/equipment/checkout", {"equipmentId": eq2, "eventId": eid}, S)[0] == 400)
+check("...and shows it again once it does", req("PUT", f"/api/events/{eid}", ev, A)[0] == 204
+      and len(req("GET", f"/api/events/{eid}", token=S)[1]["equipment"]) == 2)
+
+# Questions marked for some member types only
+aev = {**ev, "title": "Leaders' meal", "costs": [], "questions": [
+    {"text": "Bringing a vehicle?", "type": 1, "isRequired": True, "yesCost": 0, "choiceCount": 0, "options": [], "forUserTypes": 4},
+    {"text": "Any comments?", "type": 1, "isRequired": False, "yesCost": 0, "choiceCount": 0, "options": []}]}
+s, b = req("POST", "/api/events", aev, A); aeid = b["id"]
+aq = req("GET", f"/api/events/{aeid}", token=A)[1]["questions"]
+check("event questions keep who they're for", [q["forUserTypes"] for q in aq] == [4, 0], aq)
+check("a leaders-only required question isn't asked of a scout", req("POST", f"/api/events/{aeid}/rsvp/{ids['S']}", {"status": 1, "answers": []}, A)[0] == 200)
+check("...but is of a leader", req("POST", f"/api/events/{aeid}/rsvp/{ids['D']}", {"status": 1, "answers": []}, D)[0] == 400
+      and req("POST", f"/api/events/{aeid}/rsvp/{ids['D']}", {"status": 1, "answers": [{"questionId": aq[0]["id"], "boolValue": True}]}, D)[0] == 200)
+check("a scout can't answer a leaders-only question", req("POST", f"/api/events/{aeid}/rsvp/{ids['S']}",
+      {"status": 1, "answers": [{"questionId": aq[0]["id"], "boolValue": True}]}, A)[0] == 400)
+
+# Lists (Event Managers) and questions that take their options from a list
+defaults = {l["name"]: l for l in req("GET", "/api/lists", token=A)[1]}
+check("default lists: T-shirt sizes and merit badges", "T-shirt sizes" in defaults and defaults.get("Merit badges", {}).get("itemCount") == 141, defaults)
+mb_items = req("GET", f"/api/lists/{defaults['Merit badges']['id']}", token=A)[1]["items"]
+check("every merit badge has its emblem; Eagle-required ones are marked",
+      all(i["iconUrl"] for i in mb_items) and sum(1 for i in mb_items if (i["description"] or "").startswith("Eagle-required")) == 18
+      and req("GET", next(i for i in mb_items if i["name"] == "Camping")["iconUrl"], raw=True)[1][:8] == png_icon[:8], mb_items[:2])
+check("only Event Managers see lists", req("GET", "/api/lists", token=G)[0] == 403 and req("POST", "/api/lists", {"name": "x"}, G)[0] == 403)
+s, b = req("POST", "/api/lists", {"name": "T-shirt sizes", "description": "Unit shirts",
+                                  "items": [{"name": "Small", "cost": None}, {"name": "Medium", "cost": 0}, {"name": "XL", "description": "Extra large", "cost": 2.5}]}, A)
+check("Event Manager creates a list with items", s == 200, b); lid = b["id"]
+L = req("GET", f"/api/lists/{lid}", token=A)[1]
+check("list items keep their order", [i["name"] for i in L["items"]] == ["Small", "Medium", "XL"] and L["items"][2]["cost"] == 2.5, L)
+check("list item needs a name", req("PUT", f"/api/lists/{lid}", {"name": "T-shirt sizes", "items": [{"name": " "}]}, A)[0] == 400)
+csv_bad = 'name,cost,icon\n"Hat",abc,\n,5,\n"Mug",3,notbase64!!\n'
+s, b = req("POST", f"/api/lists/{lid}/csv", token=A, files={"file": ("bad.csv", csv_bad.encode(), "text/csv")})
+check("bad CSV rejected with every problem, nothing saved", s == 400 and len(b["errors"]) == 3 and all(e.startswith("Row ") for e in b["errors"])
+      and len(req("GET", f"/api/lists/{lid}", token=A)[1]["items"]) == 3, b)
+icon64 = base64.b64encode(png_icon).decode()
+csv_private = f'name,icon\nLocal,{B}/api/branding\nMetadata,http://169.254.169.254/latest/meta-data/\n'
+s, b = req("POST", f"/api/lists/{lid}/csv", token=A, files={"file": ("p.csv", csv_private.encode(), "text/csv")})
+check("icon addresses on the server's own network are refused, nothing saved", s == 400 and len(b["errors"]) == 2
+      and all("public internet" in e for e in b["errors"]) and len(req("GET", f"/api/lists/{lid}", token=A)[1]["items"]) == 3, b)
+csv_ok = f'icon,Name,Description,Cost\n{icon64},"XXL","Big, roomy",$4.00\n"data:image/png;base64,{icon64}",Youth M,,\n'
+s, b = req("POST", f"/api/lists/{lid}/csv", token=A, files={"file": ("ok.csv", csv_ok.encode(), "text/csv")})
+L = req("GET", f"/api/lists/{lid}", token=A)[1]
+check("CSV adds items with descriptions, costs and icons (columns in any order)", s == 200 and b["added"] == 2 and b["icons"] == 2
+      and [i["name"] for i in L["items"]] == ["Small", "Medium", "XL", "XXL", "Youth M"]
+      and L["items"][3]["description"] == "Big, roomy" and L["items"][3]["cost"] == 4 and L["items"][4]["cost"] is None and L["items"][3]["iconUrl"], (b, L))
+check("list item icons are served and kept unencrypted in icons/listitems",
+      req("GET", L["items"][3]["iconUrl"], raw=True)[1] == png_icon and any("listitems" in f and open(f, "rb").read() == png_icon for f in site_files()))
+qev = {**ev, "title": "Shirt order", "costs": [], "questions": [
+    {"text": "Shirt size", "type": 2, "isRequired": True, "yesCost": 0, "choiceCount": 0, "options": [{"text": "ignored", "additionalCost": 0}], "listId": lid}]}
+s, b = req("POST", "/api/events", qev, A); qeid = b["id"]
+q = req("GET", f"/api/events/{qeid}", token=A)[1]["questions"][0]
+check("question takes its options from the list", q["listId"] == lid and [o["text"] for o in q["options"]] == ["Small", "Medium", "XL", "XXL", "Youth M"]
+      and q["options"][2]["additionalCost"] == 2.5, q)
+xl = q["options"][2]["id"]
+s, b = req("POST", f"/api/events/{qeid}/rsvp/{ids['A']}", {"status": 1, "answers": [{"questionId": q["id"], "optionIds": [xl]}]}, A)
+check("RSVP with an option from a list", s == 200, b)
+items = [{"id": i["id"], "name": "X-Large" if i["name"] == "XL" else i["name"], "description": i["description"], "cost": i["cost"]}
+         for i in L["items"] if i["name"] != "Small"] + [{"id": None, "name": "3XL", "cost": 6}]
+check("edit the list's items", req("PUT", f"/api/lists/{lid}", {"name": "T-shirt sizes", "items": items}, A)[0] == 204)
+q2 = req("GET", f"/api/events/{qeid}", token=A)[1]["questions"][0]
+check("list changes reach the question and keep answered options", [o["text"] for o in q2["options"]] == ["Medium", "X-Large", "XXL", "Youth M", "3XL"]
+      and q2["options"][1]["id"] == xl, q2)
+check("the answer still points at the renamed option",
+      req("GET", f"/api/events/{qeid}", token=A)[1]["people"][0]["rsvp"]["answers"][0]["optionIds"] == [xl])
+check("lists show how many questions use them", next(l for l in req("GET", "/api/lists", token=A)[1] if l["id"] == lid)["questionCount"] == 1)
+s, b = req("POST", f"/api/lists/{lid}/csv", token=A, files={"file": ("r.csv", b"name\nOnly\n", "text/csv"), "replace": "true"})
+check("a CSV can replace the items", s == 200 and [i["name"] for i in req("GET", f"/api/lists/{lid}", token=A)[1]["items"]] == ["Only"], b)
+q3 = req("GET", f"/api/events/{qeid}", token=A)[1]["questions"][0]
+check("deleting a list keeps the questions' options", req("DELETE", f"/api/lists/{lid}", token=A)[0] == 204
+      and (lambda x: x["listId"] is None and [o["text"] for o in x["options"]] == ["Only"])(req("GET", f"/api/events/{qeid}", token=A)[1]["questions"][0]), q3)
+
+# Rosters
+check("scout can't see member roster", req("GET", "/api/users/roster", token=S)[0] == 403)
+s, r = req("GET", "/api/users/roster", token=D)
+check("leader sees member roster without health download", s == 200 and not any(x["canDownloadHealth"] for x in r))
+
+# System Manager
+roles = {r["title"]: r for r in req("GET", "/api/lookups")[1]["roles"]}
+SM, UM, YPO = roles["System Manager"]["id"], roles["User Manager"]["id"], roles["Youth Protection Officer"]["id"]
+check("non-SM can't see system settings", req("GET", "/api/system", token=D)[0] == 403)
+check("non-SM can't see the environment variables", req("GET", "/api/system/environment", token=D)[0] == 403)
+s, env = req("GET", "/api/system/environment", token=A)
+names = {v["name"] for v in env} if s == 200 else set()
+check("environment lists every variable with a description", s == 200
+      and {"DATABASE_PROVIDER", "STORAGE_ENCRYPTION_KEY", "UNIT_TYPE", "CORS_ORIGINS", "DATA_PROTECTION_PATH"} <= names
+      and all(v["description"] and v["section"] for v in env), env)
+check("environment never returns values", s == 200 and all(set(v) == {"name", "section", "description"} for v in env)
+      and os.environ.get("STORAGE_KEY_VALUE", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=") not in json.dumps(env))
+s, info = req("GET", "/api/system/server", token=A)
+check("SM sees storage, email relay and API URL", s == 200 and info["apiUrl"].endswith("/api") and info["storage"] and info["email"], info)
+check("non-SM can't see the server setup", req("GET", "/api/system/server", token=D)[0] == 403)
+check("role must apply to member type", req("PUT", f"/api/users/{ids['S']}/roles", [YPO], A)[0] == 400)
+check("UM gives D User Manager", req("PUT", f"/api/users/{ids['D']}/roles", [UM], A)[0] == 204)
+check("UM (not SM) can't grant System Manager", req("PUT", f"/api/users/{ids['C']}/roles", [SM], D)[0] == 403)
+check("UM (not SM) can't remove System Manager", req("PUT", f"/api/users/{ids['A']}/roles", [UM], D)[0] == 403)
+check("UM (not SM) can't deactivate a System Manager", req("PUT", f"/api/users/{ids['A']}/admin", {"userType": 4, "isActive": False}, D)[0] == 403)
+check("UM (not SM) can't deactivate a System Manager with the button", req("PUT", f"/api/users/{ids['A']}/active", {"isActive": False}, D)[0] == 403)
+check("UM can't deactivate themselves", req("PUT", f"/api/users/{ids['D']}/active", {"isActive": False}, D)[0] == 400)
+Xt = reg("deact@x.org", "Deact X", 4); xid = me(Xt)["id"]
+check("non-UM can't deactivate", req("PUT", f"/api/users/{xid}/active", {"isActive": False}, G)[0] == 403)
+check("UM deactivates a member", req("PUT", f"/api/users/{xid}/active", {"isActive": False}, D)[0] == 204)
+check("deactivated member's session ends", req("GET", "/api/auth/me", token=Xt)[0] == 401)
+check("deactivated member can't sign in", req("POST", "/api/auth/login", {"email": "deact@x.org", "password": "Password1234"})[0] == 401)
+x = req("GET", f"/api/users/{xid}", token=D)[1]
+check("UM still sees the inactive member", x["isActive"] is False, x)
+check("UM reactivates the member", req("PUT", f"/api/users/{xid}/active", {"isActive": True}, D)[0] == 204)
+check("reactivated member signs in again", req("POST", "/api/auth/login", {"email": "deact@x.org", "password": "Password1234"})[0] == 200)
+check("UM (not SM) can't change System Manager role types", req("PUT", f"/api/lookups/roles/{SM}", {"userTypes": 4}, D)[0] == 403)
+a_roles = [r["id"] for t, r in roles.items() if t != "System Manager"]
+check("last System Manager can't drop the role", req("PUT", f"/api/users/{ids['A']}/roles", a_roles, A)[0] == 400)
+check("SM grants System Manager", req("PUT", f"/api/users/{ids['D']}/roles", [UM, SM], A)[0] == 204)
+check("D is now System Manager", "System Manager" in me(D)["roles"])
+s, b = req("POST", f"/api/users/{ids['C']}/health-document", token=D, files={"file": ("c.pdf", b"%PDF-1.4 c", "application/pdf"), "completedOn": "2026-02-01", "type": "1", "storageAuthorized": "true"})
+check("User Manager uploads anyone's health form", s == 200, b)
+check("...but still can't open it", req("GET", f"/api/users/{ids['C']}/health-document", token=D)[0] == 403)
+stored = lambda: [f for f in glob.glob(os.environ.get("STORAGE_DIR", "./data/storage") + "/**/*", recursive=True) if os.path.isfile(f)]
+check("only people who can upload a health form can remove it", req("DELETE", f"/api/users/{ids['C']}/health-document", token=S)[0] == 403)
+n_files = len(stored())
+check("a User Manager removes a health form", req("DELETE", f"/api/users/{ids['C']}/health-document", token=D)[0] == 204
+      and req("GET", f"/api/users/{ids['C']}", token=D)[1]["hasHealthForm"] is False)
+check("...and its file is deleted from storage", len(stored()) == n_files - 1, (n_files, len(stored())))
+check("...but the form type and date stay", req("GET", f"/api/users/{ids['C']}", token=D)[1]["healthDocumentDate"] == "2026-02-01")
+check("removing again: there's no form on file", req("DELETE", f"/api/users/{ids['C']}/health-document", token=D)[0] == 400)
+check("User Manager records a swim test", req("PUT", f"/api/users/{ids['C']}/swim", {"swimClassificationId": lk["swimClassifications"][2]["id"], "swimClassificationDate": "2026-06-01"}, D)[0] == 204
+      and req("GET", f"/api/users/{ids['C']}", token=D)[1]["swimClassification"] == "Swimmer")
+check("swim test needs a date", req("PUT", f"/api/users/{ids['C']}/swim", {"swimClassificationId": lk["swimClassifications"][1]["id"]}, D)[0] == 400)
+check("other members can't set swim tests", req("PUT", f"/api/users/{ids['C']}/swim", {"swimClassificationId": None}, G)[0] == 403)
+
+s, t = req("POST", "/api/system/test-accounts", token=Bt)
+check("non-SM can't generate test accounts", s in (401, 403))
+s, t = req("POST", "/api/system/test-accounts", token=A)
+check("test accounts: 6 roles + 10 scouts + 17 guardians + 2 external leaders + 3 external adults", s == 200 and t["created"] == 38 and len(t["accounts"]) == 38, (s, t))
+units_now = {u["name"]: u["id"] for u in req("GET", "/api/lookups")[1]["units"]}
+check("sample patrols created", {"Eagle Patrol", "Hawk Patrol", "Fox Patrol"} <= set(units_now), units_now)
+scout_units = {req("GET", f"/api/users/{c['id']}", token=A)[1]["unit"] for c in t["accounts"] if c["userType"] == 1}
+check("scouts spread over the patrols", scout_units == {"Eagle Patrol", "Hawk Patrol", "Fox Patrol"}, scout_units)
+emails = {c["email"] for c in t["accounts"]}
+check("test accounts use +Tag addresses", {"a+UserManager@x.org", "a+Youth3@x.org", "a+Youth3Guardian3@x.org", "a+MeritBadgeCounselor2@x.org"} <= emails, emails)
+check("no test System Manager", "a+SystemManager@x.org" not in emails)
+pw = t["password"]
+check("stored password is shown afterwards", req("GET", "/api/system/test-accounts", token=A)[1]["password"] == pw)
+s3 = next(c for c in t["accounts"] if c["email"] == "a+Youth3@x.org")
+check("scout 3 has 3 guardians", len(req("GET", f"/api/users/{s3['id']}", token=A)[1]["guardians"]) == 3)
+s3p = req("GET", f"/api/users/{s3['id']}", token=A)[1]
+check("sample scout 3 has an External Adult emergency contact and a primary contact", [c["name"] for c in s3p["emergencyContacts"]] == ["Test External Adult 3"]
+      and s3p["primaryContactUserId"] == next(g["userId"] for g in s3p["guardians"] if g["name"] == "Test Guardian 1 of Youth 3"), s3p)
+s4p = req("GET", f"/api/users/{next(c['id'] for c in t['accounts'] if c['email'] == 'a+Youth4@x.org')}", token=A)[1]
+check("sample scout 4's primary contact is their External Adult", s4p["primaryContactUserId"] == s4p["emergencyContacts"][0]["userId"], s4p)
+s1p = req("GET", f"/api/users/{next(c['id'] for c in t['accounts'] if c['email'] == 'a+Youth1@x.org')}", token=A)[1]
+check("sample scouts have positions and awards", s1p["positions"] and {"Arrow of Light (Youth)"} <= {a["title"] for a in s1p["awards"]}, s1p)
+check("...including Order of the Arrow", "Order of the Arrow" in {a["title"] for a in s3p["awards"]}, s3p["awards"])
+um_id = next(c["id"] for c in t["accounts"] if c["email"] == "a+UserManager@x.org")
+ump = req("GET", f"/api/users/{um_id}", token=A)[1]
+check("sample leaders have positions and awards", ump["positions"] and ump["awards"], ump)
+s, b = req("POST", "/api/auth/login", {"email": "a+UserManager@x.org", "password": pw})
+check("test account signs in with the stored password", s == 200 and me(b["token"])["roles"] == ["User Manager"], b)
+em = req("POST", "/api/auth/login", {"email": "a+EventManager@x.org", "password": pw})[1]["token"]
+s, b = req("POST", "/api/documents", token=em, files={"file": ("map.pdf", b"%PDF-1.4 map", "application/pdf"), "isPublic": "true", "visibility": "1"})
+check("Event Manager can upload a public attachment", s == 200 and b["isPublic"] is True, b)
+check("Event Manager still can't publish a flyer", req("POST", "/api/documents", token=em, files={"file": ("f.pdf", b"%PDF-1.4 f", "application/pdf"), "documentType": "4", "isPublic": "true"})[0] == 403)
+ho = req("POST", "/api/auth/login", {"email": "a+HealthOfficer@x.org", "password": pw})[1]["token"]
+check("Health Officer opens member pages", req("GET", f"/api/users/{ids['G']}", token=ho)[0] == 200)
+check("Health Officer records a swim test", req("PUT", f"/api/users/{ids['G']}/swim", {"swimClassificationId": lk["swimClassifications"][0]["id"], "swimClassificationDate": "2026-05-01"}, ho)[0] == 204)
+check("Health Officer uploads a health form", req("POST", f"/api/users/{ids['G']}/health-document", token=ho, files={"file": ("g.pdf", b"%PDF-1.4 g", "application/pdf"), "completedOn": "2026-02-01", "type": "1", "storageAuthorized": "true"})[0] == 200)
+# Who sees drafts: Content Writers (posts and events), Event Managers (events); nobody else.
+cw = req("POST", "/api/auth/login", {"email": "a+ContentWriter@x.org", "password": pw})[1]["token"]
+dpost = req("POST", "/api/posts", {"title": "CW draft", "description": "x", "audience": 0, "isPublic": False, "readRsvpRequired": False,
+                                    "documentIds": [], "notify": False, "isPublished": False}, A)[1]["id"]
+devent = req("POST", "/api/events", {**ev, "title": "EM draft", "questions": [], "costs": [], "isPublished": False}, A)[1]["id"]
+check("Content Writer sees draft posts and events", req("GET", f"/api/posts/{dpost}", token=cw)[0] == 200 and req("GET", f"/api/events/{devent}", token=cw)[0] == 200)
+check("Event Manager sees draft events but not draft posts", req("GET", f"/api/events/{devent}", token=em)[0] == 200 and req("GET", f"/api/posts/{dpost}", token=em)[0] == 404)
+check("other roles see no drafts", req("GET", f"/api/events/{devent}", token=ho)[0] == 404 and req("GET", f"/api/posts/{dpost}", token=ho)[0] == 404)
+check("all test accounts share it", req("POST", "/api/auth/login", {"email": "a+Youth2Guardian2@x.org", "password": pw})[0] == 200)
+s, t2 = req("POST", "/api/system/test-accounts", token=A)
+check("second run reuses accounts and password", s == 200 and t2["created"] == 0 and t2["updated"] == 38 and t2["password"] == pw, t2)
+
+# Emulation
+s, b = req("POST", f"/api/system/emulate/{s3['id']}", token=Bt)
+check("non-SM can't emulate", s in (401, 403))
+check("can't emulate another System Manager", req("POST", f"/api/system/emulate/{ids['D']}", token=A)[0] == 400)
+s, b = req("POST", f"/api/system/emulate/{ids['G']}", token=A)
+check("SM emulates a member", s == 200, b); E = b["token"]
+m = me(E)
+check("emulated session is the member, flagged with the SM", m["id"] == ids["G"] and m["emulatedBy"]["id"] == ids["A"], m)
+check("emulated member's own access applies", req("GET", f"/api/users/{ids['S']}/health-document", token=E, raw=True)[0] == 200)
+check("emulated session can't use system pages", req("GET", "/api/system", token=E)[0] == 403)
+check("emulation can't be chained", req("POST", f"/api/system/emulate/{ids['S']}", token=E)[0] == 403)
+check("normal session isn't flagged", me(A)["emulatedBy"] is None)
+
+# Removing test accounts
+s, b = req("DELETE", "/api/system/test-accounts", token=A)
+check("remove all test accounts and their patrols", s == 200 and b["removed"] == 38 and b["units"] == 3, b)
+check("sample patrols removed", not {"Eagle Patrol", "Hawk Patrol", "Fox Patrol"} & {u["name"] for u in req("GET", "/api/lookups")[1]["units"]})
+check("test accounts gone", req("GET", "/api/system/test-accounts", token=A)[1]["accounts"] == [])
+check("removed test account can't sign in", req("POST", "/api/auth/login", {"email": "a+UserManager@x.org", "password": pw})[0] == 401)
+s, t3 = req("POST", "/api/system/test-accounts", token=A)
+check("addresses are freed for regeneration, same password", s == 200 and t3["created"] == 38 and t3["password"] == pw, t3)
+
+# Branding
+b = req("GET", "/api/branding")[1]
+check("branding is public with the default title", b["siteName"] == b["defaultSiteName"] and b["customSiteName"] is None and b["logoUrl"] is None, b)
+check("non-SM can't change branding", req("PUT", "/api/branding", {"siteName": "X"}, S)[0] == 403)
+check("emulated session can't change branding", req("PUT", "/api/branding", {"siteName": "X"}, E)[0] == 403)
+check("bad color rejected", req("PUT", "/api/branding", {"colors": {"button": "red"}}, A)[0] == 400)
+check("unknown color rejected", req("PUT", "/api/branding", {"colors": {"sparkle": "#123456"}}, A)[0] == 400)
+check("SM saves title and colors", req("PUT", "/api/branding", {"siteName": "Troop 42", "colors": {"button": "#123456", "headerBackground": "#ABCDEF"}}, A)[0] == 204)
+b = req("GET", "/api/branding")[1]
+check("branding saved", b["siteName"] == "Troop 42" and b["colors"] == {"button": "#123456", "headerBackground": "#abcdef"}, b)
+check("title used site-wide", req("GET", "/api/auth/providers")[1]["siteName"] == "Troop 42")
+png = bytes([0x89]) + b"PNG\r\n\x1a\n" + bytes(64)
+check("non-image logo rejected", req("POST", "/api/branding/logo", token=A, files={"file": ("logo.png", b"not an image", "image/png")})[0] == 400)
+check("SVG with script rejected", req("POST", "/api/branding/logo", token=A, files={"file": ("x.svg", b"<svg><script>alert(1)</script></svg>", "image/svg+xml")})[0] == 400)
+check("SM uploads logo", req("POST", "/api/branding/logo", token=A, files={"file": ("logo.png", png, "image/png")})[0] == 204)
+check("logo is kept in the storage location", any(open(f, "rb").read() == png for f in site_files()), site_files())
+b = req("GET", "/api/branding")[1]
+check("logo served publicly", b["logoUrl"] and req("GET", b["logoUrl"], raw=True) == (200, png), b)
+fb = req("GET", "/api/branding")[1]["features"]
+check("messaging and equipment are on by default, messaging for every member type", fb == {"messaging": True, "equipment": True, "messagingUserTypes": 31}, fb)
+check("SM turns messaging off for scouts", req("PUT", "/api/branding", {"siteName": "Troop 42", "colors": {"button": "#123456"}, "features": {"messaging": True, "equipment": True, "messagingUserTypes": 30}}, A)[0] == 204
+      and req("GET", "/api/branding")[1]["features"]["messagingUserTypes"] == 30)
+s, b = req("GET", "/api/channels", token=S)
+check("messaging off for scouts: a scout is refused", s == 404 and b["featureOff"] == "messaging" and "member type" in b["error"], (s, b))
+check("messaging off for scouts: a guardian still has it", req("GET", "/api/channels", token=G)[0] == 200)
+check("SM turns messaging back on for scouts", req("PUT", "/api/branding", {"siteName": "Troop 42", "colors": {"button": "#123456"}, "features": {"messaging": True, "equipment": True, "messagingUserTypes": 31}}, A)[0] == 204
+      and req("GET", "/api/channels", token=S)[0] == 200)
+check("SM turns messaging and equipment off", req("PUT", "/api/branding", {"siteName": "Troop 42", "colors": {"button": "#123456"}, "features": {"messaging": False, "equipment": False}}, A)[0] == 204)
+s, b = req("GET", "/api/channels", token=A)
+check("messaging off: channels refused", s == 404 and b["featureOff"] == "messaging", (s, b))
+check("equipment off: equipment refused", req("GET", "/api/equipment", token=A)[0] == 404)
+check("equipment off: event page lists no equipment", req("GET", f"/api/events/{eid}", token=A)[1]["equipment"] == [])
+check("SM turns them back on", req("PUT", "/api/branding", {"siteName": "Troop 42", "colors": {"button": "#123456"}, "features": {"messaging": True, "equipment": True}}, A)[0] == 204
+      and req("GET", "/api/channels", token=A)[0] == 200 and req("GET", "/api/equipment", token=A)[0] == 200)
+check("SM removes logo", req("DELETE", "/api/branding/logo", token=A)[0] == 204 and req("GET", "/api/branding")[1]["logoUrl"] is None)
+
+# Show-on / hide-after dates, and the end of RSVPs
+import datetime as _dt
+iso = lambda d: (_dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(hours=d)).strftime("%Y-%m-%dT%H:%M:%SZ")
+sched = {"title": "Coming soon", "description": "x", "audience": 0, "isPublic": True, "readRsvpRequired": False, "documentIds": [],
+         "notify": True, "isPublished": True, "showOn": iso(48)}
+s, b = req("POST", "/api/posts", sched, A); soon_id = b.get("id")
+check("a post can wait for its show-on date", s == 200, b)
+check("...hidden from members until then", all(p["id"] != soon_id for p in req("GET", "/api/posts", token=D)[1]) and req("GET", f"/api/posts/{soon_id}", token=D)[0] == 404)
+check("...and from the public news", all(p["id"] != soon_id for p in req("GET", "/api/public/posts")[1]))
+p_ = next((p for p in req("GET", "/api/posts", token=A)[1] if p["id"] == soon_id), None)
+check("...while Content Writers see it, marked as not visible", p_ is not None and p_["isPublished"] is True and p_["isVisible"] is False and p_["showOn"], p_)
+s, b = req("POST", "/api/posts", {**sched, "title": "Gone", "showOn": iso(-48), "hideAfter": iso(-1)}, A); gone_id = b.get("id")
+check("a post is hidden after its hide-after date", s == 200 and all(p["id"] != gone_id for p in req("GET", "/api/posts", token=D)[1]))
+check("hide-after must be after show-on", req("POST", "/api/posts", {**sched, "hideAfter": iso(24)}, A)[0] == 400)
+check("moving show-on into the past shows it", req("PUT", f"/api/posts/{soon_id}", {**sched, "showOn": iso(-1)}, A)[0] == 204
+      and any(p["id"] == soon_id for p in req("GET", "/api/posts", token=D)[1]))
+for pid_ in (soon_id, gone_id): req("DELETE", f"/api/posts/{pid_}", token=A)
+
+later = {**ev, "title": "Secret outing", "questions": [], "costs": [], "isPublished": True, "showOn": iso(48)}
+s, b = req("POST", "/api/events", later, A); later_id = b.get("id")
+check("an event can wait for its show-on date", s == 200 and all(e["id"] != later_id for e in req("GET", "/api/events", token=D)[1])
+      and req("GET", f"/api/events/{later_id}", token=D)[0] == 404, b)
+e_ = req("GET", f"/api/events/{later_id}", token=A)[1]
+check("...Event Managers see it, marked as not visible", e_.get("isVisible") is False and e_.get("showOn"), e_)
+check("...and nobody can RSVP through it", req("POST", f"/api/events/{later_id}/rsvp/{ids['D']}", {"status": 1}, D)[0] == 404)
+
+just_over = {**ev, "title": "Just ended", "questions": [], "costs": [], "isPublished": True, "minRankId": None,
+             "startDateTime": iso(-5), "endDateTime": iso(-2)}
+s, b = req("POST", "/api/events", just_over, A); over_id = b.get("id")
+e_ = next((e for e in req("GET", "/api/events", token=D)[1] if e["id"] == over_id), None)
+check("an event stays under upcoming for 6 hours after it ends", e_ is not None and e_["ended"] is True and e_["rsvpOpen"] is False, e_)
+check("...but nobody can RSVP to it, not even an Event Manager", req("POST", f"/api/events/{over_id}/rsvp/{ids['D']}", {"status": 1}, D)[0] == 403
+      and req("POST", f"/api/events/{over_id}/rsvp/{ids['D']}", {"status": 1}, A)[0] == 403)
+s, b = req("POST", "/api/events", {**just_over, "title": "Long over", "startDateTime": iso(-12), "endDateTime": iso(-7)}, A); long_id = b.get("id")
+check("after 6 hours it moves to past events", all(e["id"] != long_id for e in req("GET", "/api/events", token=D)[1])
+      and any(e["id"] == long_id for e in req("GET", "/api/events?past=true", token=D)[1]))
+for eid_ in (later_id, over_id, long_id): req("DELETE", f"/api/events/{eid_}", token=A)
+
+# Attendance: Event Managers and the Event Master take it; members check themselves in when the event allows
+att_ev = {**ev, "title": "Troop meeting", "questions": [], "costs": [], "isPublished": True, "minRankId": None,
+          "startDateTime": iso(1), "endDateTime": iso(3), "attendanceEnabled": True, "selfCheckIn": True}
+s, b = req("POST", "/api/events", att_ev, A); att_id = b.get("id")
+check("an event can take attendance with self check-in", s == 200 and (lambda e: e["attendanceEnabled"] and e["selfCheckIn"] and e["selfCheckInOpen"])(req("GET", f"/api/events/{att_id}", token=D)[1]), b)
+check("members can't see the attendance list", req("GET", f"/api/events/{att_id}/attendance", token=D)[0] == 403)
+s, b = req("PUT", f"/api/events/{att_id}/attendance/{ids['D']}", {"present": True}, D)
+check("a member checks themselves in", s == 200 and b["present"] is True and b["checkedInAt"], b)
+check("...but can't check in someone else", req("PUT", f"/api/events/{att_id}/attendance/{ids['S']}", {"present": True}, D)[0] == 403)
+check("an Event Manager marks someone present", req("PUT", f"/api/events/{att_id}/attendance/{ids['S']}", {"present": True}, A)[1]["present"] is True)
+s, b = req("GET", f"/api/events/{att_id}/attendance", token=A)
+byid = {p["userId"]: p for p in b.get("people", [])} if s == 200 else {}
+check("the attendance list shows who's here and how", s == 200 and byid.get(ids['D'], {}).get("selfCheckIn") is True
+      and byid.get(ids['S'], {}).get("recordedBy") == "Leader A" and all(o["id"] not in byid for o in b["others"]), b)
+e_ = req("GET", f"/api/events/{att_id}", token=D)[1]
+check("the event page shows your check-in", e_["myCheckIn"] and e_["canTakeAttendance"] is False and req("GET", f"/api/events/{att_id}", token=A)[1]["attendedCount"] == 2, e_)
+s, csv_ = req("GET", f"/api/events/{att_id}/attendance?format=csv", token=A, raw=True)
+check("attendance downloads as CSV", s == 200 and b"Scout S" in csv_ and b"Self check-in" in csv_, csv_[:200])
+check("checking out again", req("PUT", f"/api/events/{att_id}/attendance/{ids['D']}", {"present": False}, D)[1]["present"] is False)
+s, b = req("POST", "/api/events", {**att_ev, "title": "Later meeting", "startDateTime": iso(5), "endDateTime": iso(7)}, A); later_att = b.get("id")
+check("self check-in opens 2 hours before the start", req("PUT", f"/api/events/{later_att}/attendance/{ids['D']}", {"present": True}, D)[0] == 400
+      and req("PUT", f"/api/events/{later_att}/attendance/{ids['D']}", {"present": True}, A)[0] == 200)
+s, b = req("POST", "/api/events", {**att_ev, "title": "Leaders only check-in", "selfCheckIn": False}, A); noself = b.get("id")
+check("without self check-in, members can't check themselves in", req("PUT", f"/api/events/{noself}/attendance/{ids['D']}", {"present": True}, D)[0] == 403)
+s, b = req("POST", "/api/events", {**att_ev, "title": "No attendance", "attendanceEnabled": False}, A); noatt = b.get("id")
+check("events that don't take attendance refuse it", req("PUT", f"/api/events/{noatt}/attendance/{ids['D']}", {"present": True}, A)[0] == 400)
+for eid_ in (att_id, later_att, noself, noatt): req("DELETE", f"/api/events/{eid_}", token=A)
+
+# Calendar feeds (iCalendar): a private feed per member (the token is the key) and a public feed per unit
+s, b = req("GET", "/api/calendar/token", token=D); cal_token = b.get("token", "")
+check("a member gets a private calendar feed address", s == 200 and len(cal_token) >= 40, b)
+check("...the same one each time", req("GET", "/api/calendar/token", token=D)[1]["token"] == cal_token)
+s, b = req("POST", "/api/events", {**ev, "title": "Hidden draft trip", "questions": [], "costs": [], "isPublished": False}, A); draft_id = b.get("id")
+s, ics = req("GET", f"/api/calendar/feed/{cal_token}.ics", raw=True)
+ics_t = ics.decode("utf-8") if isinstance(ics, bytes) else ""
+check("the feed opens without signing in, as iCalendar", s == 200 and ics_t.startswith("BEGIN:VCALENDAR\r\n") and ics_t.endswith("END:VCALENDAR\r\n")
+      and "BEGIN:VEVENT" in ics_t and "SUMMARY:Campout" in ics_t, ics_t[:300])
+check("...with the member's events but not drafts", "Hidden draft trip" not in ics_t)
+check("...and lines folded to 75 octets", all(len(l.encode()) <= 75 for l in ics_t.split("\r\n")))
+check("a wrong feed address finds nothing", req("GET", "/api/calendar/feed/not-a-real-token.ics", raw=True)[0] == 404)
+s, pub = req("GET", "/api/calendar/public.ics", raw=True)
+check("the public feed has only public events", s == 200 and b"BEGIN:VCALENDAR" in pub and b"SUMMARY:Campout" not in pub, pub[:200])
+new_token = req("POST", "/api/calendar/token/reset", token=D)[1]["token"]
+check("a new address stops the old one", new_token != cal_token and req("GET", f"/api/calendar/feed/{cal_token}.ics", raw=True)[0] == 404
+      and req("GET", f"/api/calendar/feed/{new_token}.ics", raw=True)[0] == 200)
+req("DELETE", f"/api/events/{draft_id}", token=A)
+g_token = req("GET", "/api/calendar/token", token=G)[1]["token"]
+check("each member has their own feed address", g_token != new_token)
+s, gics = req("GET", f"/api/calendar/feed/{g_token}.ics", raw=True)
+gics_t = gics.decode("utf-8") if isinstance(gics, bytes) else ""
+check("a guardian's feed is named for them and shows their youth member's response",
+      s == 200 and "X-WR-CALNAME:" in gics_t and "Guardian G" in gics_t and "Scout S:" in gics_t.replace("\r\n ", ""), gics_t[:600])
+check("a deactivated member's feed has only public events", req("PUT", f"/api/users/{ids['D']}/active", {"isActive": False}, A)[0] in (200, 204)
+      and (lambda r: r[0] == 200 and b"SUMMARY:Campout" not in r[1] and b"(public)" in r[1])(req("GET", f"/api/calendar/feed/{new_token}.ics", raw=True)))
+req("PUT", f"/api/users/{ids['D']}/active", {"isActive": True}, A)
+D = req("POST", "/api/auth/login", {"email": "d@x.org", "password": "Password1234"})[1]["token"]  # deactivating signed D out
+
+# Pages: posts shown at /pages/{slug}, or (no slug) at the top of the home page
+page = {"title": "About us", "description": "We meet on Tuesdays.", "audience": 0, "isPublic": True, "readRsvpRequired": False,
+        "documentIds": [], "notify": False, "isPublished": True, "isPage": True, "pageSlug": "About-Us"}
+s, b = req("POST", "/api/posts", page, A); about_id = b.get("id")
+check("a Content Writer makes a page (slug stored lowercase)", s == 200 and req("GET", f"/api/posts/{about_id}", token=A)[1]["pageSlug"] == "about-us", b)
+check("a page's slug is unique", req("POST", "/api/posts", {**page, "title": "Copy"}, A)[0] == 400)
+check("a badly shaped page slug is refused", req("POST", "/api/posts", {**page, "pageSlug": "-bad slug-"}, A)[0] == 400)
+s, b = req("GET", "/api/pages/about-us")
+check("a public page opens without signing in", s == 200 and b["title"] == "About us" and b["description"] == "We meet on Tuesdays.", b)
+s, b = req("POST", "/api/posts", {**page, "title": "Members info", "isPublic": False, "pageSlug": "members-info"}, A)
+check("a members-only page is hidden from visitors", req("GET", "/api/pages/members-info")[0] == 404)
+check("...and open to members", req("GET", "/api/pages/members-info", token=D)[0] == 200)
+check("the list of pages shows what you can see", {p["pageSlug"] for p in req("GET", "/api/pages")[1]} == {"about-us"}
+      and {p["pageSlug"] for p in req("GET", "/api/pages", token=D)[1]} >= {"about-us", "members-info"})
+s, b = req("POST", "/api/posts", {**page, "title": "Welcome block", "pageSlug": None}, A); home_id = b.get("id")
+check("a page without a slug is home page content", s == 200 and [p["title"] for p in req("GET", "/api/pages/home")[1]] == ["Welcome block"])
+check("pages aren't in members' post list", not any(p.get("isPage") for p in req("GET", "/api/posts", token=D)[1]))
+check("...but Content Writers see them there to edit", {p["id"] for p in req("GET", "/api/posts", token=A)[1] if p["isPage"]} >= {about_id, home_id})
+check("pages aren't in the public news", all(p["id"] not in (about_id, home_id) for p in req("GET", "/api/public/posts")[1]))
+check("a draft page is hidden", req("PUT", f"/api/posts/{about_id}", {**page, "isPublished": False}, A)[0] == 204 and req("GET", "/api/pages/about-us")[0] == 404)
+check("turning a page back into a post clears its slug", req("PUT", f"/api/posts/{about_id}", {**page, "isPage": False}, A)[0] == 204
+      and req("GET", f"/api/posts/{about_id}", token=A)[1]["pageSlug"] is None and req("GET", "/api/pages/about-us")[0] == 404)
+
+# Sample content
+check("non-SM can't add sample content", req("POST", "/api/system/sample-content", token=S)[0] == 403)
+s, b = req("POST", "/api/system/sample-content", token=A)
+check("sample events and posts added", s == 200 and b == {"events": 3, "posts": 3}, b)
+check("sample content isn't duplicated", req("POST", "/api/system/sample-content", token=A)[1] == {"events": 0, "posts": 0})
+titles = [e["title"] for e in req("GET", "/api/events", token=A)[1]]
+check("sample events listed", "Spring Campout at Lorem Lake" in titles and "Court of Honor" in titles, titles)
+check("sample public post visible anonymously", any(p["title"] == "Welcome to the new season" for p in req("GET", "/api/public/posts")[1]))
+
+check("non-SM can't add sample equipment", req("POST", "/api/system/sample-equipment", token=S)[0] == 403)
+s, b = req("POST", "/api/system/sample-equipment", token=A)
+check("sample equipment added and attached to the campout", s == 200 and b == {"items": 12, "attachedToCampout": 5}, b)
+check("sample equipment isn't duplicated", req("POST", "/api/system/sample-equipment", token=A)[1] == {"items": 0, "attachedToCampout": 0})
+gear = req("GET", "/api/equipment", token=A)[1]
+check("sample equipment listed", sum(1 for g in gear if (g.get("assetTag") or "").startswith("T-0")) == 3, gear[:3])
+
+# Invitations
+import urllib.parse
+tok = lambda link: urllib.parse.parse_qs(urllib.parse.urlparse(link).query)["invite"][0]
+s, b = req("POST", "/api/invitations", {"email": "inv1@x.org", "displayName": "Invited One"}, G)
+check("any member can invite", s == 200 and b["link"].startswith("/register?invite="), b); t1 = tok(b["link"])
+li = req("GET", f"/api/invitations/lookup?token={urllib.parse.quote(t1)}")[1]
+check("invite lookup is public", li["email"] == "inv1@x.org" and li["invitedBy"] == "Guardian G" and li["autoApprove"] is False, li)
+check("invite only for the invited address", req("POST", "/api/auth/register", {"email": "other@x.org", "password": "Password1234", "displayName": "X", "userType": 2, "invite": t1})[0] == 400)
+s, b = req("POST", "/api/auth/register", {"email": "inv1@x.org", "password": "Password1234", "displayName": "Invited One", "userType": 2, "invite": t1})
+check("member's invitee still needs approval", s == 200 and b["pendingApproval"] is True and me(b["token"])["isApproved"] is False, b)
+I1 = b["token"]
+check("invite can't be reused", req("POST", "/api/auth/register", {"email": "inv1@x.org", "password": "Password1234", "displayName": "Again", "userType": 2, "invite": t1})[0] == 400)
+check("pending member can't invite", req("POST", "/api/invitations", {"email": "zz@x.org"}, I1)[0] == 403)
+s, b = req("POST", "/api/invitations", {"email": "inv2@x.org"}, A)
+check("manager's invitation approves on sign-up", s == 200 and req("GET", f"/api/invitations/lookup?token={urllib.parse.quote(tok(b['link']))}")[1]["autoApprove"] is True, b)
+s, b = req("POST", "/api/auth/register", {"email": "inv2@x.org", "password": "Password1234", "displayName": "Invited Two", "userType": 2, "invite": tok(b["link"])})
+check("manager's invitee is approved straight away", s == 200 and b["pendingApproval"] is False and me(b["token"])["isApproved"] is True
+      and req("GET", "/api/events", token=b["token"])[0] == 200, b)
+check("can't invite an existing member", req("POST", "/api/invitations", {"email": "g@x.org"}, A)[0] == 400)
+s, b = req("POST", "/api/invitations", {"email": "inv3@x.org"}, A); t3 = tok(b["link"])
+check("revoke an invitation", req("DELETE", f"/api/invitations/{b['id']}", token=A)[0] == 204
+      and req("GET", f"/api/invitations/lookup?token={urllib.parse.quote(t3)}")[0] == 404)
+check("members see only their invitations", [i["email"] for i in req("GET", "/api/invitations", token=G)[1]] == ["inv1@x.org"])
+check("managers see all invitations", {"inv1@x.org", "inv2@x.org"} <= {i["email"] for i in req("GET", "/api/invitations", token=A)[1]})
+check("others can't revoke your invitation", req("DELETE", f"/api/invitations/{b['id']}", token=G)[0] in (403, 404))
+
+check("non-SM can't add sample channels", req("POST", "/api/system/sample-channels", token=S)[0] == 403)
+s, b = req("POST", "/api/system/sample-channels", token=A)
+check("sample channels added with messages", s == 200 and b["channels"] == 3 and b["messages"] == 18 and b["skipped"] == [], b)
+check("sample channels aren't duplicated", req("POST", "/api/system/sample-channels", token=A)[1]["channels"] == 0)
+mine = [c for c in req("GET", "/api/channels", token=A)[1] if c["name"] == "Spring Campout Planning"]
+check("sample channel has members, messages, and works", len(mine) == 1 and mine[0]["memberCount"] >= 3 and not mine[0]["isDisabled"]
+      and len(req("GET", f"/api/channels/{mine[0]['id']}/messages", token=A)[1]) == 6, mine)
+s, b = req("DELETE", "/api/system/sample-channels", token=A)
+check("remove sample channels", s == 200 and b == {"channels": 3}
+      and not any(c["name"] == "Spring Campout Planning" for c in req("GET", "/api/channels", token=A)[1]), b)
+check("non-SM can't remove sample content", req("DELETE", "/api/system/sample-content", token=S)[0] == 403)
+req("POST", "/api/events", {"title": "Court of Honor", "description": "Our real one", "startDateTime": "2027-05-01T23:00:00Z", "endDateTime": "2027-05-02T01:00:00Z", "rsvpUserTypes": 7, "isPublic": False, "driversNeeded": 0}, A)
+s, b = req("DELETE", "/api/system/sample-content", token=A)
+check("remove sample events and posts", s == 200 and b == {"events": 3, "posts": 3}, b)
+titles = [e["title"] for e in req("GET", "/api/events", token=A)[1]]
+check("sample events gone, a real event with the same title kept", "Spring Campout at Lorem Lake" not in titles and titles.count("Court of Honor") == 1, titles)
+check("sample posts gone", not any(p["title"] == "Welcome to the new season" for p in req("GET", "/api/public/posts")[1]))
+s, b = req("DELETE", "/api/system/sample-equipment", token=A)
+check("remove sample equipment", s == 200 and b == {"items": 12}, b)
+check("sample equipment gone", not any((g.get("assetTag") or "") == "T-01" for g in req("GET", "/api/equipment", token=A)[1]))
+check("sample content can be added again (skipping the real Court of Honor)", req("POST", "/api/system/sample-content", token=A)[1] == {"events": 2, "posts": 3}
+      and req("POST", "/api/system/sample-equipment", token=A)[1]["items"] == 12)
+
+# Site reset
+check("non-SM can't reset", req("POST", "/api/system/reset", {"password": "Password1234", "removeMembers": False}, S)[0] == 403)
+s, b = req("POST", "/api/system/reset", {"password": "wrong-password", "removeMembers": False}, A)
+check("reset rejects a wrong password", s == 400 and "incorrect" in b["error"], b)
+check("emulated session can't reset", req("POST", "/api/system/reset", {"password": "Password1234", "removeMembers": False}, E)[0] == 403)
+s, b = req("POST", "/api/system/reset", {"password": "Password1234", "removeMembers": False}, A)
+check("reset content", s == 200 and b["counts"]["equipment"] >= 12 and b["counts"]["events"] >= 1 and b["counts"]["documents"] >= 1 and b["filesFailed"] == 0, b)
+check("events gone", req("GET", f"/api/events/{eid}", token=A)[0] == 404)
+check("posts gone", req("GET", f"/api/posts/{pid}", token=A)[0] == 404)
+docs_left = [f for f in glob.glob(os.environ.get("STORAGE_DIR", "./data/storage") + "/**/*", recursive=True)
+             if os.path.isfile(f) and not SITE_DIR.search(f)]
+check("stored documents deleted, site images kept", not docs_left and site_files(), docs_left)
+check("members kept", me(G)["id"] == ids["G"])
+s, b = req("POST", "/api/system/reset", {"password": "Password1234", "removeMembers": True}, A)
+check("reset with members", s == 200 and b["counts"]["members"] >= 1, b)
+check("other members gone", req("GET", "/api/auth/me", token=G)[0] == 401)
+check("SM still signed in with roles", "System Manager" in me(A)["roles"])
+check("no test password after full reset", req("GET", "/api/system/test-accounts", token=A)[1]["password"] is None)
+check("branding survives a reset", req("GET", "/api/branding")[1]["siteName"] == "Troop 42")
+print("ALL OK" if ok else "SOME FAILED")
