@@ -116,6 +116,8 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
             hasHealthForm = u.HealthDocumentId != null,
             canViewHealth = u.HealthDocumentId != null && await access.CanViewHealthAsync(id),
             canUploadHealth = await access.CanUploadHealthForAsync(id),
+            // Two-step verification: for the member and User Managers (who can reset it).
+            mfaEnabled = id == Me.Id || Me.Has(SystemRoles.UserManager) ? MfaService.Required(u) : (bool?)null,
             canEdit = full,
             // Only while that person is still a confirmed guardian or emergency contact.
             primaryContactUserId = rels.Any(r => r.UserId == id && r.RelatedUserId == u.PrimaryContactUserId
@@ -173,6 +175,22 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         u.PrimaryContactUserId = req.UserId;
         await db.SaveChangesAsync();
         await audit.LogAsync("PrimaryContactSet", "User", id, req.UserId?.ToString());
+        return NoContent();
+    }
+
+    /// <summary>
+    /// User Manager: turns off a member's two-step verification (they lost their phone or recovery codes), so they can
+    /// sign in with their password and set it up again. The member is emailed; it's in the audit log.
+    /// </summary>
+    [HttpPost("{id:int}/mfa/reset")]
+    public async Task<IActionResult> ResetMfa(int id)
+    {
+        if (!Me.Has(SystemRoles.UserManager) || Me.EmulatedBy != null) return Forbidden();
+        var u = await userManager.FindByIdAsync(id.ToString());
+        if (u == null || u.IsDeleted) return NotFound();
+        if (!MfaService.Required(u)) return Problem400("Two-step verification is already off for this member.");
+        await HttpContext.RequestServices.GetRequiredService<MfaService>().DisableAsync(u, Me.User!.DisplayName);
+        await audit.LogAsync("MfaReset", "User", id, $"by {Me.User!.DisplayName}");
         return NoContent();
     }
 

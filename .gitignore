@@ -4,7 +4,8 @@ node_modules/
 web/dist/
 web/.angular/
 src/ScoutPages.Api/wwwroot/
-data/
+# Root only: git on Windows ignores case, so a bare "data/" also hid src/ScoutPages.Infrastructure/Data.
+/data/
 .env
 *.db
 *.db-shm

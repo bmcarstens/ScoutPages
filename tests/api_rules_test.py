@@ -732,6 +732,44 @@ check("emulated session is the member, flagged with the SM", m["id"] == ids["G"]
 check("emulated member's own access applies", req("GET", f"/api/users/{ids['S']}/health-document", token=E, raw=True)[0] == 200)
 check("emulated session can't use system pages", req("GET", "/api/system", token=E)[0] == 403)
 check("emulation can't be chained", req("POST", f"/api/system/emulate/{ids['S']}", token=E)[0] == 403)
+# Two-step verification (email-and-password sign-in only) with an authenticator app
+import hashlib, hmac, struct, time as _time
+def totp(key):
+    k = key.replace(" ", "").upper(); k = base64.b32decode(k + "=" * (-len(k) % 8))
+    h = hmac.new(k, struct.pack(">Q", int(_time.time() // 30)), hashlib.sha1).digest(); o = h[-1] & 15
+    return "%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7fffffff) % 1000000)
+M = reg("mfa@x.org", "Mfa Member", 4)
+s, st = req("POST", "/api/auth/mfa/authenticator/start", token=M)
+check("authenticator setup gives a key and a QR code address", s == 200 and st["uri"].startswith("otpauth://totp/"), st)
+s, on = req("POST", "/api/auth/mfa/authenticator/confirm", {"code": totp(st["key"])}, st["token"])
+check("the app's code turns two-step verification on, with recovery codes", s == 200 and len(on["recoveryCodes"]) == 10, on)
+s, b = req("POST", "/api/auth/login", {"email": "mfa@x.org", "password": "Password1234"})
+check("a password sign-in then asks for a code instead of signing in", s == 200 and b.get("mfaRequired") and "token" not in b, b)
+check("a wrong code is refused", req("POST", "/api/auth/login/mfa", {"mfaToken": b["mfaToken"], "code": "000000"})[0] == 401)
+check("a recovery code works (without its dash, in lower case)", req("POST", "/api/auth/login/mfa",
+      {"mfaToken": b["mfaToken"], "code": on["recoveryCodes"][0].replace("-", "").lower(), "recovery": True})[0] == 200)
+s, b = req("POST", "/api/auth/login", {"email": "mfa@x.org", "password": "Password1234"})
+s, b = req("POST", "/api/auth/login/mfa", {"mfaToken": b["mfaToken"], "code": totp(st["key"])})
+check("the app's code signs in", s == 200 and b.get("token"), b)
+check("it can't be changed while emulating", req("POST", "/api/auth/mfa/authenticator/start", token=E)[0] == 403)
+
+# Forgot password: the answer never says whether the email has an account
+s1, b1 = req("POST", "/api/auth/forgot-password", {"email": "d@x.org"})
+s2, b2 = req("POST", "/api/auth/forgot-password", {"email": "nobody-here@x.org"})
+check("forgot password answers the same for a member and a stranger", s1 == s2 == 200 and b1 == b2, (b1, b2))
+check("...and needs an email", req("POST", "/api/auth/forgot-password", {"email": "not an email"})[0] == 400)
+check("a reset with a made-up link is refused", req("POST", "/api/auth/reset-password", {"email": "d@x.org", "token": "made-up", "password": "NewPassword123"})[0] == 400
+      and req("POST", "/api/auth/login", {"email": "d@x.org", "password": "Password1234"})[0] == 200)
+
+# Linking Google / Microsoft / Facebook to an existing account (the provider round trip needs a configured provider)
+s, b = req("POST", "/api/auth/link-ticket", token=D)
+check("a signed-in member gets a short-lived link ticket", s == 200 and len(b.get("ticket", "")) > 40, b)
+check("...not while emulating someone", req("POST", "/api/auth/link-ticket", token=E)[0] == 403)
+check("...and not without signing in", req("POST", "/api/auth/link-ticket")[0] == 401)
+check("unlinking a login that isn't linked", req("DELETE", "/api/auth/logins/Google", token=D)[0] == 404)
+check("linking to an existing account needs a valid sign-in ticket", req("POST", "/api/auth/link-existing", {"ticket": "bogus", "password": "Password1234"})[0] == 400
+      and req("GET", "/api/auth/ticket?ticket=bogus")[0] == 400)
+check("the account lists its sign-in methods", (lambda m: m["logins"] == [] and m["hasPassword"] is True)(req("GET", "/api/auth/me", token=D)[1]))
 check("normal session isn't flagged", me(A)["emulatedBy"] is None)
 
 # Removing test accounts

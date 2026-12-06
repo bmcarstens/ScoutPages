@@ -2,7 +2,6 @@
 # Full guide: docs/TRUENAS.md
 #
 # Before installing, replace:
-#   OWNER                 your GitHub user or organization (lowercase), where GitHub Actions publishes the image
 #   /mnt/tank/apps/...    your pool and dataset (create db, storage and keys folders in it, owned by apps 568:568)
 #   every value marked CHANGE
 # Keep the secrets (STORAGE_ENCRYPTION_KEY, JWT_SECRET, passwords) in a password manager too: without the encryption
@@ -10,7 +9,7 @@
 
 services:
   scoutpages:
-    image: ghcr.io/OWNER/scoutpages:latest   # or a version tag, e.g. :1.2.0 (recommended once you're set up)
+    image: ghcr.io/bmcarstens/scoutpages:latest   # or a version tag, e.g. :1.2.0 (recommended once you're set up)
     pull_policy: always                      # redeploying the app fetches the newest image for the tag
     user: "568:568"                          # TrueNAS "apps" user, so files on the dataset belong to it
     ports:
@@ -43,6 +42,7 @@ services:
       # AUTH_MICROSOFT_CLIENT_ID: ""
       # AUTH_MICROSOFT_CLIENT_SECRET: ""
       # ─── Email (SMTP shown; see .env.example for SendGrid / Mailgun) ───
+      # With the optional "mail" relay below: EMAIL_PROVIDER smtp, SMTP_HOST mail, SMTP_PORT 587, SMTP_SECURITY none.
       EMAIL_PROVIDER: "none"                          # CHANGE to smtp to send email
       EMAIL_FROM: "noreply@example.org"
       EMAIL_FROM_NAME: "Troop 123"
@@ -52,3 +52,23 @@ services:
       # SMTP_USERNAME: ""
       # SMTP_PASSWORD: ""
     restart: unless-stopped
+
+  # ─── Optional: mail relay with DKIM signing (docs/EMAIL-RELAY.md) ───
+  # Uncomment to send email through your own relay, which signs it with DKIM for your domain. Create the dkim and
+  # mail-spool folders in the dataset first (owned by root is fine). The app reaches it as "mail" on port 587.
+  # mail:
+  #   image: boky/postfix:latest
+  #   hostname: mail.example.org                      # CHANGE: this server's mail name (its reverse DNS, ideally)
+  #   environment:
+  #     ALLOWED_SENDER_DOMAINS: "example.org"         # CHANGE: the domain in EMAIL_FROM
+  #     POSTFIX_myhostname: "mail.example.org"        # CHANGE
+  #     DKIM_AUTOGENERATE: "true"                     # makes the DKIM key on first start (see the dkim folder)
+  #     DKIM_SELECTOR: "mail"
+  #     # Most home internet blocks sending on port 25: relay through your provider instead (SendGrid, SES, Gmail...).
+  #     RELAYHOST: ""                                 # e.g. "[smtp.sendgrid.net]:587"
+  #     RELAYHOST_USERNAME: ""
+  #     RELAYHOST_PASSWORD: ""
+  #   volumes:
+  #     - /mnt/tank/apps/scoutpages/dkim:/etc/opendkim/keys
+  #     - /mnt/tank/apps/scoutpages/mail-spool:/var/spool/postfix
+  #   restart: unless-stopped

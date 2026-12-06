@@ -45,7 +45,10 @@ Sign in on the unit you belong to: the same email can have an account in several
 |---|---|
 | Email + password | `POST /api/auth/login` `{ "email", "password" }` returns `{ "token" }` |
 | Microsoft / Google / Facebook | The browser goes to `/api/auth/external/{provider}`; the server redirects back to `/auth/callback?code=…`, and `POST /api/auth/exchange` `{ "code" }` returns `{ "token" }` |
+| Two-step verification | A password sign-in with it on returns `{ "mfaRequired": true, "mfaToken", "method", "sentTo" }` instead of a token; `POST /api/auth/login/mfa` `{ "mfaToken", "code", "recovery" }` returns `{ "token" }`, and `POST /api/auth/login/mfa/email` `{ "mfaToken" }` emails a new code. Setup (signed in): `GET /api/auth/mfa`, `POST /api/auth/mfa/authenticator/start` and `/authenticator/confirm`, `/email/send` and `/email/confirm`, `/recovery-codes`, `/disable` (answers that change it carry a new `token`). User Manager: `POST /api/users/{id}/mfa/reset` |
+| Forgot password | `POST /api/auth/forgot-password` `{ "email" }` emails a reset link (same answer whether or not the email has an account; once per 2 minutes); `POST /api/auth/reset-password` `{ "email", "token", "password" }` sets the new password (the link works for 2 hours, once) |
 | New account | `POST /api/auth/register` (email + password, a social ticket, or an invitation token) returns `{ "token", "pendingApproval" }` |
+| Link a social login | Signed in: `POST /api/auth/link-ticket` returns `{ "ticket" }` (5 minutes); the browser goes to `/api/auth/external/{provider}?link={ticket}` and comes back to `/profile?linked={provider}` (or `?linkError=taken\|already\|expired`). `DELETE /api/auth/logins/{provider}` unlinks (not your only sign-in method). A social sign-in whose email already has an account goes to `/login?link={ticket}`; `POST /api/auth/link-existing` `{ "ticket", "password" }` links it and returns `{ "token" }` |
 
 Send the token on every request: `Authorization: Bearer <token>`. Tokens last `JWT_EXPIRATION_MINUTES`
 (default 12 hours). They are checked against the database on every request, so deactivating a member, changing

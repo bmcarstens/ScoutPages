@@ -31,6 +31,9 @@ The image keeps its data in three mappable folders:
 Build the image on its own: `docker build -f docker/Dockerfile -t scoutpages .` (multi-architecture:
 `docker buildx build --platform linux/amd64,linux/arm64 -f docker/Dockerfile -t scoutpages .`).
 
+**Optional mail relay:** `docker compose … --profile mail up -d` adds a Postfix relay that signs outgoing mail with DKIM
+for your domain and delivers it directly or through your provider; see [docs/EMAIL-RELAY.md](docs/EMAIL-RELAY.md).
+
 **Hosting on TrueNAS, with the code on GitHub:** see [docs/TRUENAS.md](docs/TRUENAS.md). GitHub Actions
 (`.github/workflows/docker-publish.yml`) builds the image for amd64 and arm64 on every push to `main` and publishes it to
 GitHub Container Registry (`ghcr.io/<owner>/scoutpages`, with version tags for `v*.*.*` git tags), and
@@ -59,6 +62,26 @@ Every setting is an environment variable. See [`.env.example`](.env.example) for
 **Social sign-in redirect URIs** to register with each provider:
 `{PUBLIC_URL}/signin-microsoft`, `{PUBLIC_URL}/signin-google`, `{PUBLIC_URL}/signin-facebook`.
 Behind a reverse proxy, forward `X-Forwarded-Proto` / `X-Forwarded-Host` so the redirect URI is `https`.
+
+**Two-step verification (MFA).** On their profile, a member can make email-and-password sign-in also ask for a code:
+from an **authenticator app** (scan a QR code: Google or Microsoft Authenticator, Authy, 1Password…) or **emailed** to
+them. They get 10 one-time recovery codes, can get new ones, and can turn it off (each with a code). Signing in with
+Google, Microsoft or Facebook doesn't ask for a code. Wrong codes count toward the lockout like wrong passwords. Turning
+it on or off signs the account out everywhere else and emails the member. A User Manager can turn it off for a member who
+lost their phone (on the member's page; audited, and the member is emailed).
+
+**Forgot password.** **Forgot password?** on the sign-in page emails a link to choose a new password (it works for
+2 hours, once). The page answers the same whether or not the email has an account, so it can't be used to find out who's
+a member. Resetting clears a lockout, signs the account out everywhere else and signs you in. It needs email set up
+(`EMAIL_PROVIDER`); with `EMAIL_PROVIDER=none`, set `Logging__LogLevel__ScoutPages.Infrastructure.Email.LogOnlyEmailSender=Debug`
+to see the link in the log while trying things out.
+
+**Linking a social login to an existing account.** On their own profile (**Sign-in methods**), a member can link
+Google, Microsoft or Facebook to the account they already have (for example one made with email and password), then
+sign in with either. A provider account already used by another member of the unit is refused, a member can't unlink
+their only way to sign in, and nothing can be changed while emulating someone. Linking and unlinking are in the audit log.
+Signing in with a provider whose email already has an account (but isn't linked yet) says so and asks for that
+account's password: entering it links the provider and signs in (wrong passwords count toward the account's lockout).
 
 **Encryption key:** keep a backup. Losing it makes encrypted documents unreadable, and changing it
 makes earlier documents unreadable. Documents are stored under random names, never their file names.

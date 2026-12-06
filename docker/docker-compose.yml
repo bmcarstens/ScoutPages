@@ -3,11 +3,16 @@
 #   docker compose -f docker/docker-compose.yml --env-file .env up -d --build
 #
 # To run the published image instead of building, replace "build:" with
-#   image: ghcr.io/<github-owner>/scoutpages:latest
+#   image: ghcr.io/bmcarstens/scoutpages:latest
 # TrueNAS: see docker/docker-compose.truenas.yml and docs/TRUENAS.md.
 #
 # Default: SQLite + local file storage in ./data. To use another database, uncomment one of the
 # database services below and set DATABASE_PROVIDER / DATABASE_CONNECTION_STRING in .env.
+#
+# Optional mail relay with DKIM signing (docs/EMAIL-RELAY.md): set the MAIL_* values in .env and
+#   EMAIL_PROVIDER=smtp, SMTP_HOST=mail, SMTP_PORT=587, SMTP_SECURITY=none
+# then start with the "mail" profile:
+#   docker compose -f docker/docker-compose.yml --env-file .env --profile mail up -d --build
 
 services:
   scoutpages:
@@ -22,6 +27,25 @@ services:
       - ${DATA_DIR:-../data}/db:/data/db
       - ${DATA_DIR:-../data}/storage:/data/storage
       - ${DATA_DIR:-../data}/keys:/data/keys
+    restart: unless-stopped
+
+  # Postfix relay: accepts mail from the app on the internal network (port 587, not published), signs it with DKIM
+  # for MAIL_DOMAIN and delivers it, directly or through MAIL_RELAYHOST (your provider's SMTP server).
+  mail:
+    profiles: ["mail"]
+    image: boky/postfix:latest
+    hostname: ${MAIL_HOSTNAME:-mail.example.org}
+    environment:
+      ALLOWED_SENDER_DOMAINS: ${MAIL_DOMAIN:-example.org}
+      POSTFIX_myhostname: ${MAIL_HOSTNAME:-mail.example.org}
+      DKIM_AUTOGENERATE: "true"
+      DKIM_SELECTOR: ${MAIL_DKIM_SELECTOR:-mail}
+      RELAYHOST: ${MAIL_RELAYHOST:-}
+      RELAYHOST_USERNAME: ${MAIL_RELAYHOST_USERNAME:-}
+      RELAYHOST_PASSWORD: ${MAIL_RELAYHOST_PASSWORD:-}
+    volumes:
+      - ${DATA_DIR:-../data}/dkim:/etc/opendkim/keys
+      - ${DATA_DIR:-../data}/mail-spool:/var/spool/postfix
     restart: unless-stopped
 
   # sqlserver:

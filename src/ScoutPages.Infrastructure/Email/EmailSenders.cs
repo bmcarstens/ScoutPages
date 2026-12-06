@@ -15,6 +15,8 @@ public class LogOnlyEmailSender(ILogger<LogOnlyEmailSender> log) : IEmailSender
     public Task SendAsync(EmailMessage m, CancellationToken ct = default)
     {
         log.LogInformation("Email (not sent, EMAIL_PROVIDER=none) to {Count} recipient(s): {Subject}", m.To.Count, m.Subject);
+        // For trying things out without email (invitation and password reset links): only with Debug logging turned on.
+        log.LogDebug("Email text: {Text}", m.TextBody);
         return Task.CompletedTask;
     }
 }

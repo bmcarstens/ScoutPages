@@ -8,7 +8,7 @@ import { UnitService, tokenSlug } from './unit';
 
 export interface Me {
   id: number; email: string; displayName: string; userType: number; photoDocumentId?: number; timeZone?: string;
-  rank?: string; unit?: string; roles: string[]; scouts: { id: number; displayName: string }[]; logins: string[];
+  rank?: string; unit?: string; roles: string[]; scouts: { id: number; displayName: string }[]; logins: string[]; hasPassword?: boolean;
   /** Set while a System Manager is emulating this member. */
   emulatedBy?: { id: number; displayName: string } | null;
   /** False until a User Manager approves the account: public-level access only. */

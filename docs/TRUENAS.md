@@ -159,6 +159,8 @@ Database changes are applied automatically each time the app starts.
 
 ### Email and social sign-in
 
+- **Your own mail relay (optional).** The YAML has a commented-out Postfix relay that signs mail with DKIM for your
+  domain; see [EMAIL-RELAY.md](EMAIL-RELAY.md).
 - **Email.** Set `EMAIL_PROVIDER` to `smtp` with your relay's host, port, user and password (or use SendGrid or
   Mailgun; see `.env.example`). To check it, send yourself an invitation (**Invite**); the email relay settings are shown on
   **System → Environment**.

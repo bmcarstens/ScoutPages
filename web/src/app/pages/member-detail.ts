@@ -4,13 +4,15 @@ import { FormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Router, RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
+import { UnitService } from '../core/unit';
 import { Auth } from '../core/auth';
 import { LookupService, groupPositions } from '../core/lookups';
 import { IconSelect, iconOptions } from '../shared/icon-select';
+import { MfaSettings } from '../shared/mfa-settings';
 import { Roles, UserType, entries, genderOptions, healthTypeLabels, needsGender, relationshipLabels, userTypeLabels, userTypeOptions } from '../core/enums';
 
 @Component({
-  imports: [FormsModule, DatePipe, RouterLink, IconSelect],
+  imports: [FormsModule, DatePipe, RouterLink, IconSelect, MfaSettings],
   template: `
   @if (err()) { <div class="error">{{ err() }}</div> }
   @if (msg()) { <div class="ok">{{ msg() }}</div> }
@@ -115,6 +117,37 @@ import { Roles, UserType, entries, genderOptions, healthTypeLabels, needsGender,
           <button class="secondary" (click)="saveAllergies()" [disabled]="allergies.trim() === (u.allergies ?? '')">Save allergies</button>
         } @else if (u.allergies) { <div style="white-space:pre-wrap">{{ u.allergies }}</div> }
       </div>
+
+      @if (isSelf() && (providers().length || auth.me()?.logins?.length)) {
+        <div class="card">
+          <h2 style="margin-top:0">Sign-in methods</h2>
+          <p class="small muted">Link Google, Microsoft or Facebook to sign in to this account with it, as well as
+            {{ auth.me()?.hasPassword ? 'your email and password' : 'the methods below' }}.</p>
+          <div class="between admin-row"><span>Email and password</span>
+            <span class="badge" [class.green]="auth.me()?.hasPassword">{{ auth.me()?.hasPassword ? 'Set' : 'Not set' }}</span></div>
+          @for (pr of signInProviders(); track pr) {
+            <div class="between admin-row"><span>{{ pr }}</span>
+              @if (isLinked(pr)) {
+                <span class="actions"><span class="badge green">Linked</span>
+                  <button class="small secondary" [disabled]="!!auth.me()?.emulatedBy" (click)="unlink(pr)">Unlink</button></span>
+              } @else {
+                <button class="small" [disabled]="!!auth.me()?.emulatedBy || !providers().includes(pr)" (click)="link(pr)">Link {{ pr }}</button>
+              }
+            </div>
+          }
+          @if (auth.me()?.emulatedBy) { <p class="small muted">Sign-in methods can't be changed while emulating.</p> }
+        </div>
+      }
+
+      @if (isSelf()) { <app-mfa-settings /> }
+      @if (isUm() && !isSelf() && u.mfaEnabled) {
+        <div class="card">
+          <h2 style="margin-top:0">Two-step verification</h2>
+          <p class="small">On for this member. If they lost their phone and recovery codes, turn it off so they can sign in with their password and
+            set it up again. They'll be emailed.</p>
+          <button class="small danger" (click)="resetMfa()">Turn off two-step verification</button>
+        </div>
+      }
 
       <div class="card">
         <h2 style="margin-top:0">Family & contacts</h2>
@@ -251,6 +284,12 @@ export class MemberDetailPage {
   auth = inject(Auth);
   lookups = inject(LookupService);
   id = input<string>();
+  /** After linking a social login (the sign-in comes back to /profile?linked=Google or ?linkError=…). */
+  linked = input<string>();
+  linkError = input<string>();
+  /** Social sign-in providers this site has turned on. */
+  providers = signal<string[]>([]);
+  private units = inject(UnitService);
   u = signal<any>(null);
   photo = signal<string | null>(null);
   err = signal(''); msg = signal('');
@@ -298,6 +337,13 @@ export class MemberDetailPage {
 
   async ngOnInit() {
     if (!this.auth.me()) await this.auth.load();
+    this.api.get<{ external: string[] }>('/api/auth/providers').then(p => this.providers.set(p.external ?? [])).catch(() => {});
+    const errors: Record<string, string> = {
+      taken: 'That account is already linked to another member here.', already: 'A different account of that kind is already linked. Unlink it first.',
+      expired: 'The link request expired. Try again.', account: "Your account couldn't be found.", failed: "That account couldn't be linked.",
+    };
+    if (this.linked()) this.msg.set(`${this.linked()} is linked. You can now sign in with it.`);
+    if (this.linkError()) this.err.set(errors[this.linkError()!] ?? "That account couldn't be linked.");
     this.lookups.load();
     if (this.auth.approved()) this.lookups.loadDirectory();
     await this.load();
@@ -371,6 +417,26 @@ export class MemberDetailPage {
   }
   removeRel(id: number) { this.run(() => this.api.delete(`/api/users/${this.u().id}/relationships/${id}`), 'Removed.'); }
   uploadPhoto(f?: File) { if (f) this.run(() => this.api.upload(`/api/users/${this.u().id}/photo`, f), 'Photo updated.'); }
+  /** Providers to show: the ones turned on, plus any linked earlier (so they can be unlinked). */
+  signInProviders = () => [...new Set([...this.providers(), ...(this.auth.me()?.logins ?? [])])];
+  isLinked = (provider: string) => (this.auth.me()?.logins ?? []).includes(provider);
+  /** Links a social login: the provider's sign-in opens, then comes back to this page. */
+  async link(provider: string) {
+    this.err.set('');
+    try {
+      const { ticket } = await this.api.post<{ ticket: string }>('/api/auth/link-ticket');
+      const url = this.units.externalLoginUrl(provider);
+      location.assign(`${url}${url.includes('?') ? '&' : '?'}link=${encodeURIComponent(ticket)}`);
+    } catch (e) { this.err.set(errorText(e)); }
+  }
+  unlink(provider: string) {
+    if (!confirm(`Unlink ${provider}? You won't be able to sign in with it until it's linked again.`)) return;
+    this.run(() => this.api.delete(`/api/auth/logins/${provider}`), `${provider} unlinked.`);
+  }
+  resetMfa() {
+    if (!confirm(`Turn off two-step verification for ${this.u().displayName}? Only do this when you're sure it's them asking.`)) return;
+    this.run(() => this.api.post(`/api/users/${this.u().id}/mfa/reset`), 'Two-step verification is off for this member.');
+  }
   removeHealth() { this.run(() => this.api.delete(`/api/users/${this.u().id}/health-document`), 'Health form removed.'); }
   /** The form type and date completed, without uploading a file (e.g. a renewed form already on file). */
   saveHealthDate() {

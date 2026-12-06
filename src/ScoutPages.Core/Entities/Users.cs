@@ -36,6 +36,8 @@ public class User : IdentityUser<int>, ISoftDelete, IOrgScoped
     public string? ScoutAccountId { get; set; }
     /// <summary>Secret key in the address of the member's calendar feed (see CalendarController); null until first asked for.</summary>
     public string? CalendarToken { get; set; }
+    /// <summary>Two-step verification for email-and-password sign-in: "authenticator" or "email" (with TwoFactorEnabled); null when off.</summary>
+    public string? MfaMethod { get; set; }
     /// <summary>
     /// The member's primary emergency contact: one of their confirmed guardians or emergency contacts. Used as the
     /// default on RSVPs and first on rosters; ignored if that link is removed.

@@ -47,6 +47,8 @@ builder.Services.AddIdentityCore<User>(o =>
     .AddEntityFrameworkStores<AppDbContext>()
     .AddSignInManager()
     .AddDefaultTokenProviders();
+// Password reset links (and other Identity tokens) work for 2 hours.
+builder.Services.Configure<DataProtectionTokenProviderOptions>(o => o.TokenLifespan = TimeSpan.FromHours(2));
 
 builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionPath))
@@ -152,6 +154,7 @@ builder.Services.AddScoped<TenantContext>();
 // The database context filters by the request's unit (TenantContext).
 builder.Services.AddScoped<ScoutPages.Core.Interfaces.ITenantProvider>(sp => sp.GetRequiredService<TenantContext>());
 builder.Services.AddScoped<UnitCatalog>();
+builder.Services.AddScoped<MfaService>();
 builder.Services.AddSingleton<UnitSetup>();
 builder.Services.AddScoped<CurrentUser>();
 builder.Services.AddScoped<AccessService>();

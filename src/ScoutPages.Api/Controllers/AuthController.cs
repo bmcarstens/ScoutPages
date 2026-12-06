@@ -23,9 +23,11 @@ public static class ExternalAuth
 public class AuthController(
     UserManager<User> users, SignInManager<User> signIn, AppDbContext db, TokenService tokens,
     IMemoryCache cache, IDataProtectionProvider dp, AppSettings settings, IAuthenticationSchemeProvider schemes, BrandingStore branding, Notifier notifier,
-    OrgDirectory orgs) : ApiControllerBase
+    OrgDirectory orgs, Audit audit, MfaService mfa) : ApiControllerBase
 {
     private ITimeLimitedDataProtector Tickets => dp.CreateProtector("registration-ticket").ToTimeLimitedDataProtector();
+    /// <summary>Linking a social login to a signed-in account: "userId:orgId", valid for a few minutes.</summary>
+    private ITimeLimitedDataProtector LinkTickets => dp.CreateProtector("link-ticket").ToTimeLimitedDataProtector();
     private static readonly string[] Social = ["Microsoft", "Google", "Facebook"];
 
     /// <summary>Public: which sign-in methods are enabled, the site name, and whether nobody has registered yet.</summary>
@@ -49,15 +51,62 @@ public class AuthController(
     /// Starts a social sign-in (Microsoft, Google or Facebook) for the current unit (?org=slug in multi-unit
     /// deployments). Browser redirect, not for API clients.
     /// </summary>
+    /// <param name="link">A ticket from POST /api/auth/link-ticket: add this login to that account instead of signing in.</param>
     [HttpGet("external/{provider}")]
-    public async Task<IActionResult> External(string provider)
+    public async Task<IActionResult> External(string provider, [FromQuery] string? link = null)
     {
         if (!Social.Contains(provider) || await schemes.GetSchemeAsync(provider) == null) return NotFound();
         if (Tenant.Org is not { } org) return Redirect("/");
         var props = new AuthenticationProperties { RedirectUri = Url.Action(nameof(ExternalCallback)) };
         props.Items["provider"] = provider;
         props.Items["org"] = org.Id.ToString();
+        if (link != null)
+        {
+            if (ReadLinkTicket(link) is not { } who || who.OrgId != org.Id) return Redirect(UnitPath(org, "/profile?linkError=expired"));
+            props.Items["link"] = who.UserId.ToString();
+        }
         return Challenge(props, provider);
+    }
+
+    /// <summary>
+    /// Signed in: a short-lived ticket to link a Google, Microsoft or Facebook login to your account. The web app then
+    /// opens GET /api/auth/external/{provider}?link={ticket}. Not while emulating someone.
+    /// </summary>
+    [Authorize, HttpPost("link-ticket")]
+    public IActionResult LinkTicket()
+    {
+        if (Me.EmulatedBy != null) return Forbidden("You can't link sign-in methods while emulating someone.");
+        return Ok(new { ticket = LinkTickets.Protect($"{Me.Id}:{Tenant.Require.Id}", TimeSpan.FromMinutes(5)) });
+    }
+
+    private (int UserId, int OrgId)? ReadLinkTicket(string value)
+    {
+        try
+        {
+            var parts = LinkTickets.Unprotect(value).Split(':');
+            return (int.Parse(parts[0]), int.Parse(parts[1]));
+        }
+        catch { return null; }
+    }
+
+    /// <summary>
+    /// Signed in: removes a social login from your account. Refused when it's your only way to sign in (no password and
+    /// no other login).
+    /// </summary>
+    [Authorize, HttpDelete("logins/{provider}")]
+    public async Task<IActionResult> RemoveLogin(string provider)
+    {
+        if (Me.EmulatedBy != null) return Forbidden("You can't change sign-in methods while emulating someone.");
+        var u = await users.FindByIdAsync(Me.Id.ToString());
+        if (u == null) return NotFound();
+        var logins = await users.GetLoginsAsync(u);
+        var matching = logins.Where(l => string.Equals(l.LoginProvider, provider, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matching.Count == 0) return NotFound(new { error = $"{provider} isn't linked to your account." });
+        if (!await users.HasPasswordAsync(u) && logins.Count == matching.Count)
+            return Problem400($"{provider} is your only way to sign in. Link another one first.");
+        foreach (var l in matching) await users.RemoveLoginAsync(u, l.LoginProvider, l.ProviderKey);
+        await audit.LogAsync("ExternalLoginRemoved", "User", u.Id, matching[0].LoginProvider);
+        return NoContent();
     }
 
     /// <summary>Where the social provider returns. Signs in an existing member or starts registration. Browser redirect.</summary>
@@ -84,16 +133,26 @@ public class AuthController(
         // Logins are stored per unit ("unit:key"), so one social account can sign in to several units. Logins saved
         // before that have the bare key; the unit filter on users keeps them to their own unit.
         var user = await users.FindByLoginAsync(provider, LoginKey(org, key)) ?? await users.FindByLoginAsync(provider, key);
+
+        // Linking this login to a signed-in member's account (from their profile).
+        string? linkId = null;
+        result.Properties?.Items.TryGetValue("link", out linkId);
+        if (linkId != null) return Redirect(UnitPath(org, "/profile?" + await LinkAsync(linkId, provider, LoginKey(org, key), user)));
+
         if (user != null)
         {
             if (!user.IsActive || user.IsDeleted) return Redirect(UnitPath(org, "/login?error=inactive"));
             return Redirect(UnitPath(org, "/auth/callback?code=" + Uri.EscapeDataString(IssueCode(user))));
         }
 
-        // New user: hand the SPA a short-lived signed ticket to complete registration (in this unit).
-        var ticket = new RegistrationTicket(provider, key, p.FindFirstValue(ClaimTypes.Email),
-            p.FindFirstValue(ClaimTypes.Name), p.FindFirstValue("picture"), org.Id);
+        // New to this login: hand the SPA a short-lived signed ticket (in this unit).
+        var email = p.FindFirstValue(ClaimTypes.Email);
+        var ticket = new RegistrationTicket(provider, key, email, p.FindFirstValue(ClaimTypes.Name), p.FindFirstValue("picture"), org.Id);
         var protectedTicket = Tickets.Protect(System.Text.Json.JsonSerializer.Serialize(ticket), TimeSpan.FromMinutes(30));
+        // The email already has an account here: sign in to it with its password to link this login (POST link-existing).
+        if (!string.IsNullOrWhiteSpace(email) && await users.FindByEmailAsync(email) is { IsDeleted: false })
+            return Redirect(UnitPath(org, "/login?link=" + Uri.EscapeDataString(protectedTicket)));
+        // Otherwise: registration.
         return Redirect(UnitPath(org, "/register?ticket=" + Uri.EscapeDataString(protectedTicket)));
     }
 
@@ -110,11 +169,102 @@ public class AuthController(
 
     /// <summary>Reads a social-registration ticket (provider, email, name) to pre-fill the sign-up form.</summary>
     [HttpGet("ticket")]
-    public IActionResult ReadTicket([FromQuery] string ticket)
+    public async Task<IActionResult> ReadTicket([FromQuery] string ticket)
     {
         var t = Unprotect(ticket);
-        return t == null ? BadRequest(new { error = "Registration link expired. Please sign in again." })
-            : Ok(new { t.Provider, t.Email, t.Name });
+        if (t == null || t.OrgId != Tenant.Org?.Id) return BadRequest(new { error = "Registration link expired. Please sign in again." });
+        // Whether the email already has an account here (and a password to confirm it with), for linking instead.
+        var existing = string.IsNullOrWhiteSpace(t.Email) ? null : await users.FindByEmailAsync(t.Email);
+        var exists = existing is { IsDeleted: false };
+        return Ok(new
+        {
+            t.Provider, t.Email, t.Name, accountExists = exists,
+            accountHasPassword = exists && settings.Auth.AllowLocalLogin && await users.HasPasswordAsync(existing!),
+        });
+    }
+
+    public record ForgotPasswordRequest(string Email);
+
+    /// <summary>
+    /// Public: emails a link to reset the password of the account with this email in this unit (valid 2 hours). The
+    /// answer is the same whether or not there's such an account, so it can't be used to find out who's a member. At
+    /// most one email every 2 minutes per address.
+    /// </summary>
+    [HttpPost("forgot-password")]
+    public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordRequest req)
+    {
+        if (!settings.Auth.AllowLocalLogin) return NotFound();
+        var email = req.Email?.Trim() ?? "";
+        var sent = Ok(new { message = "If there's an account for that email here, we've sent a link to reset its password. It works for 2 hours." });
+        if (email.Length is 0 or > 256 || !email.Contains('@')) return Problem400("Enter your email address.");
+        var org = Tenant.Require;
+        var throttle = $"pwreset:{org.Id}:{email.ToUpperInvariant()}";
+        if (cache.TryGetValue(throttle, out _)) return sent;
+        cache.Set(throttle, true, TimeSpan.FromMinutes(2));
+        var user = await users.FindByEmailAsync(email);
+        if (user == null || !user.IsActive || user.IsDeleted) return sent;
+        var token = await users.GeneratePasswordResetTokenAsync(user);
+        notifier.Send([user.Email], "Reset your password",
+            $"Hi {user.DisplayName}, someone (hopefully you) asked to reset your password for {branding.For(org.Id).SiteName}. " +
+            "Open the link below to choose a new one. It works for 2 hours. If you didn't ask, ignore this email: your password stays the same.",
+            $"/reset-password?email={Uri.EscapeDataString(user.Email!)}&token={Uri.EscapeDataString(token)}");
+        await audit.LogAsync("PasswordResetRequested", "User", user.Id);
+        return sent;
+    }
+
+    public record ResetPasswordRequest(string Email, string Token, string Password);
+
+    /// <summary>
+    /// Public: sets a new password with the link from the reset email. Clears a lockout, and signs the account out
+    /// everywhere else (its security stamp changes).
+    /// </summary>
+    [HttpPost("reset-password")]
+    public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordRequest req)
+    {
+        if (!settings.Auth.AllowLocalLogin) return NotFound();
+        const string expired = "This reset link has expired or was already used. Ask for a new one.";
+        var user = string.IsNullOrWhiteSpace(req.Email) ? null : await users.FindByEmailAsync(req.Email.Trim());
+        if (user == null || !user.IsActive || user.IsDeleted || string.IsNullOrWhiteSpace(req.Token)) return Problem400(expired);
+        var result = await users.ResetPasswordAsync(user, req.Token, req.Password ?? "");
+        if (!result.Succeeded)
+            return result.Errors.Any(e => e.Code == "InvalidToken") ? Problem400(expired) : Problem400(result.Errors.Select(e => e.Description).ToArray());
+        await users.SetLockoutEndDateAsync(user, null);
+        await users.ResetAccessFailedCountAsync(user);
+        await audit.LogAsync("PasswordReset", "User", user.Id);
+        return NoContent();
+    }
+
+    public record LinkExistingRequest(string Ticket, string Password);
+
+    /// <summary>
+    /// A social sign-in whose email already has an account here: confirms it's yours with the account's password, links
+    /// the social login to it and signs you in. Wrong passwords count toward the account's lockout.
+    /// </summary>
+    [HttpPost("link-existing")]
+    public async Task<IActionResult> LinkExisting([FromBody] LinkExistingRequest req)
+    {
+        var t = Unprotect(req.Ticket ?? "");
+        if (t == null || t.OrgId != Tenant.Org?.Id) return Problem400("The sign-in expired. Please continue with the provider again.");
+        var user = string.IsNullOrWhiteSpace(t.Email) ? null : await users.FindByEmailAsync(t.Email);
+        if (user == null || user.IsDeleted) return Problem400("There's no account with that email here. Create one instead.");
+        if (!user.IsActive) return Unauthorized(new { error = "Your account is inactive. Contact a User Manager." });
+        if (!settings.Auth.AllowLocalLogin || !await users.HasPasswordAsync(user))
+            return Problem400($"This account has no password. Sign in the way you did before, then link {t.Provider} on your profile (Sign-in methods).");
+        var check = await signIn.CheckPasswordSignInAsync(user, req.Password ?? "", lockoutOnFailure: true);
+        if (check.IsLockedOut) return Unauthorized(new { error = "Account temporarily locked. Try again later." });
+        if (!check.Succeeded) return Unauthorized(new { error = "That password isn't right." });
+        var org = Tenant.Require;
+        var loginKey = LoginKey(org, t.Key);
+        if ((await users.GetLoginsAsync(user)).Any(l => l.LoginProvider == t.Provider && l.ProviderKey != loginKey))
+            return Problem400($"A different {t.Provider} account is already linked. Sign in, then unlink it on your profile first.");
+        if (await users.FindByLoginAsync(t.Provider, loginKey) == null)
+        {
+            var added = await users.AddLoginAsync(user, new UserLoginInfo(t.Provider, loginKey, t.Provider));
+            if (!added.Succeeded) return Problem400($"{t.Provider} couldn't be linked.");
+            await audit.LogAsync("ExternalLoginLinked", "User", user.Id, $"{t.Provider} (confirmed with password)");
+        }
+        // Confirmed with the password, so two-step verification applies as for a password sign-in.
+        return await SignedInOrCodeAsync(user);
     }
 
     // ───────────── Registration ─────────────
@@ -232,7 +382,54 @@ public class AuthController(
         var result = await signIn.CheckPasswordSignInAsync(user, req.Password, lockoutOnFailure: true);
         if (result.IsLockedOut) return Unauthorized(new { error = "Account temporarily locked. Try again later." });
         if (!result.Succeeded) return Unauthorized(new { error = "Invalid email or password." });
+        return await SignedInOrCodeAsync(user);
+    }
+
+    /// <summary>
+    /// After a right password: the token, or (two-step verification on) the code step: { mfaRequired, mfaToken, method,
+    /// sentTo }. Email-code members are sent their code now. Social sign-ins don't come here.
+    /// </summary>
+    private async Task<IActionResult> SignedInOrCodeAsync(User user)
+    {
+        if (!MfaService.Required(user)) return Ok(new { token = tokens.Create(user) });
+        if (user.MfaMethod == MfaService.Email) await mfa.SendEmailCodeAsync(user, "sign in");
+        return Ok(new { mfaRequired = true, mfaToken = mfa.Ticket(user), method = user.MfaMethod, sentTo = MfaService.Mask(user.Email) });
+    }
+
+    public record MfaSignInRequest(string? MfaToken, string? Code, bool Recovery = false);
+
+    /// <summary>
+    /// The code step of a password sign-in: the code from the authenticator app or email, or a recovery code (used up).
+    /// Wrong codes count toward the account's lockout, like wrong passwords.
+    /// </summary>
+    [HttpPost("login/mfa")]
+    public async Task<IActionResult> LoginMfa([FromBody] MfaSignInRequest req)
+    {
+        var user = await mfa.ReadTicketAsync(req.MfaToken);
+        if (user == null) return Unauthorized(new { error = "The sign-in expired. Enter your email and password again.", expired = true });
+        if (await users.IsLockedOutAsync(user)) return Unauthorized(new { error = "Account temporarily locked. Try again later." });
+        if (!await mfa.VerifyAsync(user, req.Code, req.Recovery))
+        {
+            await users.AccessFailedAsync(user);
+            return Unauthorized(new { error = req.Recovery ? "That recovery code isn't right, or it was already used." : "That code isn't right." });
+        }
+        await users.ResetAccessFailedCountAsync(user);
+        if (req.Recovery)
+            await audit.LogAsync("MfaRecoveryCodeUsed", "User", user.Id, $"{await users.CountRecoveryCodesAsync(user)} left");
         return Ok(new { token = tokens.Create(user) });
+    }
+
+    public record MfaTicketRequest(string? MfaToken);
+
+    /// <summary>The code step, email-code members: sends a new code (at most one every 30 seconds).</summary>
+    [HttpPost("login/mfa/email")]
+    public async Task<IActionResult> LoginMfaEmail([FromBody] MfaTicketRequest req)
+    {
+        var user = await mfa.ReadTicketAsync(req.MfaToken);
+        if (user == null) return Unauthorized(new { error = "The sign-in expired. Enter your email and password again.", expired = true });
+        if (user.MfaMethod != MfaService.Email) return Problem400("Use the code from your authenticator app.");
+        if (!await mfa.SendEmailCodeAsync(user, "sign in")) return Problem400("A code was just sent. Wait a moment before asking for another.");
+        return Ok(new { sentTo = MfaService.Mask(user.Email) });
     }
 
     /// <summary>The signed-in member: roles, scouts, approval and emulation status.</summary>
@@ -251,6 +448,19 @@ public class AuthController(
             logins = logins.Select(l => l.LoginProvider), hasPassword = await users.HasPasswordAsync(u),
             emulatedBy = Me.EmulatedBy == null ? null : new { Me.EmulatedBy.Id, Me.EmulatedBy.DisplayName }
         });
+    }
+
+    /// <summary>Adds the social login to the member's account; the result is the profile page's query ("linked=…" or "linkError=…").</summary>
+    private async Task<string> LinkAsync(string linkId, string provider, string loginKey, User? existing)
+    {
+        var account = await users.FindByIdAsync(linkId);
+        if (account == null || !account.IsActive || account.IsDeleted) return "linkError=account";
+        if (existing != null) return existing.Id == account.Id ? $"linked={provider}" : "linkError=taken";
+        if ((await users.GetLoginsAsync(account)).Any(l => l.LoginProvider == provider)) return "linkError=already";
+        var added = await users.AddLoginAsync(account, new UserLoginInfo(provider, loginKey, provider));
+        if (!added.Succeeded) return "linkError=failed";
+        await audit.LogAsync("ExternalLoginLinked", "User", account.Id, provider);
+        return $"linked={provider}";
     }
 
     private string IssueCode(User user)
@@ -272,7 +482,6 @@ public class AuthController(
     /// <summary>A social login's key within a unit.</summary>
     private static string LoginKey(OrgInfo org, string key) => $"{org.Id}:{key}";
 
-    /// <summary>A page of the unit's web app: /slug/... in multi-unit deployments.</summary>
     /// <summary>A page in the unit's web app at this host: no slug on its custom domain or subdomain, else /slug/....</summary>
     private string UnitPath(OrgInfo org, string path) => settings.MultiUnit && !orgs.AtRoot(org, Request.Host.Host) ? $"/{org.Slug}{path}" : path;
     public record CodeRequest(string Code);

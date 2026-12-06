@@ -9,6 +9,8 @@ export const routes: Routes = [
   { path: '', canActivateChild: [unitGuard], children: [
   { path: '', loadComponent: () => import('./pages/home').then(m => m.HomePage) },
   { path: 'login', loadComponent: () => import('./pages/login').then(m => m.LoginPage) },
+  { path: 'forgot-password', loadComponent: () => import('./pages/password-reset').then(m => m.ForgotPasswordPage) },
+  { path: 'reset-password', loadComponent: () => import('./pages/password-reset').then(m => m.ResetPasswordPage) },
   { path: 'register', loadComponent: () => import('./pages/register').then(m => m.RegisterPage) },
   { path: 'pages/:slug', loadComponent: () => import('./pages/page-view').then(m => m.PageViewPage) },
   { path: 'auth/callback', loadComponent: () => import('./pages/login').then(m => m.AuthCallbackPage) },
