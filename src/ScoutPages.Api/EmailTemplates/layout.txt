@@ -1,0 +1,9 @@
+{{{header}}}
+
+{{{content}}}
+{{#actionUrl}}
+
+{{actionLabel}}: {{actionUrl}}
+{{/actionUrl}}
+
+{{{footer}}}

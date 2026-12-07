@@ -76,6 +76,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ScoutPages.Cor
     public DbSet<Channel> Channels => Set<Channel>();
     public DbSet<ChannelMember> ChannelMembers => Set<ChannelMember>();
     public DbSet<ChannelMessage> ChannelMessages => Set<ChannelMessage>();
+    public DbSet<SentEmail> SentEmails => Set<SentEmail>();
     public DbSet<ChannelMessagePhoto> ChannelMessagePhotos => Set<ChannelMessagePhoto>();
     public DbSet<ChannelMessageDocument> ChannelMessageDocuments => Set<ChannelMessageDocument>();
 
@@ -208,6 +209,14 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ScoutPages.Cor
         b.Entity<EquipmentCheckout>().Property(c => c.CheckinNotes).HasMaxLength(1000);
         b.Entity<ChannelMember>().HasIndex(m => new { m.ChannelId, m.UserId });
         b.Entity<ChannelMessage>().HasIndex(m => new { m.ChannelId, m.SentAt });
+        b.Entity<SentEmail>(e =>
+        {
+            e.HasOne(m => m.Sender).WithMany().HasForeignKey(m => m.SenderUserId);
+            e.HasIndex(m => new { m.SenderUserId, m.SentAt });
+            e.HasIndex(m => m.SentAt);
+            e.Property(m => m.Audience).HasMaxLength(300);
+            e.Property(m => m.Subject).HasMaxLength(200);
+        });
         b.Entity<EventMessage>().HasIndex(m => new { m.EventId, m.PostedAt });
         b.Entity<Invitation>(e =>
         {

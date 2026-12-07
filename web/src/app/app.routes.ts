@@ -29,6 +29,7 @@ export const routes: Routes = [
       { path: 'posts/:id/edit', loadComponent: () => import('./pages/post-edit').then(m => m.PostEditPage) },
       { path: 'documents', loadComponent: () => import('./pages/documents').then(m => m.DocumentsPage) },
       { path: 'lists', loadComponent: () => import('./pages/lists').then(m => m.ListsPage) },
+      { path: 'email', loadComponent: () => import('./pages/email').then(m => m.EmailPage) },
       { path: 'invite', loadComponent: () => import('./pages/invite').then(m => m.InvitePage) },
       { path: 'members', loadComponent: () => import('./pages/members').then(m => m.MembersPage) },
       { path: 'people/:id', loadComponent: () => import('./pages/person').then(m => m.PersonPage) },

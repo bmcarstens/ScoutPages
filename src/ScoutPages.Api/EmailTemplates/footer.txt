@@ -1,0 +1,4 @@
+----------------------------------------
+Safe communication. Keep unit business in group channels, and share photos and personal information only with permission. If something isn't right, tell {{unitName}}'s leaders, or in an emergency call 911.
+
+You're receiving this as a member of {{unitName}} ({{siteUrl}}). Replies to this address aren't read.

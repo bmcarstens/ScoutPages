@@ -23,7 +23,7 @@ namespace ScoutPages.Api.Controllers;
 [Authorize, Route("api/system")]
 public class SystemController(AppDbContext db, AppSettings settings, IDocumentStorage storage, UserManager<User> users, SiteAssets assets,
     SignInManager<User> signIn, TokenService tokens, IDataProtectionProvider dp, IHubContext<MessagingHub> hub, Audit audit,
-    ILogger<SystemController> log, BrandingStore branding, Notifier notifier, IEmailSender mail) : ApiControllerBase
+    ILogger<SystemController> log, BrandingStore branding, Notifier notifier, IEmailSender mail, EmailTemplates templates) : ApiControllerBase
 {
     private const string TestPasswordKey = "TestAccounts.Password";
     private IDataProtector TestPasswordProtector => dp.CreateProtector("test-account-password");
@@ -194,10 +194,10 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         var (fromAddress, fromName) = notifier.UnitSender();
         var from = EmailFrom();
         var provider = settings.Email.Provider.Trim().ToLowerInvariant();
-        var html = $"<p>{System.Net.WebUtility.HtmlEncode(body).Replace("\n", "<br>")}</p>";
+        var (html, text) = templates.Render(Tenant.Org, subject, EmailTemplates.TextToHtml(body), body);
         try
         {
-            await mail.SendAsync(new EmailMessage([parsed.Address], subject, html, body, fromAddress, fromName), ct);
+            await mail.SendAsync(new EmailMessage([parsed.Address], subject, html, text, fromAddress, fromName), ct);
         }
         catch (Exception ex)
         {

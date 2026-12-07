@@ -241,3 +241,24 @@ public class ChannelMessageDocument : BaseEntity
     public int DocumentId { get; set; }
     public Document Document { get; set; } = null!;
 }
+
+/// <summary>
+/// An email a member sent from Email members, kept as sent (subject, Markdown, recipients and the HTML itself). The
+/// sender and the unit's Youth Protection Officers can read it; nobody can change or remove it.
+/// </summary>
+public class SentEmail : BaseEntity
+{
+    public int SenderUserId { get; set; }
+    public User Sender { get; set; } = null!;
+    public DateTime SentAt { get; set; } = DateTime.UtcNow;
+    /// <summary>Who it was addressed to, as the sender chose it: "Whole unit", "Patrol: Eagles", "Youth, Unit Adults".</summary>
+    public string Audience { get; set; } = string.Empty;
+    public string Subject { get; set; } = string.Empty;
+    /// <summary>The message as written (Markdown); also the plain-text part of the email.</summary>
+    public string Body { get; set; } = string.Empty;
+    /// <summary>The HTML part exactly as sent: the unit's header and footer and the rendered message.</summary>
+    public string Html { get; set; } = string.Empty;
+    public int RecipientCount { get; set; }
+    /// <summary>One recipient per line: "Name &lt;email&gt;" (guardians copied and the sender's own copy included).</summary>
+    public string Recipients { get; set; } = string.Empty;
+}

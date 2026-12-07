@@ -82,6 +82,10 @@ When sending directly (no relay host), also:
 - `Client host rejected: Access denied` in the relay's log: the app connected from an address the relay doesn't
   trust, usually IPv6 (TrueNAS app networks have it). The compose files set `POSTFIX_mynetworks` to every private
   IPv4 and IPv6 range; keep that line when you copy the relay's settings.
+- `connect to …[2607:…]:25: Network is unreachable`: the relay tried the recipient's IPv6 address, and the container
+  network has no IPv6 route out. `POSTFIX_smtp_address_preference: "ipv4"` (in the compose files) tries IPv4 first.
+- `connect to …:25: Connection timed out`: your internet provider blocks outgoing port 25. Set `RELAYHOST` (and its
+  user name and password) to your email provider's SMTP server.
 
 ## Notes
 

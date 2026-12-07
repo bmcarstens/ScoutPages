@@ -17,3 +17,6 @@ src/ScoutPages.Api/data/
 
 # My own deployment (real secrets)
 docker/docker-compose.mine.yml
+
+# Local development startup script (dev secrets)
+/dev.ps1

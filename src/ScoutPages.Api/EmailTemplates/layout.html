@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<!--
+  The frame of every email. Markup (see Services/EmailTemplates.cs):
+    {{name}}            value, HTML-escaped
+    {{{name}}}          value as is (already HTML)
+    {{#name}}…{{/name}} shown only when the value is set;  {{^name}}…{{/name}} only when it isn't
+  {{{header}}} is header.html, {{{footer}}} the unit type's footer (footer.pack.html, footer.troop.html, else footer.html),
+  {{{content}}} the message itself. theme.* are the unit's colors (Appearance), with the site defaults.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{subject}}</title>
+</head>
+<body style="margin:0;padding:0;background:{{theme.background}};">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:{{theme.background}};">
+    <tr>
+      <td align="center" style="padding:24px 12px;">
+        <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0"
+               style="width:100%;max-width:600px;background:{{theme.card}};border:1px solid {{theme.border}};border-radius:8px;overflow:hidden;font-family:Segoe UI,Helvetica,Arial,sans-serif;">
+          <tr><td>{{{header}}}</td></tr>
+          <tr>
+            <td style="padding:24px;color:{{theme.text}};font-size:15px;line-height:1.5;">
+              {{{content}}}
+              {{#actionUrl}}
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0 4px;">
+                <tr>
+                  <td style="background:{{theme.button}};border-radius:6px;">
+                    <a href="{{actionUrl}}" style="display:inline-block;padding:10px 20px;color:{{theme.buttonText}};font-weight:600;text-decoration:none;">{{actionLabel}}</a>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:8px 0 0;font-size:12px;color:{{theme.mutedText}};">Or copy this address: <a href="{{actionUrl}}" style="color:{{theme.link}};word-break:break-all;">{{actionUrl}}</a></p>
+              {{/actionUrl}}
+            </td>
+          </tr>
+          <tr><td>{{{footer}}}</td></tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

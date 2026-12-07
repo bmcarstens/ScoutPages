@@ -3,7 +3,7 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
 import { catchError, throwError } from 'rxjs';
 import { Api } from './api';
-import { Roles, UserType } from './enums';
+import { Roles, UserType, isRegisteredLeader } from './enums';
 import { UnitService, tokenSlug } from './unit';
 
 export interface Me {
@@ -29,6 +29,11 @@ export class Auth {
   readonly loggedIn = computed(() => !!this.token());
   readonly isLeader = computed(() => this.me()?.userType === UserType.RegisteredLeader);
   readonly approved = computed(() => this.me()?.isApproved ?? false);
+  /** Can email members (the Email members page): registered leaders, User Managers and System Managers. The server checks too. */
+  readonly canEmail = computed(() => this.approved() && (isRegisteredLeader(this.me()?.userType ?? 0)
+    || this.has(Roles.UserManager) || this.has(Roles.SystemManager)));
+  /** Youth Protection Officer: reads every member's sent email (and all channels). */
+  readonly isYpo = computed(() => this.approved() && this.has(Roles.YouthProtectionOfficer));
 
   has(role: string) { return this.me()?.roles.includes(role) ?? false; }
   readonly roles = Roles;

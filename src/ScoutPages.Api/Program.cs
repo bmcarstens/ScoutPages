@@ -160,6 +160,7 @@ builder.Services.AddScoped<CurrentUser>();
 builder.Services.AddScoped<AccessService>();
 builder.Services.AddScoped<Audit>();
 builder.Services.AddScoped<Notifier>();
+builder.Services.AddSingleton<EmailTemplates>();
 builder.Services.AddSingleton<BrandingStore>();
 builder.Services.AddScoped<SiteAssets>();
 builder.Services.AddScoped<ListImport>();

@@ -78,6 +78,8 @@ services:
   #     DKIM_SELECTOR: "mail"
   #     # who may send through the relay: private IPv4 and IPv6 (TrueNAS app networks use IPv6). Safe because the port isn't published: only containers on this network can connect.
   #     POSTFIX_mynetworks: "127.0.0.0/8 [::1]/128 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 [fc00::]/7"
+  #     # deliver over IPv4 first: container networks often have IPv6 inside but no IPv6 route to the internet
+  #     POSTFIX_smtp_address_preference: "ipv4"
   #     # Most home internet blocks sending on port 25: relay through your provider instead (SendGrid, SES, Gmail...).
   #     RELAYHOST: ""                                 # e.g. "[smtp.sendgrid.net]:587"
   #     RELAYHOST_USERNAME: ""

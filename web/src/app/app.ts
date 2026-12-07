@@ -63,6 +63,7 @@ import { CONTACT_EMAIL, SUPPORT_URL } from './core/site-info';
               @if (auth.isLeader() || auth.has(auth.roles.UserManager) || auth.has(auth.roles.HealthOfficer) || auth.has(auth.roles.SystemManager)) {
                 <a routerLink="/members" routerLinkActive="active">Members</a>
               }
+              @if (auth.canEmail() || auth.isYpo()) { <a routerLink="/email" routerLinkActive="active">Email members</a> }
               @if (auth.has(auth.roles.UserManager)) { <a routerLink="/admin" routerLinkActive="active">Admin</a> }
               @if (auth.has(auth.roles.SystemManager)) { <a routerLink="/system" routerLinkActive="active">System</a> }
               <a routerLink="/invite" routerLinkActive="active">Invite</a>

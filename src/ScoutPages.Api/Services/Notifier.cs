@@ -1,25 +1,28 @@
-using System.Net;
 using ScoutPages.Core.Interfaces;
 using ScoutPages.Core.Models;
 
 namespace ScoutPages.Api.Services;
 
-public class Notifier(EmailQueue queue, AppSettings settings, BrandingStore branding, TenantContext tenant)
+public class Notifier(EmailQueue queue, AppSettings settings, BrandingStore branding, TenantContext tenant, EmailTemplates templates)
 {
-    public void Send(IEnumerable<string?> to, string subject, string bodyText, string? linkPath = null)
+    /// <param name="markdown">bodyText is Markdown (the Email members page); otherwise plain text.</param>
+    /// <returns>The email queued, or null when there was nobody to send to.</returns>
+    public EmailMessage? Send(IEnumerable<string?> to, string subject, string bodyText, string? linkPath = null, bool markdown = false)
     {
         var recipients = to.Where(e => !string.IsNullOrWhiteSpace(e)).Select(e => e!).Distinct().ToList();
-        if (recipients.Count == 0) return;
+        if (recipients.Count == 0) return null;
         // Multi-unit deployments: the unit's own address (its custom domain or /slug/...), so the link opens the right unit.
         var link = linkPath == null ? null : OrgDirectory.Link(settings, tenant.Org, linkPath);
-        var html = $"<p>{WebUtility.HtmlEncode(bodyText).Replace("\n", "<br>")}</p>"
-                   + (link == null ? "" : $"<p><a href=\"{WebUtility.HtmlEncode(link)}\">Open in {WebUtility.HtmlEncode(branding.For(tenant.OrganizationId).SiteName)}</a></p>");
-        var text = bodyText + (link == null ? "" : $"\n\n{link}");
         var unitName = branding.For(tenant.OrganizationId).SiteName;
+        // The unit's header (logo, name) and footer (Youth Protection for packs and troops), in its theme: EmailTemplates/.
+        var (html, text) = templates.Render(tenant.Org, subject,
+            markdown ? templates.Markdown(tenant.Org, bodyText) : EmailTemplates.TextToHtml(bodyText), bodyText, link);
         // A unit's mail comes from <slug>.<EMAIL_FROM local part>@<EMAIL_FROM domain> (troop-12.noreply@example.org),
         // under the unit's display name.
         var (fromAddress, fromName) = UnitSender();
-        queue.Enqueue(new EmailMessage(recipients, $"[{unitName}] {subject}", html, text, fromAddress, fromName));
+        var message = new EmailMessage(recipients, $"[{unitName}] {subject}", html, text, fromAddress, fromName);
+        queue.Enqueue(message);
+        return message;
     }
 
     /// <summary>The current unit's sender (address, display name), or nulls for EMAIL_FROM / EMAIL_FROM_NAME.</summary>

@@ -109,6 +109,7 @@ guardian links. The rules themselves are described in the README ("How the rules
 | `/api/channels` | Message channels, members, messages, unread counts, favorites |
 | `/api/equipment` | Equipment, check-out and check-in |
 | `/api/invitations` | Invitations by email |
+| `/api/email` | Email members (registered leaders, User and System Managers): the whole unit, a patrol or den, or member types, in the unit's email template. `preview` returns the recipient count and the rendered email; `send` queues it. Scouts' guardians are always copied; in a pack, Cub Scouts' email goes to their parents. Every email is kept: `sent` lists your own (`all=true`: everyone's, Youth Protection Officers), `sent/{id}` shows one as it went out with every recipient |
 | `/api/lists` | Managed lists for event and post questions (Event Managers): items, CSV upload (`/{id}/csv`), item icons |
 | `/api/lookups` | Ranks, dens/patrols, positions, event positions, swim levels, roles and the award catalog (public); event positions; ranks and positions (`DELETE /ranks`, `POST /ranks/defaults?set=cub\|scouts`, same for `/positions`) and awards (`DELETE /awards`, `POST /awards/defaults`) for User Managers |
 | `/api/public` | Public events and posts (no sign-in) |
