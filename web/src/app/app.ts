@@ -51,13 +51,14 @@ import { CONTACT_EMAIL, SUPPORT_URL } from './core/site-info';
         <span class="spacer"></span>
         @if (units.noSlug) { <a [href]="units.allUnitsUrl()">All units</a> }
         <!-- The member: their name opens their public profile; hovering shows their menu (on phones, its items are listed). -->
-        <div class="user-menu">
-          <a class="user-name" [routerLink]="auth.approved() ? ['/people', me.id] : ['/profile']" [title]="'Your public profile'">
+        <div class="user-menu" [class.closed]="userMenuClosed()" (mouseleave)="userMenuClosed.set(false)">
+          <a class="user-name" (focusin)="userMenuClosed.set(false)" [routerLink]="auth.approved() ? ['/people', me.id] : ['/profile']" [title]="'Your public profile'">
             @if (avatar()) { <img class="user-avatar" [src]="avatar()" alt=""> }
             @else { <span class="user-avatar user-initials" aria-hidden="true">{{ initials(me.displayName) }}</span> }
             <span>{{ me.displayName }}</span>
           </a>
-          <div class="user-menu-items">
+          <!-- Choosing an item closes the menu (it would otherwise stay open while the pointer or focus is still on it). -->
+          <div class="user-menu-items" (click)="closeUserMenu()">
             <a routerLink="/profile" routerLinkActive="active">Profile</a>
             @if (auth.approved()) {
               @if (auth.isLeader() || auth.has(auth.roles.UserManager) || auth.has(auth.roles.HealthOfficer) || auth.has(auth.roles.SystemManager)) {
@@ -123,6 +124,8 @@ export class App {
   private router = inject(Router);
   private api = inject(Api);
   menuOpen = signal(false);
+  /** Set after choosing an item in the user menu; cleared when the pointer leaves it or focus comes back to the name. */
+  userMenuClosed = signal(false);
   /** Pages with an address the visitor can see (public ones when signed out). */
   pages = signal<{ id: number; title: string; pageSlug: string }[]>([]);
   pagesOpen = signal(false);
@@ -184,5 +187,10 @@ export class App {
 
   /** Escape closes the phone menu. */
   @HostListener('document:keydown.escape')
+  closeUserMenu() {
+    this.userMenuClosed.set(true);
+    (document.activeElement as HTMLElement | null)?.blur();
+  }
+
   closeMenu() { this.menuOpen.set(false); this.pagesOpen.set(false); }
 }

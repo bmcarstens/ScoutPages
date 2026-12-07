@@ -37,6 +37,8 @@ h2 { font-size: 1.2rem; margin: 1.2rem 0 .6rem; }
 .user-menu-items a { display: block; padding: .5rem .9rem; border-radius: 0; }
 .user-menu-heading { padding: .5rem .9rem .2rem; border-top: 1px solid var(--line); font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; opacity: .7; }
 .user-menu:hover .user-menu-items, .user-menu:focus-within .user-menu-items { display: flex; }
+/* Just chose an item: hide the menu even though the pointer is still over it (phones list the items inline instead: see below). */
+.user-menu.closed .user-menu-items { display: none; }
 .menu-btn { display: none; background: none; border: 0; color: var(--header-text); font-size: 1.4rem; margin-left: auto; }
 .menu-backdrop { display: none; }
 /* Phones: the menu drops down over the page as a list of large, full-width rows. */
