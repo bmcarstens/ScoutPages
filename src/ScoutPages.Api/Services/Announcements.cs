@@ -38,7 +38,7 @@ public class Announcements(AppDbContext db, Notifier notifier, MemberEmails memb
     {
         var s = settings ?? await NotificationSettings.LoadAsync(db);
         ev.NotifyPending = false;
-        var to = await memberEmails.ForAsync(await MemberEmails.MembersAsync(db.Users.AsNoTracking()));
+        var to = await memberEmails.WantingAsync(await memberEmails.ForAsync(await MemberEmails.MembersAsync(db.Users.AsNoTracking())), EmailTopic.Events);
         var when = $"{s.Format(ev.StartDateTime, withZone: true)} to {s.Format(ev.EndDateTime)}";
         var body = $"""
             ## {Escape(ev.Title)}
@@ -58,7 +58,7 @@ public class Announcements(AppDbContext db, Notifier notifier, MemberEmails memb
         post.NotifyPending = false;
         var audience = post.Audience;
         var members = await MemberEmails.MembersAsync(db.Users.AsNoTracking().Where(u => audience == UserType.None || (u.UserType & audience) != 0));
-        var to = await memberEmails.ForAsync(members);
+        var to = await memberEmails.WantingAsync(await memberEmails.ForAsync(members), EmailTopic.Posts);
         var body = $"""
             ## {Escape(post.Title)}
             {(post.ReadRsvpRequired ? "\n**Please read this and confirm you have.**\n" : "")}

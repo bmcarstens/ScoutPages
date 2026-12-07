@@ -93,6 +93,16 @@ public class Reminders(AppDbContext db, Notifier notifier, MemberEmails memberEm
                 entry.Items.AddRange(items[m.Id].Select(i => (i, forName)));
             }
 
+        // Each person's own opt-outs (events, posts, equipment) drop those sections from their email.
+        var optOuts = await memberEmails.OptOutsAsync(ct);
+        static EmailTopic TopicOf(Section s) => s switch { Section.Events => EmailTopic.Events, Section.Posts => EmailTopic.Posts, _ => EmailTopic.Equipment };
+        foreach (var email in perAddress.Keys.ToList())
+        {
+            var off = optOuts.GetValueOrDefault(email);
+            perAddress[email].Items.RemoveAll(x => (off & TopicOf(x.Item.Section)) != 0);
+            if (perAddress[email].Items.Count == 0) perAddress.Remove(email);
+        }
+
         foreach (var (email, (name, list)) in perAddress)
         {
             var body = new StringBuilder($"Hi {Announcements.Escape(name)},\n\nHere's what's still waiting:\n");

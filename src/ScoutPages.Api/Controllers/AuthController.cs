@@ -23,12 +23,12 @@ public static class ExternalAuth
 public class AuthController(
     UserManager<User> users, SignInManager<User> signIn, AppDbContext db, TokenService tokens,
     IMemoryCache cache, IDataProtectionProvider dp, AppSettings settings, IAuthenticationSchemeProvider schemes, BrandingStore branding, Notifier notifier,
-    OrgDirectory orgs, Audit audit, MfaService mfa) : ApiControllerBase
+    OrgDirectory orgs, Audit audit, MfaService mfa, LocalLogin localLogin, LinkedAccounts linked, WelcomeMessages welcome) : ApiControllerBase
 {
     private ITimeLimitedDataProtector Tickets => dp.CreateProtector("registration-ticket").ToTimeLimitedDataProtector();
     /// <summary>Linking a social login to a signed-in account: "userId:orgId", valid for a few minutes.</summary>
     private ITimeLimitedDataProtector LinkTickets => dp.CreateProtector("link-ticket").ToTimeLimitedDataProtector();
-    private static readonly string[] Social = ["Microsoft", "Google", "Facebook"];
+    private static readonly string[] Social = LocalLogin.SocialProviders;
 
     /// <summary>Public: which sign-in methods are enabled, the site name, and whether nobody has registered yet.</summary>
     [HttpGet("providers")]
@@ -37,7 +37,8 @@ public class AuthController(
         var all = await schemes.GetAllSchemesAsync();
         return Ok(new
         {
-            local = settings.Auth.AllowLocalLogin,
+            // Email + password: per unit (off unless its System Manager turns it on; see LocalLogin).
+            local = await localLogin.AllowedAsync(),
             external = all.Where(s => Social.Contains(s.Name)).Select(s => s.Name),
             siteName = branding.Current.SiteName,
             // The unit you're signing in to (accounts belong to one unit).
@@ -179,7 +180,7 @@ public class AuthController(
         return Ok(new
         {
             t.Provider, t.Email, t.Name, accountExists = exists,
-            accountHasPassword = exists && settings.Auth.AllowLocalLogin && await users.HasPasswordAsync(existing!),
+            accountHasPassword = exists && await localLogin.AllowedAsync() && await users.HasPasswordAsync(existing!),
         });
     }
 
@@ -193,7 +194,7 @@ public class AuthController(
     [HttpPost("forgot-password")]
     public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordRequest req)
     {
-        if (!settings.Auth.AllowLocalLogin) return NotFound();
+        if (!await localLogin.AllowedAsync()) return NotFound();
         var email = req.Email?.Trim() ?? "";
         var sent = Ok(new { message = "If there's an account for that email here, we've sent a link to reset its password. It works for 2 hours." });
         if (email.Length is 0 or > 256 || !email.Contains('@')) return Problem400("Enter your email address.");
@@ -221,7 +222,7 @@ public class AuthController(
     [HttpPost("reset-password")]
     public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordRequest req)
     {
-        if (!settings.Auth.AllowLocalLogin) return NotFound();
+        if (!await localLogin.AllowedAsync()) return NotFound();
         const string expired = "This reset link has expired or was already used. Ask for a new one.";
         var user = string.IsNullOrWhiteSpace(req.Email) ? null : await users.FindByEmailAsync(req.Email.Trim());
         if (user == null || !user.IsActive || user.IsDeleted || string.IsNullOrWhiteSpace(req.Token)) return Problem400(expired);
@@ -248,7 +249,7 @@ public class AuthController(
         var user = string.IsNullOrWhiteSpace(t.Email) ? null : await users.FindByEmailAsync(t.Email);
         if (user == null || user.IsDeleted) return Problem400("There's no account with that email here. Create one instead.");
         if (!user.IsActive) return Unauthorized(new { error = "Your account is inactive. Contact a User Manager." });
-        if (!settings.Auth.AllowLocalLogin || !await users.HasPasswordAsync(user))
+        if (!await localLogin.AllowedAsync() || !await users.HasPasswordAsync(user))
             return Problem400($"This account has no password. Sign in the way you did before, then link {t.Provider} on your profile (Sign-in methods).");
         var check = await signIn.CheckPasswordSignInAsync(user, req.Password ?? "", lockoutOnFailure: true);
         if (check.IsLockedOut) return Unauthorized(new { error = "Account temporarily locked. Try again later." });
@@ -279,7 +280,7 @@ public class AuthController(
             if (ticket == null) return Problem400("Registration link expired. Please sign in again.");
             if (ticket.OrgId != Tenant.Require.Id) return Problem400("This sign-up link is for another unit.");
         }
-        else if (!settings.Auth.AllowLocalLogin) return Problem400("Please register with a social login.");
+        else if (!await localLogin.AllowedAsync()) return Problem400("This unit uses social sign-in: register with Google, Microsoft or Facebook.");
         else if (string.IsNullOrWhiteSpace(req.Password)) return Problem400("Password is required.");
 
         var email = (ticket?.Email ?? req.Email)?.Trim();
@@ -359,6 +360,8 @@ public class AuthController(
             await db.SaveChangesAsync();
         }
         await tx.CommitAsync();
+        // The unit's welcome email for this member type, if it has one (System > Welcome emails).
+        await welcome.SendAsync(user);
         if (!isFirst && !autoApprove)
         {
             var managers = await db.UserRoleAssignments.Where(a => a.Role.Title == SystemRoles.UserManager && a.User.IsActive && !a.User.IsDeleted)
@@ -376,7 +379,7 @@ public class AuthController(
     [HttpPost("login")]
     public async Task<IActionResult> Login([FromBody] LoginRequest req)
     {
-        if (!settings.Auth.AllowLocalLogin) return NotFound();
+        if (!await localLogin.AllowedAsync()) return NotFound();
         var user = await users.FindByEmailAsync(req.Email);
         if (user == null || !user.IsActive || user.IsDeleted) return Unauthorized(new { error = "Invalid email or password." });
         var result = await signIn.CheckPasswordSignInAsync(user, req.Password, lockoutOnFailure: true);
@@ -448,6 +451,40 @@ public class AuthController(
             logins = logins.Select(l => l.LoginProvider), hasPassword = await users.HasPasswordAsync(u),
             emulatedBy = Me.EmulatedBy == null ? null : new { Me.EmulatedBy.Id, Me.EmulatedBy.DisplayName }
         });
+    }
+
+    // ───────────── Your other units ─────────────
+
+    /// <summary>
+    /// The other units where you have an account signed in with the same social login (the same Google, Microsoft or
+    /// Facebook account), for switching between them from the user menu. Active accounts only.
+    /// </summary>
+    [Authorize, HttpGet("my-units")]
+    public async Task<IActionResult> MyUnits()
+    {
+        var current = Tenant.Require;
+        var others = Me.EmulatedBy != null ? [] : await linked.ForAsync(Me.Id);
+        return Ok(new
+        {
+            current = new { current.Id, current.Slug, current.Name, current.UnitType, current.CustomDomain },
+            others = others.Select(o => new { o.Org.Id, o.Org.Slug, o.Org.Name, o.Org.UnitType, o.Org.CustomDomain, o.DisplayName })
+                .OrderBy(o => o.Name),
+        });
+    }
+
+    /// <summary>
+    /// Switches to your account in another unit (one listed by my-units): a one-time code for it, which that unit's
+    /// /auth/callback exchanges for a token. Not while emulating someone.
+    /// </summary>
+    [Authorize, HttpPost("switch/{orgId:int}")]
+    public async Task<IActionResult> SwitchUnit(int orgId)
+    {
+        if (Me.EmulatedBy != null) return Forbidden("Stop emulating before switching units.");
+        var target = (await linked.ForAsync(Me.Id)).FirstOrDefault(o => o.Org.Id == orgId);
+        if (target == null) return NotFound(new { error = "You don't have an account in that unit with the same sign-in." });
+        var user = await db.Users.IgnoreQueryFilters().FirstAsync(u => u.Id == target.UserId);
+        await audit.LogAsync("UnitSwitched", "User", Me.Id, $"to {target.Org.Slug} (user {target.UserId})");
+        return Ok(new { code = IssueCode(user), unit = new { target.Org.Slug, target.Org.CustomDomain } });
     }
 
     /// <summary>Adds the social login to the member's account; the result is the profile page's query ("linked=…" or "linkError=…").</summary>

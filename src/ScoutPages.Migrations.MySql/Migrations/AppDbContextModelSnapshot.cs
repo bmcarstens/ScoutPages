@@ -2291,6 +2291,9 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.Property<bool>("EmailConfirmed")
                         .HasColumnType("tinyint(1)");
 
+                    b.Property<int>("EmailOptOut")
+                        .HasColumnType("int");
+
                     b.Property<string>("Gender")
                         .HasColumnType("longtext");
 

@@ -18,7 +18,9 @@ public class Notifier(EmailQueue queue, AppSettings settings, BrandingStore bran
         var unitName = branding.For(tenant.OrganizationId).SiteName;
         // The unit's header (logo, name) and footer (Youth Protection for packs and troops), in its theme: EmailTemplates/.
         var (html, text) = templates.Render(tenant.Org, subject,
-            markdown ? templates.Markdown(tenant.Org, bodyText) : EmailTemplates.TextToHtml(bodyText), bodyText, link, actionLabel);
+            markdown ? templates.Markdown(tenant.Org, bodyText) : EmailTemplates.TextToHtml(bodyText),
+            // The plain-text part is the Markdown as written, without the backslashes that keep names and titles literal.
+            markdown ? System.Text.RegularExpressions.Regex.Replace(bodyText, @"\\([\\`*_\[\]#<>!|~])", "$1") : bodyText, link, actionLabel);
         // A unit's mail comes from <slug>.<EMAIL_FROM local part>@<EMAIL_FROM domain> (troop-12.noreply@example.org),
         // under the unit's display name.
         var (fromAddress, fromName) = UnitSender();

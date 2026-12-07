@@ -44,6 +44,23 @@ public class MemberEmails(AppDbContext db, TenantContext tenant)
     public async Task<List<Addressee>> ForAsync(IReadOnlyCollection<Member> members, CancellationToken ct = default) =>
         (await ByMemberAsync(members, ct)).Values.SelectMany(a => a).DistinctBy(a => a.Email, StringComparer.OrdinalIgnoreCase).ToList();
 
+    /// <summary>Each address's turned-off topics (members of this unit who opted out of some automatic email).</summary>
+    public async Task<Dictionary<string, EmailTopic>> OptOutsAsync(CancellationToken ct = default)
+    {
+        var rows = await db.Users.AsNoTracking().Where(u => u.EmailOptOut != EmailTopic.None && u.Email != null)
+            .Select(u => new { Email = u.Email!, u.EmailOptOut }).ToListAsync(ct);
+        var result = new Dictionary<string, EmailTopic>(StringComparer.OrdinalIgnoreCase);
+        foreach (var r in rows) result[r.Email.Trim()] = result.GetValueOrDefault(r.Email.Trim()) | r.EmailOptOut;
+        return result;
+    }
+
+    /// <summary>The addresses that haven't turned this topic off (each person's own choice, guardians included).</summary>
+    public async Task<List<Addressee>> WantingAsync(IEnumerable<Addressee> addressees, EmailTopic topic, CancellationToken ct = default)
+    {
+        var optOuts = await OptOutsAsync(ct);
+        return addressees.Where(a => (optOuts.GetValueOrDefault(a.Email) & topic) == 0).ToList();
+    }
+
     /// <summary>The members in a query (approved and active only).</summary>
     public static Task<List<Member>> MembersAsync(IQueryable<User> users, CancellationToken ct = default) =>
         users.Where(u => u.IsActive && u.ApprovedAt != null)

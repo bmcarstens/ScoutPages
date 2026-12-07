@@ -23,7 +23,7 @@ namespace ScoutPages.Api.Controllers;
 [Authorize, Route("api/system")]
 public class SystemController(AppDbContext db, AppSettings settings, IDocumentStorage storage, UserManager<User> users, SiteAssets assets,
     SignInManager<User> signIn, TokenService tokens, IDataProtectionProvider dp, IHubContext<MessagingHub> hub, Audit audit,
-    ILogger<SystemController> log, BrandingStore branding, Notifier notifier, IEmailSender mail, EmailTemplates templates) : ApiControllerBase
+    ILogger<SystemController> log, BrandingStore branding, Notifier notifier, IEmailSender mail, EmailTemplates templates, LocalLogin localLogin) : ApiControllerBase
 {
     private const string TestPasswordKey = "TestAccounts.Password";
     private IDataProtector TestPasswordProtector => dp.CreateProtector("test-account-password");
@@ -168,6 +168,76 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         return list;
     }
 
+    // ───────────── Sign-in ─────────────
+
+    /// <summary>System Manager: whether this unit allows email + password sign-in, and what else decides it (see LocalLogin).</summary>
+    [HttpGet("sign-in")]
+    public async Task<IActionResult> GetSignIn()
+    {
+        if (!IsSm) return Forbidden();
+        var state = await localLogin.StateAsync();
+        var passwordOnly = await db.Users.CountAsync(u => u.IsActive && u.PasswordHash != null && !u.IsTestAccount
+            && !db.UserLogins.Any(l => l.UserId == u.Id));
+        return Ok(new { state.Allowed, localLogin = state.UnitSetting, state.ServerAllows, state.NoSocial, passwordOnlyMembers = passwordOnly });
+    }
+
+    public record SignInRequest(bool LocalLogin);
+
+    /// <summary>
+    /// System Manager: turns email + password sign-in on or off for this unit. Turning it off is refused while you have
+    /// no social login yourself (you'd be locked out). Members who only have a password then sign in with a social login
+    /// that uses the same email, linking it with their password, or ask a manager.
+    /// </summary>
+    [HttpPut("sign-in")]
+    public async Task<IActionResult> SaveSignIn([FromBody] SignInRequest req)
+    {
+        if (!IsSm) return Forbidden();
+        if (!req.LocalLogin && Me.EmulatedBy == null && !(await localLogin.StateAsync()).NoSocial
+            && !await db.UserLogins.AnyAsync(l => l.UserId == Me.Id))
+            return Problem400("Link a Google, Microsoft or Facebook sign-in to your own account first (Profile > Sign-in methods), or you'd be locked out.");
+        await BrandingStore.SetAsync(db, LocalLogin.Key, req.LocalLogin ? "true" : "false");
+        await db.SaveChangesAsync();
+        await audit.LogAsync("LocalLoginChanged", detail: req.LocalLogin ? "on" : "off");
+        return NoContent();
+    }
+
+    // ───────────── Welcome emails ─────────────
+
+    /// <summary>System Manager: the welcome email for each member type (Markdown; {{name}} and {{unit}} are filled in).</summary>
+    [HttpGet("welcome")]
+    public async Task<IActionResult> GetWelcome([FromServices] WelcomeMessages welcome)
+    {
+        if (!IsSm) return Forbidden();
+        var all = await welcome.LoadAsync();
+        return Ok(WelcomeMessages.Types.Select(t => new { userType = t, label = UserTypes.Label(t), all[t].Subject, all[t].Body }));
+    }
+
+    public record WelcomeRequest(UserType UserType, string? Subject, string? Body);
+
+    /// <summary>System Manager: saves one member type's welcome email (a blank message turns it off).</summary>
+    [HttpPut("welcome")]
+    public async Task<IActionResult> SaveWelcome([FromBody] WelcomeRequest req, [FromServices] WelcomeMessages welcome)
+    {
+        if (!IsSm) return Forbidden();
+        if (!WelcomeMessages.Types.Contains(req.UserType)) return Problem400("Choose a member type.");
+        if ((req.Subject?.Length ?? 0) > WelcomeMessages.MaxSubject || (req.Body?.Length ?? 0) > WelcomeMessages.MaxBody)
+            return Problem400($"Keep the subject under {WelcomeMessages.MaxSubject} characters and the message under {WelcomeMessages.MaxBody:N0}.");
+        await welcome.StoreAsync(req.UserType, new(req.Subject, req.Body));
+        await db.SaveChangesAsync();
+        await audit.LogAsync("WelcomeEmailChanged", detail: $"{UserTypes.Label(req.UserType)}: {(string.IsNullOrWhiteSpace(req.Body) ? "off" : "set")}");
+        return NoContent();
+    }
+
+    /// <summary>System Manager: sends a member type's welcome email (as written, saved or not) to you only.</summary>
+    [HttpPost("welcome/test")]
+    public IActionResult TestWelcome([FromBody] WelcomeRequest req, [FromServices] WelcomeMessages welcome)
+    {
+        if (!IsSm) return Forbidden();
+        if (Me.User?.Email is not { Length: > 0 } email) return Problem400("Your account has no email address.");
+        if (welcome.SendTest(req.UserType, new(req.Subject, req.Body), email, Me.User.DisplayName) is { } error) return Problem400(error);
+        return Ok(new { sentTo = email });
+    }
+
     // ───────────── Email notifications ─────────────
 
     /// <summary>System Manager: automatic email (announcements, equipment receipts, reminders) and when reminders last went out.</summary>
@@ -303,7 +373,7 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
     public async Task<IActionResult> TestAccounts()
     {
         if (!IsSm) return Forbidden();
-        return Ok(new { password = await StoredTestPasswordAsync(), localLogin = settings.Auth.AllowLocalLogin, accounts = await TestAccountListAsync() });
+        return Ok(new { password = await StoredTestPasswordAsync(), localLogin = await localLogin.AllowedAsync(), accounts = await TestAccountListAsync() });
     }
 
     /// <summary>
@@ -463,7 +533,7 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         }
 
         await audit.LogAsync("TestAccountsGenerated", detail: $"created={created} updated={updated} skipped={skipped.Count}");
-        return Ok(new { password, localLogin = settings.Auth.AllowLocalLogin, created, updated, skipped, accounts = await TestAccountListAsync() });
+        return Ok(new { password, localLogin = await localLogin.AllowedAsync(), created, updated, skipped, accounts = await TestAccountListAsync() });
     }
 
     /// <summary>

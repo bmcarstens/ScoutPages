@@ -38,6 +38,8 @@ public class User : IdentityUser<int>, ISoftDelete, IOrgScoped
     public string? CalendarToken { get; set; }
     /// <summary>Two-step verification for email-and-password sign-in: "authenticator" or "email" (with TwoFactorEnabled); null when off.</summary>
     public string? MfaMethod { get; set; }
+    /// <summary>Automatic email the member turned off (their own choice, on their profile).</summary>
+    public EmailTopic EmailOptOut { get; set; }
     /// <summary>
     /// The member's primary emergency contact: one of their confirmed guardians or emergency contacts. Used as the
     /// default on RSVPs and first on rosters; ignored if that link is removed.

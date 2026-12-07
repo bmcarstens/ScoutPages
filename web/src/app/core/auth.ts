@@ -15,6 +15,9 @@ export interface Me {
   isApproved: boolean;
 }
 
+/** Another unit where you have an account with the same social sign-in (see /api/auth/my-units). */
+export interface OtherUnit { id: number; slug: string; name: string; unitType: number; customDomain?: string | null; displayName: string }
+
 const KEY = 'sp.token';
 /** The System Manager's own token, kept while they emulate someone. */
 const ORIGINAL_KEY = 'sp.token.original';
@@ -26,6 +29,8 @@ export class Auth {
   private units = inject(UnitService);
   readonly token = signal<string | null>(localStorage.getItem(KEY));
   readonly me = signal<Me | null>(null);
+  /** Your accounts in other units (same Google, Microsoft or Facebook sign-in), for the user menu. */
+  readonly otherUnits = signal<OtherUnit[]>([]);
   readonly loggedIn = computed(() => !!this.token());
   readonly isLeader = computed(() => this.me()?.userType === UserType.RegisteredLeader);
   readonly approved = computed(() => this.me()?.isApproved ?? false);
@@ -73,7 +78,24 @@ export class Auth {
     if (!this.token()) return null;
     try { this.me.set(await this.api.get<Me>('/api/auth/me')); }
     catch { this.logout(false); }
+    this.loadOtherUnits();
     return this.me();
+  }
+
+  /** Fills otherUnits (in the background: the menu shows them when they arrive). */
+  async loadOtherUnits() {
+    if (!this.me() || this.me()?.emulatedBy) { this.otherUnits.set([]); return; }
+    try { this.otherUnits.set((await this.api.get<{ others: OtherUnit[] }>('/api/auth/my-units')).others); }
+    catch { this.otherUnits.set([]); }
+  }
+
+  /**
+   * Opens your account in another unit: the server gives a one-time code for it, and that unit's sign-in callback
+   * swaps it for a token (a full page load, so the app starts in that unit).
+   */
+  async switchUnit(u: OtherUnit) {
+    const r = await this.api.post<{ code: string }>(`/api/auth/switch/${u.id}`);
+    location.assign(this.units.homeUrl(u, `/auth/callback?code=${encodeURIComponent(r.code)}`));
   }
 
   logout(navigate = true) {
@@ -81,6 +103,7 @@ export class Auth {
     localStorage.removeItem(ORIGINAL_KEY);
     this.token.set(null);
     this.me.set(null);
+    this.otherUnits.set([]);
     if (!navigate) return;
     // Multi-unit: an address without the unit (signed in from /) would lose it, so go to the unit's own sign-in page.
     const unit = this.units.unit();

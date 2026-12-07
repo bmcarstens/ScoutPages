@@ -3,6 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
 import { SystemTabs } from '../shared/system-tabs';
+import { MarkdownEditor } from '../shared/markdown';
 import { Auth } from '../core/auth';
 import { UnitService } from '../core/unit';
 import { LookupService } from '../core/lookups';
@@ -10,7 +11,7 @@ import { userTypeLabels } from '../core/enums';
 
 /** System Manager only: read-only server configuration, test accounts and site reset. */
 @Component({
-  imports: [RouterLink, FormsModule, SystemTabs],
+  imports: [RouterLink, FormsModule, SystemTabs, MarkdownEditor],
   template: `
   <h1>System</h1>
   <app-system-tabs active="settings" />
@@ -44,6 +45,54 @@ import { userTypeLabels } from '../core/enums';
       <button class="small" (click)="saveUnit(i)">Save unit</button>
       @if (i.unit.isSystemAdmin) { <span class="badge" style="margin-left:.5rem">System Admin unit</span> }
     </div>
+  }
+
+  @if (signIn(); as si) {
+  <div class="card">
+    <h2 style="margin-top:0">Sign-in</h2>
+    <label class="check"><input type="checkbox" [(ngModel)]="localLoginChoice" [disabled]="!si.serverAllows">
+      Allow email + password sign-in (besides Google, Microsoft and Facebook)</label>
+    @if (!si.serverAllows) {
+      <p class="small muted">Off for every unit on this server (AUTH_ALLOW_LOCAL_LOGIN=false).</p>
+    } @else if (si.noSocial) {
+      <div class="warn small">No social sign-in (Google, Microsoft or Facebook) is set up on this server, so email + password stays on
+        whatever is chosen here: it's the only way to sign in.</div>
+    } @else {
+      <p class="small muted">Off by default. When it's off, members sign in with Google, Microsoft or Facebook, and new members register with one.
+        Members with a social login can switch between their units from their name's menu.</p>
+    }
+    @if (si.serverAllows && !si.noSocial && !localLoginChoice && si.passwordOnlyMembers) {
+      <div class="warn small">{{ si.passwordOnlyMembers }} member{{ si.passwordOnlyMembers === 1 ? ' signs' : 's sign' }} in only with a password. After
+        turning this off they can continue with a social login that uses the same email (they'll link it with their password first, so
+        turn it off only once they have), or a manager can invite them again.</div>
+    }
+    <button class="small" (click)="saveSignIn()" [disabled]="busy() || localLoginChoice === si.localLogin">Save sign-in</button>
+  </div>
+  }
+
+  @if (welcome().length) {
+  <div class="card">
+    <h2 style="margin-top:0">Welcome emails</h2>
+    <p class="small">Sent in the unit's email template as soon as someone finishes registering, one message for each member type. Leave a
+      message blank to send none. Use <code>{{ '{{name}}' }}</code> for the new member's name and <code>{{ '{{unit}}' }}</code> for the unit's.
+      A Youth member's welcome also goes to their parents and guardians (in a pack, only to them).</p>
+    <div class="tabs">
+      @for (w of welcome(); track w.userType) {
+        <button [class.active]="welcomeType() === w.userType" (click)="welcomeType.set(w.userType)">
+          {{ w.label }}@if (w.body?.trim()) { <span title="Has a message"> ✓</span> }</button>
+      }
+    </div>
+    @if (currentWelcome(); as w) {
+      <label>Subject <input [(ngModel)]="w.subject" maxlength="200" placeholder="Welcome to {{ info()?.siteName ?? 'the unit' }}"></label>
+      <label>Message for {{ w.label }} members</label>
+      <app-markdown-editor [name]="'welcome' + w.userType" [(value)]="w.body" minHeight="180px"
+        placeholder="Hi {{ '{{name}}' }}, welcome to {{ '{{unit}}' }}! …" />
+      <div class="actions" style="margin-top:.6rem">
+        <button class="small" (click)="saveWelcome(w)" [disabled]="busy()">Save {{ w.label }} welcome</button>
+        <button class="small secondary" (click)="testWelcome(w)" [disabled]="busy() || !w.body?.trim()">Send me a test</button>
+      </div>
+    }
+  </div>
   }
 
   @if (notify(); as n) {
@@ -115,7 +164,7 @@ import { userTypeLabels } from '../core/enums';
       @if (t.password) {
         <div class="ok">Password for every test account: <strong><code>{{ t.password }}</code></strong>
           <button class="small secondary" style="margin-left:.5rem" (click)="copy(t.password, 'Password')">Copy</button></div>
-        @if (!t.localLogin) { <div class="warn">Email + password sign-in is off (AUTH_ALLOW_LOCAL_LOGIN=false), so test accounts can't sign in with it; use Emulate instead.</div> }
+        @if (!t.localLogin) { <div class="warn">Email + password sign-in is off for this unit (see Sign-in above), so test accounts can't sign in with it; use Emulate instead.</div> }
       }
       <div class="actions">
         <button (click)="generate()" [disabled]="busy()">{{ t.accounts.length ? 'Recreate missing test accounts' : 'Generate test accounts' }}</button>
@@ -189,6 +238,13 @@ export class SystemPage {
   removeMembers = false; password = '';
   types = userTypeLabels;
   mailForm = { to: '', subject: '', body: '' };
+  /** Welcome email per member type (see /api/system/welcome). */
+  welcome = signal<{ userType: number; label: string; subject: string; body: string }[]>([]);
+  welcomeType = signal(1);
+  currentWelcome = computed(() => this.welcome().find(w => w.userType === this.welcomeType()));
+  /** Email + password sign-in for this unit (see /api/system/sign-in). */
+  signIn = signal<any>(null);
+  localLoginChoice = false;
   /** Email notifications (announcements, receipts, reminders). */
   notify = signal<any>(null);
   notifyInfo = signal<any>(null);
@@ -213,7 +269,37 @@ export class SystemPage {
       this.resetMailForm();
       this.tests.set(await this.api.get('/api/system/test-accounts'));
       await this.loadNotify();
+      await this.loadSignIn();
+      this.welcome.set((await this.api.get<any[]>('/api/system/welcome')).map(w => ({ ...w, subject: w.subject ?? '', body: w.body ?? '' })));
     } catch (e) { this.err.set(errorText(e)); }
+  }
+
+  saveWelcome(w: { userType: number; label: string; subject: string; body: string }) {
+    this.run(async () => {
+      await this.api.put('/api/system/welcome', { userType: w.userType, subject: w.subject, body: w.body });
+      this.welcome.set([...this.welcome()]);
+      return w.body?.trim() ? `${w.label} welcome email saved.` : `${w.label} members get no welcome email now.`;
+    });
+  }
+
+  testWelcome(w: { userType: number; subject: string; body: string }) {
+    this.run(async () => {
+      const r = await this.api.post<{ sentTo: string }>('/api/system/welcome/test', { userType: w.userType, subject: w.subject, body: w.body });
+      return `Test sent to ${r.sentTo}.`;
+    });
+  }
+
+  async loadSignIn() {
+    const r = await this.api.get<any>('/api/system/sign-in');
+    this.signIn.set(r); this.localLoginChoice = r.localLogin;
+  }
+
+  saveSignIn() {
+    this.run(async () => {
+      await this.api.put('/api/system/sign-in', { localLogin: this.localLoginChoice });
+      await this.loadSignIn();
+      return `Email + password sign-in is ${this.localLoginChoice ? 'on' : 'off'} for this unit.`;
+    });
   }
 
   async loadNotify() {

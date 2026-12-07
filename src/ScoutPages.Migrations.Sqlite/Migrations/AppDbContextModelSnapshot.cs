@@ -2289,6 +2289,9 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                     b.Property<bool>("EmailConfirmed")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("EmailOptOut")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Gender")
                         .HasColumnType("TEXT");
 

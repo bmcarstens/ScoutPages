@@ -209,6 +209,31 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         return Ok(new { u.Allergies });
     }
 
+    public record EmailPreferences(bool Events, bool Posts, bool Equipment);
+
+    /// <summary>
+    /// Your automatic email: true means you get it. Events (new events, RSVP reminders), Posts (new posts, read-and-confirm
+    /// reminders), Equipment (checkout and check-in receipts, return reminders). Email people send you, and account email
+    /// (sign-in, approval), always comes.
+    /// </summary>
+    [HttpGet("me/email-preferences")]
+    public async Task<IActionResult> GetEmailPreferences()
+    {
+        var off = await db.Users.Where(u => u.Id == Me.Id).Select(u => u.EmailOptOut).FirstAsync();
+        return Ok(new EmailPreferences((off & EmailTopic.Events) == 0, (off & EmailTopic.Posts) == 0, (off & EmailTopic.Equipment) == 0));
+    }
+
+    /// <summary>Changes your automatic email (see GET me/email-preferences).</summary>
+    [HttpPut("me/email-preferences")]
+    public async Task<IActionResult> SaveEmailPreferences([FromBody] EmailPreferences req)
+    {
+        var u = await db.Users.FirstAsync(u => u.Id == Me.Id);
+        u.EmailOptOut = (req.Events ? 0 : EmailTopic.Events) | (req.Posts ? 0 : EmailTopic.Posts) | (req.Equipment ? 0 : EmailTopic.Equipment);
+        await db.SaveChangesAsync();
+        await audit.LogAsync("EmailPreferencesChanged", "User", u.Id, $"off={u.EmailOptOut}");
+        return NoContent();
+    }
+
     public record ProfileUpdate(string? DisplayName, string? Phone, string? Address, string? TimeZone, DateOnly? DateOfBirth, string? Gender, int? UnitId,
         string? Allergies, string? ScoutAccountId = null);
 

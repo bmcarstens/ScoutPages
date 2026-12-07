@@ -163,6 +163,9 @@ builder.Services.AddScoped<Audit>();
 builder.Services.AddScoped<Notifier>();
 builder.Services.AddSingleton<EmailTemplates>();
 builder.Services.AddScoped<MemberEmails>();
+builder.Services.AddScoped<LocalLogin>();
+builder.Services.AddScoped<LinkedAccounts>();
+builder.Services.AddScoped<WelcomeMessages>();
 builder.Services.AddScoped<Announcements>();
 builder.Services.AddScoped<Reminders>();
 builder.Services.AddScoped<EquipmentReceipts>();
@@ -230,6 +233,8 @@ using (var scope = app.Services.CreateScope())
     await db.Database.MigrateAsync();
     // Every unit's lookup data, images, default lists and branding (and the unit itself on a new single-unit site).
     await scope.ServiceProvider.GetRequiredService<UnitSetup>().EnsureAsync();
+    // Email + password sign-in is per unit now (off for new units): units whose members already use passwords keep it.
+    await LocalLogin.EnsureUnitsAsync(app.Services, log);
     log.LogInformation("Deployment: {Mode} ({Count} unit(s))", settings.MultiUnit ? "multi-unit" : "single unit",
         scope.ServiceProvider.GetRequiredService<OrgDirectory>().All.Count);
     var storage = scope.ServiceProvider.GetRequiredService<IDocumentStorage>();

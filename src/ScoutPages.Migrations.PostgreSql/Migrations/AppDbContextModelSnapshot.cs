@@ -2386,6 +2386,9 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.Property<bool>("EmailConfirmed")
                         .HasColumnType("boolean");
 
+                    b.Property<int>("EmailOptOut")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Gender")
                         .HasColumnType("text");
 

@@ -41,7 +41,7 @@ public static class EnvConfig
         ("EMAIL_API_BASE_URL", "Email:ApiBaseUrl", "Mailgun only: the API address (https://api.eu.mailgun.net for EU accounts)."),
         ("JWT_SECRET", "Auth:JwtSecret", "Secret that signs sign-in tokens. Blank = one is generated and saved in DATA_PROTECTION_PATH. Changing it signs everyone out."),
         ("JWT_EXPIRATION_MINUTES", "Auth:JwtExpirationMinutes", "How long a sign-in lasts, in minutes (default 720, 12 hours)."),
-        ("AUTH_ALLOW_LOCAL_LOGIN", "Auth:AllowLocalLogin", "true or false: allow accounts with an email and password, besides social sign-in."),
+        ("AUTH_ALLOW_LOCAL_LOGIN", "Auth:AllowLocalLogin", "true or false: false turns email + password sign-in off in every unit; true lets each unit turn it on (System > Sign-in; units start with it off)."),
         ("AUTH_MICROSOFT_CLIENT_ID", "Auth:MicrosoftClientId", "Microsoft sign-in: the app (client) id. Setting it turns Microsoft sign-in on."),
         ("AUTH_MICROSOFT_CLIENT_SECRET", "Auth:MicrosoftClientSecret", "Microsoft sign-in: the client secret."),
         ("AUTH_MICROSOFT_TENANT", "Auth:MicrosoftTenant", "Which Microsoft accounts can sign in: common, consumers, organizations, or a tenant id."),

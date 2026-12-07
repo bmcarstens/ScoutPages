@@ -35,6 +35,7 @@ h2 { font-size: 1.2rem; margin: 1.2rem 0 .6rem; }
 .user-menu-items { display: none; position: absolute; top: 100%; right: 0; min-width: 190px; z-index: 20; flex-direction: column;
   background: var(--header-bg); border-radius: 8px; box-shadow: 0 8px 20px rgba(0,0,0,.25); padding: .3rem 0; }
 .user-menu-items a { display: block; padding: .5rem .9rem; border-radius: 0; }
+.user-menu-heading { padding: .5rem .9rem .2rem; border-top: 1px solid var(--line); font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; opacity: .7; }
 .user-menu:hover .user-menu-items, .user-menu:focus-within .user-menu-items { display: flex; }
 .menu-btn { display: none; background: none; border: 0; color: var(--header-text); font-size: 1.4rem; margin-left: auto; }
 .menu-backdrop { display: none; }
@@ -64,6 +65,7 @@ h2 { font-size: 1.2rem; margin: 1.2rem 0 .6rem; }
   /* In the phone menu the member's items are listed like the rest (no hover menu). */
   .topbar nav:not(.open-static) .user-menu-items { display: flex; position: static; box-shadow: none; padding: 0; min-width: 0; background: none; border-radius: 0; }
   .topbar nav:not(.open-static) .user-menu-items a { padding: .75rem 1.25rem; }
+  .topbar nav:not(.open-static) .user-menu-heading { padding: .75rem 1.25rem .2rem; }
   .topbar nav:not(.open-static) .user-name { display: flex !important; }
   .menu-backdrop { display: block; position: fixed; inset: 0; z-index: 9; background: rgba(0,0,0,.35); }
 }

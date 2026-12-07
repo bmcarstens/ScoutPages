@@ -54,6 +54,19 @@ public static class UserTypeNames
     };
 }
 
+/// <summary>Kinds of automatic email a member can turn off (User.EmailOptOut). Messages people send and account email always come.</summary>
+[Flags]
+public enum EmailTopic
+{
+    None = 0,
+    /// <summary>New events and RSVP reminders.</summary>
+    Events = 1,
+    /// <summary>New posts and read-and-confirm reminders.</summary>
+    Posts = 2,
+    /// <summary>Equipment checkout and check-in receipts, and return reminders.</summary>
+    Equipment = 4,
+}
+
 public enum RelationshipType
 {
     /// <summary>RelatedUser is a guardian of User (User is the scout).</summary>

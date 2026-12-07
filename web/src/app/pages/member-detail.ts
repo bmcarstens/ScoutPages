@@ -9,10 +9,11 @@ import { Auth } from '../core/auth';
 import { LookupService, groupPositions } from '../core/lookups';
 import { IconSelect, iconOptions } from '../shared/icon-select';
 import { MfaSettings } from '../shared/mfa-settings';
+import { EmailPreferences } from '../shared/email-preferences';
 import { Roles, UserType, entries, genderOptions, healthTypeLabels, needsGender, relationshipLabels, userTypeLabels, userTypeOptions } from '../core/enums';
 
 @Component({
-  imports: [FormsModule, DatePipe, RouterLink, IconSelect, MfaSettings],
+  imports: [FormsModule, DatePipe, RouterLink, IconSelect, MfaSettings, EmailPreferences],
   template: `
   @if (err()) { <div class="error">{{ err() }}</div> }
   @if (msg()) { <div class="ok">{{ msg() }}</div> }
@@ -139,6 +140,7 @@ import { Roles, UserType, entries, genderOptions, healthTypeLabels, needsGender,
         </div>
       }
 
+      @if (isSelf()) { <app-email-preferences /> }
       @if (isSelf()) { <app-mfa-settings /> }
       @if (isUm() && !isSelf() && u.mfaEnabled) {
         <div class="card">

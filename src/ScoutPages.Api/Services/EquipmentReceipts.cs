@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using ScoutPages.Core.Entities;
+using ScoutPages.Core.Enums;
 using ScoutPages.Infrastructure.Data;
 
 namespace ScoutPages.Api.Services;
@@ -26,7 +27,7 @@ public class EquipmentReceipts(AppDbContext db, Notifier notifier, MemberEmails 
             inBy = db.Users.Where(u => u.Id == c.CheckedInByUserId).Select(u => u.DisplayName).FirstOrDefault(),
         }).FirstOrDefaultAsync();
         if (c == null) return;
-        var to = await memberEmails.ForAsync([c.borrower]);
+        var to = await memberEmails.WantingAsync(await memberEmails.ForAsync([c.borrower]), EmailTopic.Equipment);
         var item = Announcements.Escape(c.Title) + (string.IsNullOrWhiteSpace(c.AssetTag) ? "" : $" (#{Announcements.Escape(c.AssetTag)})");
         var lines = new List<string>
         {

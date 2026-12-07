@@ -2,7 +2,7 @@ import { Component, ElementRef, HostListener, afterNextRender, computed, effect,
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { NgTemplateOutlet } from '@angular/common';
 import { Api } from './core/api';
-import { Auth } from './core/auth';
+import { Auth, OtherUnit } from './core/auth';
 import { Messaging } from './core/messaging';
 import { BrandingService } from './core/branding';
 import { UnitService } from './core/unit';
@@ -67,6 +67,13 @@ import { CONTACT_EMAIL, SUPPORT_URL } from './core/site-info';
               @if (auth.has(auth.roles.UserManager)) { <a routerLink="/admin" routerLinkActive="active">Admin</a> }
               @if (auth.has(auth.roles.SystemManager)) { <a routerLink="/system" routerLinkActive="active">System</a> }
               <a routerLink="/invite" routerLinkActive="active">Invite</a>
+            }
+            @if (auth.otherUnits().length) {
+              <!-- Your accounts in other units (same social sign-in): switch without signing in again. -->
+              <div class="user-menu-heading">Switch unit</div>
+              @for (u of auth.otherUnits(); track u.id) {
+                <a href="" (click)="$event.preventDefault(); switchUnit(u)" [title]="'Open ' + u.name + ' as ' + u.displayName">{{ u.name }}</a>
+              }
             }
             <a href="" (click)="$event.preventDefault(); logout()">Sign out</a>
           </div>
@@ -170,6 +177,10 @@ export class App {
   closePages() { this.pagesOpen.set(false); }
 
   logout() { this.auth.logout(); }
+  async switchUnit(u: OtherUnit) {
+    try { await this.auth.switchUnit(u); }
+    catch { alert(`Couldn't open ${u.name}. Sign in there instead.`); }
+  }
 
   /** Escape closes the phone menu. */
   @HostListener('document:keydown.escape')
