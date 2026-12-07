@@ -75,19 +75,7 @@ public partial class BrandingController(AppDbContext db, BrandingStore store, Ap
         }
         await BrandingStore.SetAsync(db, BrandingStore.SiteNameKey, string.IsNullOrEmpty(name) ? null : name);
         await BrandingStore.SetAsync(db, BrandingStore.ColorsKey, colors.Count == 0 ? null : JsonSerializer.Serialize(colors));
-        if (req.Features is { } f)
-        {
-            await BrandingStore.SetAsync(db, BrandingStore.MessagingKey, f.Messaging ? null : "false");
-            await BrandingStore.SetAsync(db, BrandingStore.EquipmentKey, f.Equipment ? null : "false");
-            if (f.HealthUploads is bool hu) await BrandingStore.SetAsync(db, BrandingStore.HealthUploadsKey, hu ? null : "false");
-            if (f.MessagingUserTypes is int t)
-            {
-                // Stored only when it differs from the unit type's default (so a troop that becomes a pack gets the pack default).
-                var types = (UserType)t & BrandingStore.AllMemberTypes;
-                await BrandingStore.SetAsync(db, BrandingStore.MessagingTypesKey,
-                    types == BrandingStore.DefaultMessagingTypes(Tenant.Require.UnitType) ? null : ((int)types).ToString());
-            }
-        }
+        if (req.Features is { } f) await SetFeaturesAsync(f);
         await db.SaveChangesAsync();
         await audit.LogAsync("BrandingChanged", detail: $"title={(string.IsNullOrEmpty(name) ? "(default)" : name)} colors={colors.Count}"
             + (req.Features is { } ff ? $" messaging={ff.Messaging} equipment={ff.Equipment}"
@@ -95,6 +83,37 @@ public partial class BrandingController(AppDbContext db, BrandingStore store, Ap
                + (ff.HealthUploads is bool h ? $" healthUploads={h}" : "") : ""));
         await store.ReloadAsync();
         return NoContent();
+    }
+
+    /// <summary>
+    /// System Manager: turns Messaging, Equipment and health form uploads on or off and chooses which member types can use
+    /// Messaging, without changing the title, colors or logo.
+    /// </summary>
+    [Authorize, HttpPut("features")]
+    public async Task<IActionResult> SaveFeatures([FromBody] FeaturesRequest f)
+    {
+        if (!IsSm) return Forbidden();
+        await SetFeaturesAsync(f);
+        await db.SaveChangesAsync();
+        await audit.LogAsync("FeaturesChanged", detail: $"messaging={f.Messaging} equipment={f.Equipment}"
+            + (f.MessagingUserTypes is int mt ? $" messagingUserTypes={(UserType)mt & BrandingStore.AllMemberTypes}" : "")
+            + (f.HealthUploads is bool h ? $" healthUploads={h}" : ""));
+        await store.ReloadAsync();
+        return NoContent();
+    }
+
+    private async Task SetFeaturesAsync(FeaturesRequest f)
+    {
+        await BrandingStore.SetAsync(db, BrandingStore.MessagingKey, f.Messaging ? null : "false");
+        await BrandingStore.SetAsync(db, BrandingStore.EquipmentKey, f.Equipment ? null : "false");
+        if (f.HealthUploads is bool hu) await BrandingStore.SetAsync(db, BrandingStore.HealthUploadsKey, hu ? null : "false");
+        if (f.MessagingUserTypes is int t)
+        {
+            // Stored only when it differs from the unit type's default (so a troop that becomes a pack gets the pack default).
+            var types = (UserType)t & BrandingStore.AllMemberTypes;
+            await BrandingStore.SetAsync(db, BrandingStore.MessagingTypesKey,
+                types == BrandingStore.DefaultMessagingTypes(Tenant.Require.UnitType) ? null : ((int)types).ToString());
+        }
     }
 
     /// <summary>System Manager: uploads the logo (PNG, JPEG, GIF, WebP or SVG, up to 1 MB).</summary>

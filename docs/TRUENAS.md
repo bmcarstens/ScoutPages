@@ -128,7 +128,7 @@ Cloudflare provides the certificate. On the free plan, uploads are limited to 10
 - **Subdomains** (`troop-12.scouts.example.org`) need a wildcard DNS record `*.scouts.example.org` and a wildcard
   certificate. In Nginx Proxy Manager, use a DNS challenge and add both `scouts.example.org` and
   `*.scouts.example.org` to the proxy host.
-- **A unit's own domain** (`troop4.com`) is set on that unit's System page. Point its DNS at you and add a proxy host
+- **A unit's own domain** (`troop4.com`) is set on that unit's Admin page (Unit tab). Point its DNS at you and add a proxy host
   for `troop4.com` and `www.troop4.com` with its own certificate, forwarding to the same port.
 
 The app reads the forwarded host and protocol headers, so the proxy only needs to pass them, which both options do.

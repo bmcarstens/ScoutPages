@@ -497,7 +497,7 @@ public class AuthController(
             await db.SaveChangesAsync();
         }
         await tx.CommitAsync();
-        // The unit's welcome email for this member type, if it has one (System > Welcome emails).
+        // The unit's welcome email for this member type, if it has one (Admin > Email > Welcome emails).
         await welcome.SendAsync(user);
         if (!isFirst && !autoApprove)
         {

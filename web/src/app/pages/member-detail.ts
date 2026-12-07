@@ -215,7 +215,7 @@ import { Roles, UserType, entries, genderOptions, needsGender, relationshipLabel
                   @for (x of g.items; track x.id) {
                     <label class="check"><input type="checkbox" [checked]="positionIds.includes(x.id)" (change)="toggle(positionIds, x.id)">@if (x.iconUrl) { <img class="patch" [src]="x.iconUrl" alt=""> }{{ x.title }}</label>
                   }
-                } @empty { <p class="muted small">No positions set up yet (Admin page).</p> }
+                } @empty { <p class="muted small">No positions set up yet (Admin → Groups &amp; positions).</p> }
                 <button class="small" (click)="savePositions()">Save positions</button>
               </div>
           }
@@ -349,7 +349,7 @@ export class MemberDetailPage {
     this.tab.set(key);
     this.router.navigate([], { queryParams: { tab: key === 'profile' ? null : key, linked: null, linkError: null }, queryParamsHandling: 'merge', replaceUrl: true });
   }
-  /** The unit's health forms (Admin page), and the ones with a blank form to download. */
+  /** The unit's health forms (Admin → Health forms), and the ones with a blank form to download. */
   healthForms = computed(() => this.lookups.data().healthFormTypes);
   blankForms = computed(() => this.healthForms().filter(f => !!f.url));
   /** A date, and the form when the unit has any. */

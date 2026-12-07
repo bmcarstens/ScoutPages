@@ -1,17 +1,15 @@
 import { Component, OnDestroy, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Api, errorText } from '../core/api';
-import { SystemTabs } from '../shared/system-tabs';
+import { AdminTabs } from '../shared/admin-tabs';
 import { BrandingService, brandColors, contrast, unitTypeColors } from '../core/branding';
 import { UnitService } from '../core/unit';
-import { userTypeOptions } from '../core/enums';
 
 /** System Manager only: site title, logo and colors. Changes preview live across the app until saved or discarded. */
 @Component({
-  imports: [FormsModule, SystemTabs],
+  imports: [FormsModule, AdminTabs],
   template: `
-  <h1>System</h1>
-  <app-system-tabs active="appearance" />
+  <app-admin-tabs active="appearance" />
   @if (err()) { <div class="error">{{ err() }}</div> }
   @if (msg()) { <div class="ok">{{ msg() }}</div> }
   <p class="muted small">Changes show across the site as you make them; nobody else sees them until you save.</p>
@@ -46,28 +44,6 @@ import { userTypeOptions } from '../core/enums';
     </div>
 
     <div class="card">
-      <h2 style="margin-top:0">Features</h2>
-      <label class="check"><input type="checkbox" [(ngModel)]="features.messaging" (ngModelChange)="dirty.set(true)">Messaging (chat channels)</label>
-      @if (features.messaging) {
-        <div style="margin:0 0 .5rem 1.6rem">
-          <span class="small muted">For</span>
-          @for (t of types; track t.value) {
-            <label class="check"><input type="checkbox" [checked]="messagingFor(t.value)" (change)="toggleType(t.value)">{{ t.plural }}</label>
-          }
-          <p class="small muted" style="margin:.2rem 0 0">Members of an unchecked type don't see Messages and can't use it. Packs start with it off for Youth.</p>
-        </div>
-      }
-      <label class="check"><input type="checkbox" [(ngModel)]="features.equipment" (ngModelChange)="dirty.set(true)">Equipment (gear and check-out)</label>
-      <label class="check"><input type="checkbox" [(ngModel)]="features.healthUploads" (ngModelChange)="dirty.set(true)">Health form uploads</label>
-      @if (!features.healthUploads) {
-        <p class="small muted" style="margin:0 0 .5rem 1.6rem">Members still record which health form they completed and when, but don't upload the
-          file. Forms already uploaded stay until they're removed. The health forms themselves are set up on the Admin page.</p>
-      }
-      <p class="small muted">Turning one off hides it from the menu and event pages and stops it on the server. Nothing is deleted;
-        turning it back on brings everything back.</p>
-    </div>
-
-    <div class="card">
       <h2 style="margin-top:0">Sample</h2>
       <p>Body text with <a href="" (click)="$event.preventDefault()">a link</a>.</p>
       <p class="muted small">Secondary text, used for hints and dates.</p>
@@ -90,8 +66,6 @@ export class AppearancePage implements OnDestroy {
   colorDefs = brandColors;
   title = '';
   colors: Record<string, string> = {};
-  features = { messaging: true, equipment: true, messagingUserTypes: 31, healthUploads: true };
-  types = userTypeOptions;
   /** Picked but not yet uploaded, or marked for removal. */
   logoFile: File | null = null; logoPreview: string | null = null; logoRemoved = false;
   err = signal(''); msg = signal(''); busy = signal(false);
@@ -111,8 +85,6 @@ export class AppearancePage implements OnDestroy {
     const b = this.b();
     this.title = b.customSiteName ?? '';
     this.colors = Object.fromEntries(brandColors.map(c => [c.key, b.colors[c.key] ?? c.default]));
-    this.features = { messaging: b.features?.messaging !== false, equipment: b.features?.equipment !== false,
-      messagingUserTypes: b.features?.messagingUserTypes ?? 31, healthUploads: b.features?.healthUploads !== false };
     this.clearPickedLogo();
     this.logoRemoved = false;
     this.dirty.set(false);
@@ -154,9 +126,6 @@ export class AppearancePage implements OnDestroy {
   typeDefault(c: { key: string; default: string }) { return unitTypeColors(this.units.unit()?.unitType, this.units.unit()?.isSystemAdmin)[c.key] ?? c.default; }
   defaults() { this.colors = Object.fromEntries(brandColors.map(c => [c.key, this.typeDefault(c)])); this.preview(); }
 
-  messagingFor(t: number) { return (this.features.messagingUserTypes & t) !== 0; }
-  toggleType(t: number) { this.features.messagingUserTypes ^= t; this.dirty.set(true); }
-
   discard() { this.brand.apply(); this.reset(); }
 
   /** Pairs that must stay readable (WCAG AA asks for 4.5:1 for normal text). */
@@ -174,7 +143,7 @@ export class AppearancePage implements OnDestroy {
   async save() {
     this.busy.set(true); this.err.set(''); this.msg.set('');
     try {
-      await this.api.put('/api/branding', { siteName: this.title.trim() || null, colors: this.changedColors(), features: this.features });
+      await this.api.put('/api/branding', { siteName: this.title.trim() || null, colors: this.changedColors() });
       if (this.logoFile) await this.api.upload('/api/branding/logo', this.logoFile);
       else if (this.logoRemoved) await this.api.delete('/api/branding/logo');
       await this.brand.load();

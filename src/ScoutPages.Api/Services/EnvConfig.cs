@@ -6,12 +6,12 @@ namespace ScoutPages.Api.Services;
 /// </summary>
 public static class EnvConfig
 {
-    /// <summary>Variable, configuration key, and what it does (shown on System > Environment, never with its value).</summary>
+    /// <summary>Variable, configuration key, and what it does (shown on Admin > Environment, never with its value).</summary>
     public static readonly (string Env, string Key, string Description)[] Map =
     [
         ("PUBLIC_URL", "PublicUrl", "The address people use to reach the site (for example https://scouts.example.org). Used for links in emails and as the base of the social sign-in redirect addresses."),
-        ("SITE_NAME", "SiteName", "Single-unit deployments: the unit's name when the site is first set up. After that it's the unit's own setting (System > Appearance)."),
-        ("UNIT_TYPE", "UnitType", "troop, pack or custom (your own ranks and positions). Single-unit deployments: the unit's type when the site is first set up; after that it's the unit's own setting (System page). Multi-unit deployments choose it when each unit is created."),
+        ("SITE_NAME", "SiteName", "Single-unit deployments: the unit's name when the site is first set up. After that it's the unit's own setting (Admin > Appearance)."),
+        ("UNIT_TYPE", "UnitType", "troop, pack or custom (your own ranks and positions). Single-unit deployments: the unit's type when the site is first set up; after that it's the unit's own setting (Admin > Unit). Multi-unit deployments choose it when each unit is created."),
         ("DEPLOYMENT_MODE", "DeploymentMode", "single (default) or multi. Multi hosts many units, each with its own slug (/troop-12/... or troop-12.example.org), a public list of units with a Create a unit page, and a System Admin unit (the first one created)."),
         ("DATABASE_PROVIDER", "Database:Provider", "Which database to use: sqlite (a file, no server), sqlserver, mysql or postgres."),
         ("DATABASE_CONNECTION_STRING", "Database:ConnectionString", "How to connect to the database (server, database name, user, password, or the SQLite file path)."),
@@ -41,7 +41,7 @@ public static class EnvConfig
         ("EMAIL_API_BASE_URL", "Email:ApiBaseUrl", "Mailgun only: the API address (https://api.eu.mailgun.net for EU accounts)."),
         ("JWT_SECRET", "Auth:JwtSecret", "Secret that signs sign-in tokens. Blank = one is generated and saved in DATA_PROTECTION_PATH. Changing it signs everyone out."),
         ("JWT_EXPIRATION_MINUTES", "Auth:JwtExpirationMinutes", "How long a sign-in lasts, in minutes (default 720, 12 hours)."),
-        ("AUTH_ALLOW_LOCAL_LOGIN", "Auth:AllowLocalLogin", "true or false: false turns email + password sign-in off in every unit; true lets each unit turn it on (System > Sign-in; units start with it off)."),
+        ("AUTH_ALLOW_LOCAL_LOGIN", "Auth:AllowLocalLogin", "true or false: false turns email + password sign-in off in every unit; true lets each unit turn it on (Admin > Unit > Sign-in; units start with it off)."),
         ("AUTH_MICROSOFT_CLIENT_ID", "Auth:MicrosoftClientId", "Microsoft sign-in: the app (client) id. Setting it turns Microsoft sign-in on."),
         ("AUTH_MICROSOFT_CLIENT_SECRET", "Auth:MicrosoftClientSecret", "Microsoft sign-in: the client secret."),
         ("AUTH_MICROSOFT_TENANT", "Auth:MicrosoftTenant", "Which Microsoft accounts can sign in: common, consumers, organizations, or a tenant id."),
@@ -60,7 +60,7 @@ public static class EnvConfig
         ("DATA_PROTECTION_PATH", "Site", "Folder for the server's own keys (sign-in cookies, the generated JWT secret, the test-account password). Keep it between restarts."),
     ];
 
-    /// <summary>Every variable by section, for System > Environment. Names and descriptions only, never values.</summary>
+    /// <summary>Every variable by section, for Admin > Environment. Names and descriptions only, never values.</summary>
     public static IEnumerable<(string Env, string Section, string Description)> Documentation() =>
         Map.Select(m => (m.Env, Section(m.Key), m.Description)).Concat(Direct);
 

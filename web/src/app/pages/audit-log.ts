@@ -2,7 +2,7 @@ import { Component, inject, signal } from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Api, errorText } from '../core/api';
-import { SystemTabs } from '../shared/system-tabs';
+import { AdminTabs } from '../shared/admin-tabs';
 
 interface LogRow {
   id: number; at: string; unitId: number; unit?: string; userId?: number; user?: string; action: string;
@@ -10,14 +10,13 @@ interface LogRow {
 }
 
 /**
- * System > Logs: the audit log. A System Manager sees their unit's; the System Admin unit's System Managers see every
+ * Admin > Logs: the audit log. A System Manager sees their unit's; the System Admin unit's System Managers see every
  * unit's (and can pick one). Filter by text, action and dates, and download what matches as CSV.
  */
 @Component({
-  imports: [FormsModule, DatePipe, DecimalPipe, SystemTabs],
+  imports: [FormsModule, DatePipe, DecimalPipe, AdminTabs],
   template: `
-  <h1>System</h1>
-  <app-system-tabs active="logs" />
+  <app-admin-tabs active="logs" />
   @if (err()) { <div class="error">{{ err() }}</div> }
   <div class="card">
     <p class="small muted" style="margin-top:0">Everything recorded in {{ allUnits() ? 'every unit' : 'this unit' }}: sign-ins, changes, health form views,

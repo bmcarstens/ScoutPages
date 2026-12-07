@@ -11,7 +11,7 @@ using ScoutPages.Infrastructure.Data;
 namespace ScoutPages.Api.Controllers;
 
 /// <summary>
-/// The audit log (System > Logs). A System Manager reads their own unit's entries. In a multi-unit deployment the
+/// The audit log (Admin > Logs). A System Manager reads their own unit's entries. In a multi-unit deployment the
 /// System Admin unit's System Managers read every unit's, and can narrow them to one unit. Not while emulating.
 /// </summary>
 [Authorize, Route("api/audit")]

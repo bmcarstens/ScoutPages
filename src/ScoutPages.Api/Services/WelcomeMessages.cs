@@ -8,7 +8,7 @@ using ScoutPages.Infrastructure.Data;
 namespace ScoutPages.Api.Services;
 
 /// <summary>
-/// The unit's welcome email, one per member type (System > Welcome emails): Markdown, sent in the unit's email template
+/// The unit's welcome email, one per member type (Admin > Email > Welcome emails): Markdown, sent in the unit's email template
 /// as soon as someone finishes registering. {{name}} and {{unit}} are filled in. Until the unit saves its own, each
 /// type gets a default written for the unit's type (WelcomeDefaults); saving a blank message sends nothing.
 /// </summary>

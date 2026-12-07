@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 import { authGuard, unitGuard } from './core/auth';
+import { adminHome } from './shared/admin-tabs';
 
 export const routes: Routes = [
   // Multi-unit deployments: the public list of units and creating one.
@@ -40,14 +41,25 @@ export const routes: Routes = [
       { path: 'equipment', loadComponent: () => import('./pages/equipment').then(m => m.EquipmentPage) },
       { path: 'channels', loadComponent: () => import('./pages/channels').then(m => m.ChannelsPage) },
       { path: 'channels/:id', loadComponent: () => import('./pages/channel-detail').then(m => m.ChannelDetailPage) },
-      { path: 'system', loadComponent: () => import('./pages/system').then(m => m.SystemPage) },
-      { path: 'system/appearance', loadComponent: () => import('./pages/appearance').then(m => m.AppearancePage) },
-      { path: 'system/logs', loadComponent: () => import('./pages/audit-log').then(m => m.AuditLogPage) },
-      { path: 'system/environment', loadComponent: () => import('./pages/environment').then(m => m.EnvironmentPage) },
-      // System Admin unit: every other unit, with sign-in as their System Managers (also a System tab).
+      // Admin: one page with a tab for each area, shown to the members who manage it (see shared/admin-tabs).
+      { path: 'admin', pathMatch: 'full', canActivate: [adminHome], children: [] },
+      { path: 'admin/unit', loadComponent: () => import('./pages/system').then(m => m.SystemPage), data: { section: 'unit' } },
+      { path: 'admin/email', loadComponent: () => import('./pages/system').then(m => m.SystemPage), data: { section: 'email' } },
+      { path: 'admin/tools', loadComponent: () => import('./pages/system').then(m => m.SystemPage), data: { section: 'tools' } },
+      { path: 'admin/appearance', loadComponent: () => import('./pages/appearance').then(m => m.AppearancePage) },
+      { path: 'admin/logs', loadComponent: () => import('./pages/audit-log').then(m => m.AuditLogPage) },
+      { path: 'admin/environment', loadComponent: () => import('./pages/environment').then(m => m.EnvironmentPage) },
+      { path: 'admin/positions', loadComponent: () => import('./pages/admin').then(m => m.AdminPage), data: { section: 'positions' } },
+      { path: 'admin/ranks', loadComponent: () => import('./pages/admin').then(m => m.AdminPage), data: { section: 'ranks' } },
+      { path: 'admin/health', loadComponent: () => import('./pages/admin').then(m => m.AdminPage), data: { section: 'health' } },
+      // System Admin unit: every other unit, with sign-in as their System Managers (also an Admin tab).
       { path: 'manage-units', loadComponent: () => import('./pages/system-units').then(m => m.SystemUnitsPage) },
+      // Earlier addresses (the System page before it joined Admin).
+      { path: 'system', pathMatch: 'full', redirectTo: 'admin/unit' },
+      { path: 'system/appearance', redirectTo: 'admin/appearance' },
+      { path: 'system/logs', redirectTo: 'admin/logs' },
+      { path: 'system/environment', redirectTo: 'admin/environment' },
       { path: 'system/units', redirectTo: 'manage-units' },
-      { path: 'admin', loadComponent: () => import('./pages/admin').then(m => m.AdminPage) },
     ]
   },
   ] },

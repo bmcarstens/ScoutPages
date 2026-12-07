@@ -15,7 +15,7 @@ import { canHoldEventPosition, rsvpLabels, rsvpOrder, userTypeLabels } from '../
   <div class="card">
     <h2 style="margin-top:0">Event positions</h2>
     <p class="muted small">Only youth and registered leaders who are attending (RSVP Yes) can hold a position. Event Master and Health Officer can each be held
-      by only one person per event. The list of positions is kept on the Admin page.</p>
+      by only one person per event. The list of positions is kept on Admin → Groups &amp; positions.</p>
     @for (a of ev()?.assignments ?? []; track a.id) {
       <div class="between" style="border-bottom:1px solid var(--line);padding:.25rem 0">
         <span><strong>{{ a.title }}</strong>: {{ a.displayName }}</span>

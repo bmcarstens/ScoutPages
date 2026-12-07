@@ -3,12 +3,12 @@ import { Api } from './api';
 
 export interface Branding {
   siteName: string;
-  /** Title set on the Appearance page (null = SITE_NAME). */
+  /** Title set on Admin > Appearance (null = SITE_NAME). */
   customSiteName: string | null;
   defaultSiteName: string;
   colors: Record<string, string>;
   logoUrl: string | null;
-  /** Turned on/off on the Appearance page (both on by default). */
+  /** Turned on/off on Admin > Unit (all on by default). */
   features?: { messaging: boolean; equipment: boolean; messagingUserTypes?: number; healthUploads?: boolean };
 }
 
@@ -58,7 +58,7 @@ export function contrast(a: string, b: string): number {
 export class BrandingService {
   private api = inject(Api);
   readonly branding = signal<Branding>({ siteName: 'ScoutPages', customSiteName: null, defaultSiteName: 'ScoutPages', colors: {}, logoUrl: null });
-  /** Unsaved title/logo from the Appearance page, shown in the header while editing. */
+  /** Unsaved title/logo from Admin > Appearance, shown in the header while editing. */
   readonly preview = signal<{ siteName: string; logoUrl: string | null } | null>(null);
   /** What the header shows. */
   readonly shown = computed(() => this.preview() ?? this.branding());

@@ -1,6 +1,6 @@
 import { Component, inject, signal } from '@angular/core';
 import { Api, errorText } from '../core/api';
-import { SystemTabs } from '../shared/system-tabs';
+import { AdminTabs } from '../shared/admin-tabs';
 
 /**
  * How the server is set up: the API, storage location and email relay, and the environment variables it reads (values
@@ -8,10 +8,9 @@ import { SystemTabs } from '../shared/system-tabs';
  * deployments) or the one unit.
  */
 @Component({
-  imports: [SystemTabs],
+  imports: [AdminTabs],
   template: `
-  <h1>System</h1>
-  <app-system-tabs active="environment" />
+  <app-admin-tabs active="environment" />
   @if (err()) { <div class="error">{{ err() }}</div> }
   @if (server(); as i) {
     <div class="grid">

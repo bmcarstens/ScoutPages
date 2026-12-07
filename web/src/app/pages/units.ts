@@ -111,7 +111,7 @@ export class UnitsPage {
       <div class="row" style="align-items:center;gap:.3rem"><span class="muted" style="flex:0 0 auto">{{ origin }}/</span>
         <input name="slug" [(ngModel)]="slug" (ngModelChange)="slugEdited = true" maxlength="40" pattern="[a-z0-9-]+" required></div></label>
     <p class="small muted" style="margin-top:-.4rem">Lowercase letters, digits and hyphens. Members use this address (or {{ slug || 'slug' }}.{{ host }}
-      if the site is set up for subdomains). It can be changed later on the unit's System page.</p>
+      if the site is set up for subdomains). It can be changed later on the unit's Admin page (Unit tab).</p>
     @if (firstAdmin) {
       <div><span class="muted small">Type:</span> <strong>Custom</strong> <span class="small muted">(site administration: no official ranks, positions or awards)</span></div>
       <p class="small muted">Next, you create the System Admin unit's first account, which gets every role.</p>

@@ -474,7 +474,7 @@ People you invite yourself are approved as soon as they sign up.`,
 Open a member from **[Members](/members)** to:
 
 - Give or remove **roles** (Event Manager, Content Writer, Quartermaster, Health Officer, Youth Protection Officer…).
-  Each role can only go to the member types set on the [Admin](/admin) page.
+  Each role can only go to the member types set on **[Admin](/admin/positions)** → **Groups & positions**.
 - **Link a guardian** to a ${r.words.youth}: the parent then sees them on events and can update their profile.
 - Change the **member type**, ${r.words.group}, rank, positions and awards.
 - **Deactivate** an account: they're signed out at once and their history is kept. Reactivating restores everything.`,
@@ -492,13 +492,19 @@ addresses, repeats, existing accounts and open invitations). Then choose **Send*
 account on sign-up.`,
   },
   {
-    slug: 'admin-page', topic: 'User Manager', title: 'Ranks, positions and awards',
+    slug: 'admin-page', topic: 'User Manager', title: 'Ranks, positions, awards and health forms',
     summary: 'Set up the lists the unit uses, with their emblems.',
     roles: [Roles.UserManager],
     body: r => `
-The **[Admin](/admin)** page holds the unit's ${r.words.groups}, positions, event positions, ranks, awards and roles.
-Use the **Add ${r.words.pack ? 'Cub Scout' : r.unitType === 1 ? 'Scouts BSA' : ''} ranks** and **positions** buttons to add the official
-lists with their emblems, and upload your own icon or patch for anything.`,
+The **[Admin](/admin)** page (in the menu under your name) has a tab for each list the unit uses:
+
+- **[Groups & positions](/admin/positions)**: the unit's ${r.words.groups}, positions, event positions, and which member types
+  each role can go to.
+- **[Ranks & awards](/admin/ranks)**: ranks and the awards members can be given.
+- **[Health forms](/admin/health)**: the health forms members record, with a link to download each blank form.
+
+Use the **Add ${r.words.pack ? 'Cub Scout' : r.unitType === 1 ? 'Scouts BSA' : ''} ranks**, **positions** and **Scouting America forms**
+buttons to add the official lists, and upload your own icon or patch for anything.`,
   },
 
   // ───────────── Youth Protection Officer ─────────────
@@ -522,13 +528,17 @@ As Youth Protection Officer you can review:
     summary: 'Appearance, sign-in, welcome emails and automatic email.',
     roles: [Roles.SystemManager],
     body: () => `
-The **[System](/system)** page is where you:
+The **[Admin](/admin)** page (in the menu under your name) has a tab for each part of running the site:
 
-- Set the unit's name, logo and colors, and turn **Messaging** and **Equipment** on or off (**Appearance**).
-- Choose whether members can sign in with a **username and password** as well as Google, Microsoft or Facebook.
-- Write the **welcome emails** new members get, one for each member type. Until you change one, a default written for
-  your unit type is sent.
-- Choose which **automatic emails** go out (new events and posts, equipment receipts) and how often **reminders** are sent.
-- Create **test accounts** and **sample content** to try things out, and **emulate** a member to see what they see.`,
+- **[Unit](/admin/unit)**: the unit's name, address and type, whether members can sign in with an **email and password** as
+  well as Google, Microsoft or Facebook, and turning **Messaging**, **Equipment** and **health form uploads** on or off.
+- **[Appearance](/admin/appearance)**: the site title, logo and colors.
+- **[Email](/admin/email)**: the **welcome emails** new members get (one for each member type; until you change one, a
+  default written for your unit type is sent), which **automatic emails** go out, how often **reminders** are sent, and a test email.
+- **[Logs](/admin/logs)**: the audit log, which you can download as a spreadsheet.
+- **[Tools](/admin/tools)**: **test accounts** and **sample content** to try things out, and resetting the site. Use
+  **Emulate** on a member's page to see what they see.
+
+If you're also a User Manager, the Groups & positions, Ranks & awards and Health forms tabs are there too.`,
   },
 ];

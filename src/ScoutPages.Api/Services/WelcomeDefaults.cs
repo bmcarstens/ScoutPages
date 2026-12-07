@@ -4,7 +4,7 @@ using ScoutPages.Core.Enums;
 namespace ScoutPages.Api.Services;
 
 /// <summary>
-/// The welcome email a member type gets until the unit writes its own (System > Welcome emails): worded for the unit's
+/// The welcome email a member type gets until the unit writes its own (Admin > Email > Welcome emails): worded for the unit's
 /// type (pack, troop or other group) and explaining how that kind of member uses the site. Markdown, with {{name}} and
 /// {{unit}} filled in when sent.
 /// </summary>

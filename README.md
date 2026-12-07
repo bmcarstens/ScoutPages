@@ -106,7 +106,7 @@ signed in.
 - **Addresses.** Each unit has a slug, used as the first part of the path (`https://scouts.example.org/troop-12/`) or
   as a subdomain (`https://troop-12.scouts.example.org/`, with wildcard DNS and a wildcard certificate). Either one loads
   the unit's sign-in page and its look. After signing in the slug isn't needed. A unit can also have **one custom
-  domain** of its own (`troop4.com`), set on its System page: `www.troop4.com` works too, and `www.` is dropped when
+  domain** of its own (`troop4.com`), set on its Admin page (Unit tab): `www.troop4.com` works too, and `www.` is dropped when
   saving. Point the domain's DNS at the site, add it to the certificate, and make the proxy pass the original `Host`
   (or `X-Forwarded-Host`). The site's own host and its subdomains can't be used. Emails link to the custom domain.
   Social sign-in on a custom domain needs that domain's `/signin-google` (etc.) added to the provider's redirect URIs.
@@ -120,16 +120,16 @@ signed in.
   in still get their own unit there.
 - **The units page** (`/units`, or `/` before the System Admin unit exists) lists every unit (except the System Admin
   unit, which isn't advertised anywhere: its admins sign in at `/login` on the front page, and units marked
-  **Unlisted** on their System page, which are reached only by their own address) in its own header colors with its logo, location (city and
+  **Unlisted** on their Admin page, which are reached only by their own address) in its own header colors with its logo, location (city and
   state) and address (custom domain or `/slug`), with a search by name or location. "All units" in a unit's menu
   leads back to it on the site's own address (off a subdomain or custom domain). **Create a unit** (`/units/new`) sets
   one up: name, city and state, slug and troop or pack. The unit starts with the official ranks and positions for its
   type and the common awards, with their emblems (a pack also in Cub Scout blue and gold, the System Admin unit in
   burgundy), and then opens its sign-up page; that first account gets every role, as on a new site. A **Custom** unit
   (any other kind of group) starts with just a "No Rank" rank and no official positions or awards: it adds its own on
-  the Admin page, and calls its dens/patrols "groups".
+  its Admin page, and calls its dens/patrols "groups".
   Anyone can create a unit, so put the site behind your own sign-up process if that matters.
-- **Unit settings.** A unit's name, city and state, slug, custom domain and type are on its System page (they replace
+- **Unit settings.** A unit's name, city and state, slug, custom domain and type are on its Admin page's Unit tab (they replace
   `SITE_NAME` and `UNIT_TYPE`). The **Environment** tab (server setup: API, storage location, email relay and the
   environment variables) is only for the System Admin unit; on a single-unit site, for the one unit.
   Branding, features, lists and everything else were already per unit.
@@ -203,15 +203,21 @@ it, the account is approved on sign-up; otherwise it waits for approval like any
 
 **Roles.** The first account gets every role: System Manager, User Manager, Event Manager, Content Writer,
 Health Officer, Quartermaster, Youth Protection Officer. Later accounts get none. Each role lists the member types
-it can be given to (Admin page); User Managers can't give a role to other member types. Member type can only be
+it can be given to (Admin > Groups & positions); User Managers can't give a role to other member types. Member type can only be
 picked at registration; afterwards only a User Manager can change it. Default member types per role: Content
 Writer: anyone; Quartermaster: Scouts and Registered Leaders; every other role: Registered Leaders (roles still on the
 earlier defaults are updated at startup; customized ones are left alone). Members can add their Scout Account ID
 (optional) at registration or on their profile. Scouts and Registered Leaders must give a
 gender and date of birth.
 
-**System Manager.** Sees a read-only System page with the storage location, email relay and API URL (never
-secrets), generates and removes test accounts, and can reset the site. System > Environment lists every
+**Admin page.** One page, with a tab for each area, shown to the members who manage it. System Managers: **Unit**
+(name, address, type, sign-in, features), **Appearance**, **Email** (welcome emails, notifications, a test email), **Logs**,
+**Tools** (test accounts, sample content, site reset), and on the site's own unit **Environment** and **Units**. User
+Managers: **Groups & positions** (dens/patrols, positions, event positions, roles), **Ranks & awards** and **Health
+forms**. The earlier `/system` addresses redirect to it.
+
+**System Manager.** Sees the storage location, email relay and API URL (never
+secrets), generates and removes test accounts, and can reset the site. Admin > Environment lists every
 environment variable the server reads with what it does (names only, never values). From the Members list a System Manager can
 **emulate** a member: a 60-minute session as that member, shown with a banner, until "Stop emulating". Everything done
 while emulating is recorded in the audit log with the System Manager's id. Other System Managers can't be emulated,
@@ -219,24 +225,24 @@ emulation can't be chained, and the session ends if the emulator loses the role.
 member types it applies to, or deactivate/remove a System Manager; there is always at least one active System Manager.
 Upgraded installs give the role to the first account.
 
-**Appearance and features.** System > Appearance can turn **Messaging** and **Equipment** off (both on by
+**Appearance and features.** Admin > Unit can turn **Messaging**, **Equipment** and **health form uploads** off (all on by
 default): they disappear from the menu and event pages and the server refuses their endpoints; nothing is deleted.
 Messaging can also be turned off for some member types (Scouts, Unit Adults, …): packs start with it off for Scouts,
 troops with it on for everyone. "Default colors" follows the unit type: green for a troop, Cub Scout blue and gold
-for a pack, burgundy for the System Admin unit. It also sets the site title (overrides `SITE_NAME` in the UI and emails), a logo
+for a pack, burgundy for the System Admin unit. Admin > Appearance sets the site title (overrides `SITE_NAME` in the UI and emails), a logo
 (PNG, JPEG, GIF, WebP or SVG up to 1 MB; also the browser tab icon) and the colors of the header, buttons, page
 background, cards, text, links and borders. Changes preview live and warn about hard-to-read color pairs; nobody else
 sees them until saved. The settings are stored in the database and survive a site reset.
 
-**Test accounts.** The System page creates sample members addressed to the System Manager's own mailbox
+**Test accounts.** Admin > Tools creates sample members addressed to the System Manager's own mailbox
 (`name+Tag@domain`, e.g. `you+Scout1@example.org`): one per role (except System Manager), 10 scouts with 1 to 3
 guardians each (in three sample patrols, or dens for a pack), 2 External Registered Leaders and 3 External Adults
 (emergency contacts for scouts 1-9). Scouts get a primary emergency contact; leaders and scouts get unit positions
 and some awards (Arrow of Light (Youth), Order of the Arrow, Scouter's Key…). They all share one generated password, stored encrypted with the
-data-protection keys and always shown on the System page; existing test accounts are reset to it. "Remove all test
+data-protection keys and always shown on Admin > Tools; existing test accounts are reset to it. "Remove all test
 accounts" deactivates and hides them (their history stays) and frees the addresses.
 
-**Sample content.** The System page can add three message channels with members and a conversation, three upcoming events (a campout with price tiers and questions, a
+**Sample content.** Admin > Tools can add three message channels with members and a conversation, three upcoming events (a campout with price tiers and questions, a
 service project, a Court of Honor) and three posts (public, guardians-only, leaders-only) filled with lorem ipsum,
 and twelve pieces of equipment with asset tags (tents, cooking gear, water jugs, first aid, a canoe). If the sample
 campout exists, its tents, stove and chuck box are made available for it. Existing titles and asset tags are
@@ -410,7 +416,7 @@ and a list with the same name as an existing one is skipped. List item icons are
 **Drop-downs with icons.** Choices for ranks, dens/patrols, awards and question options show their icons; a
 drop-down falls back to the browser's own when none of its choices has an icon.
 
-**Ranks and awards.** Rank only applies to scouts. The Admin page's Ranks panel can **Add Cub Scout ranks** (Lion,
+**Ranks and awards.** Rank only applies to scouts. Admin > Ranks & awards can **Add Cub Scout ranks** (Lion,
 Tiger, Wolf, Bear, Webelos, Arrow of Light; for packs) or **Add Scouts BSA ranks** (Scout through Eagle; for
 troops) with their emblems from scoutshop.org, reusing ranks with the same name and keeping uploaded icons, and can
 **Remove all ranks** for the unit type (members keep the link, so re-added ranks come back for them). The
@@ -418,7 +424,7 @@ Positions panel works the same way: **Add Cub Scout positions** (Denner, Assista
 Committee…) or **Add Scouts BSA positions** (Senior Patrol Leader through Webmaster for scouts; Scoutmaster,
 Committee, Chaplain, OA Unit Adviser… for Unit Registered Leaders), and **Remove all positions**. Awards (Eagle
 Scout, Arrow of Light, Order of the Arrow, Recruiter, NYLT, OKPIK...) can be given to any member by a User Manager,
-with an optional date and note; the list of awards is kept on the Admin page, where **Add common awards** adds 50
+with an optional date and note; the list of awards is kept on Admin > Ranks & awards, where **Add common awards** adds 50
 with their emblems: 50-Miler, Historic Trails, Mile Swim, Firem'n Chit and the like, plus every square knot sold at
 scoutshop.org (Honor Medal, Silver Beaver, Silver Buffalo, Scouter's Key, Military Service, Vale La Pena…) and **Remove all awards**
 hides them (members get theirs back when they're added again). Positions and awards, with their emblems, show under the member's name on their page and on their profile card.
@@ -441,7 +447,7 @@ that earlier versions kept in the database) are moved into the unit's folder aut
 **Event attendees and positions.** Each event page lists everyone attending, grouped by den/patrol with their
 positions. Positions can only be given to attending scouts and registered leaders, and Event Managers can remove them
 from the attendee list or the RSVPs & positions page. The Events page and the dashboard show your own response and
-positions. The list of event positions is kept on the Admin page. Built-in positions can't be removed: Event Master,
+positions. The list of event positions is kept on Admin > Groups & positions. Built-in positions can't be removed: Event Master,
 Health Officer, Quartermaster, Senior Patrol Leader and Assistant Senior Patrol Leader (which also give access at the
 event), Patrol Leader, Assistant Patrol Leader and Grubmaster. Positions added there can.
 

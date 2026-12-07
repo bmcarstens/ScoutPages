@@ -6,7 +6,7 @@ using ScoutPages.Infrastructure.Data;
 namespace ScoutPages.Api.Services;
 
 /// <summary>
-/// Email + password sign-in, per unit. A unit allows it only when its System Manager turns it on (System > Sign-in); it
+/// Email + password sign-in, per unit. A unit allows it only when its System Manager turns it on (Admin > Unit > Sign-in); it
 /// starts off. The server's AUTH_ALLOW_LOCAL_LOGIN=false still turns it off everywhere. A site with no social provider
 /// configured always allows it, since otherwise nobody could sign in.
 /// </summary>

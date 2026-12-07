@@ -66,8 +66,9 @@ import { HealthAccessDialog } from './shared/health-access';
                 <a routerLink="/members" routerLinkActive="active">Members</a>
               }
               @if (auth.canEmail() || auth.isYpo()) { <a routerLink="/email" routerLinkActive="active">Email members</a> }
-              @if (auth.has(auth.roles.UserManager)) { <a routerLink="/admin" routerLinkActive="active">Admin</a> }
-              @if (auth.has(auth.roles.SystemManager)) { <a routerLink="/system" routerLinkActive="active">System</a> }
+              @if (auth.has(auth.roles.UserManager) || auth.has(auth.roles.SystemManager)) {
+                <a routerLink="/admin" routerLinkActive="active">Admin</a>
+              }
               <a routerLink="/invite" routerLinkActive="active">Invite</a>
             }
             <a routerLink="/help" routerLinkActive="active">Help</a>

@@ -1,23 +1,26 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
-import { SystemTabs } from '../shared/system-tabs';
+import { AdminTabs } from '../shared/admin-tabs';
+import { BrandingService } from '../core/branding';
 import { MarkdownEditor } from '../shared/markdown';
 import { Auth } from '../core/auth';
 import { UnitService } from '../core/unit';
 import { LookupService } from '../core/lookups';
-import { userTypeLabels } from '../core/enums';
+import { userTypeLabels, userTypeOptions } from '../core/enums';
 
-/** System Manager only: read-only server configuration, test accounts and site reset. */
+/**
+ * System Manager only, three Admin tabs: Unit (name, address, type, sign-in and features), Email (welcome emails,
+ * notifications and a test email) and Tools (test accounts, sample content and site reset).
+ */
 @Component({
-  imports: [RouterLink, FormsModule, SystemTabs, MarkdownEditor],
+  imports: [RouterLink, FormsModule, AdminTabs, MarkdownEditor],
   template: `
-  <h1>System</h1>
-  <app-system-tabs active="settings" />
-  <p class="muted small">Read-only. These come from the server's environment variables (see .env.example); secrets are never shown.</p>
+  <app-admin-tabs [active]="section()" />
   @if (err()) { <div class="error">{{ err() }}</div> }
   @if (msg()) { <div class="ok">{{ msg() }}</div> }
+  @if (section() === 'unit') {
   @if (info(); as i) {
     <div class="card">
       <h2 style="margin-top:0">Unit</h2>
@@ -40,7 +43,7 @@ import { userTypeLabels } from '../core/enums';
       }
       @if (unitForm.unitType !== i.unit.unitType) {
         <div class="warn small">Changing the type shows the other program's ranks, dens/patrols/groups and positions. Add its ranks and positions
-          from the Admin page afterwards{{ unitForm.unitType === 4 ? ' (a custom unit makes its own)' : '' }}.</div>
+          on the Groups &amp; positions and Ranks &amp; awards tabs afterwards{{ unitForm.unitType === 4 ? ' (a custom unit makes its own)' : '' }}.</div>
       }
       <button class="small" (click)="saveUnit(i)">Save unit</button>
       @if (i.unit.isSystemAdmin) { <span class="badge" style="margin-left:.5rem">System Admin unit</span> }
@@ -69,6 +72,32 @@ import { userTypeLabels } from '../core/enums';
     <button class="small" (click)="saveSignIn()" [disabled]="busy() || localLoginChoice === si.localLogin">Save sign-in</button>
   </div>
   }
+
+  <div class="card">
+    <h2 style="margin-top:0">Features</h2>
+    <label class="check"><input type="checkbox" [(ngModel)]="features.messaging">Messaging (chat channels)</label>
+    @if (features.messaging) {
+      <div style="margin:0 0 .5rem 1.6rem">
+        <span class="small muted">For</span>
+        @for (t of memberTypes; track t.value) {
+          <label class="check"><input type="checkbox" [checked]="messagingFor(t.value)" (change)="toggleMessaging(t.value)">{{ t.plural }}</label>
+        }
+        <p class="small muted" style="margin:.2rem 0 0">Members of an unchecked type don't see Messages and can't use it. Packs start with it off for Youth.</p>
+      </div>
+    }
+    <label class="check"><input type="checkbox" [(ngModel)]="features.equipment">Equipment (gear and check-out)</label>
+    <label class="check"><input type="checkbox" [(ngModel)]="features.healthUploads">Health form uploads</label>
+    @if (!features.healthUploads) {
+      <p class="small muted" style="margin:0 0 .5rem 1.6rem">Members still record which health form they completed and when, but don't upload the
+        file. Forms already uploaded stay until they're removed. The health forms themselves are on the Health forms tab.</p>
+    }
+    <p class="small muted">Turning one off hides it from the menu and event pages and stops it on the server. Nothing is deleted;
+      turning it back on brings everything back.</p>
+    <button class="small" (click)="saveFeatures()" [disabled]="busy()">Save features</button>
+  </div>
+  }
+
+  @if (section() === 'email') {
 
   @if (welcome().length) {
   <div class="card">
@@ -153,7 +182,9 @@ import { userTypeLabels } from '../core/enums';
       </div>
     </form>
   </div>
+  }
 
+  @if (section() === 'tools') {
   <div class="card">
     <h2 style="margin-top:0">Test accounts</h2>
     <p class="small">Sample members that use your email address with a tag, e.g. <code>{{ example() }}</code>, so their mail reaches your inbox:
@@ -165,7 +196,7 @@ import { userTypeLabels } from '../core/enums';
       @if (t.password) {
         <div class="ok">Password for every test account: <strong><code>{{ t.password }}</code></strong>
           <button class="small secondary" style="margin-left:.5rem" (click)="copy(t.password, 'Password')">Copy</button></div>
-        @if (!t.localLogin) { <div class="warn">Email + password sign-in is off for this unit (see Sign-in above), so test accounts can't sign in with it; use Emulate instead.</div> }
+        @if (!t.localLogin) { <div class="warn">Email + password sign-in is off for this unit (see Sign-in on the Unit tab), so test accounts can't sign in with it; use Emulate instead.</div> }
       }
       <div class="actions">
         <button (click)="generate()" [disabled]="busy()">{{ t.accounts.length ? 'Recreate missing test accounts' : 'Generate test accounts' }}</button>
@@ -223,10 +254,17 @@ import { userTypeLabels } from '../core/enums';
         </div>
       </form>
     }
-  </div>`,
+  </div>
+  }`,
 })
 export class SystemPage {
+  /** Which Admin tab (from the route): unit, email or tools. */
+  section = input<'unit' | 'email' | 'tools'>('unit');
   private api = inject(Api);
+  private brand = inject(BrandingService);
+  memberTypes = userTypeOptions;
+  /** Messaging, Equipment and health form uploads (saved on their own; see PUT /api/branding/features). */
+  features = { messaging: true, equipment: true, messagingUserTypes: 31, healthUploads: true };
   private auth = inject(Auth);
   private lookups = inject(LookupService);
   info = signal<any>(null);
@@ -260,6 +298,7 @@ export class SystemPage {
     return `${email.slice(0, at).split('+')[0]}+Youth1${email.slice(at)}`;
   });
 
+  /** Loads only what the tab shows. */
   async ngOnInit() {
     this.lookups.load();
     try {
@@ -267,12 +306,31 @@ export class SystemPage {
       this.info.set(info);
       this.unitForm = { name: info.unit.name, slug: info.unit.slug, unitType: info.unit.unitType, customDomain: info.unit.customDomain ?? '',
         city: info.unit.city ?? '', state: info.unit.state ?? '', unlisted: !!info.unit.unlisted };
-      this.resetMailForm();
-      this.tests.set(await this.api.get('/api/system/test-accounts'));
-      await this.loadNotify();
-      await this.loadSignIn();
-      this.welcome.set((await this.api.get<any[]>('/api/system/welcome')).map(welcomeForm));
+      if (this.section() === 'unit') {
+        await this.loadSignIn();
+        await this.brand.load();
+        const f = this.brand.branding().features;
+        this.features = { messaging: f?.messaging !== false, equipment: f?.equipment !== false,
+          messagingUserTypes: f?.messagingUserTypes ?? 31, healthUploads: f?.healthUploads !== false };
+      }
+      if (this.section() === 'email') {
+        this.resetMailForm();
+        await this.loadNotify();
+        this.welcome.set((await this.api.get<any[]>('/api/system/welcome')).map(welcomeForm));
+      }
+      if (this.section() === 'tools') this.tests.set(await this.api.get('/api/system/test-accounts'));
     } catch (e) { this.err.set(errorText(e)); }
+  }
+
+  messagingFor(t: number) { return (this.features.messagingUserTypes & t) !== 0; }
+  toggleMessaging(t: number) { this.features.messagingUserTypes ^= t; }
+
+  saveFeatures() {
+    this.run(async () => {
+      await this.api.put('/api/branding/features', this.features);
+      await this.brand.load();
+      return 'Features saved.';
+    });
   }
 
   saveWelcome(w: Welcome, reset = false) {
@@ -341,7 +399,7 @@ export class SystemPage {
     this.mailForm = {
       to: this.auth.me()?.email ?? '',
       subject: `Test email from ${site}`,
-      body: `Hello,\n\nThis is a test email from ${site}, sent ${now} with the Email test tool on the System page.\n\n`
+      body: `Hello,\n\nThis is a test email from ${site}, sent ${now} with the Email test tool on the Admin page.\n\n`
         + `If you're reading this, email from the site is working. No reply is needed.`,
     };
   }
@@ -453,7 +511,7 @@ export class SystemPage {
     if (this.unitForm.slug !== i.unit.slug && !confirm(`Change the unit's address to /${this.unitForm.slug}? Links to the old address stop working.`)) return;
     try {
       const u = await this.api.put<any>('/api/units/current', this.unitForm);
-      if (this.units.multi && u.slug !== i.unit.slug && this.units.pathSlug) { this.units.goTo(u.slug, '/system'); return; }
+      if (this.units.multi && u.slug !== i.unit.slug && this.units.pathSlug) { this.units.goTo(u.slug, '/admin/unit'); return; }
       if (u.unitType !== i.unit.unitType || u.name !== i.unit.name) { location.reload(); return; }
       this.unitForm.customDomain = u.customDomain ?? '';
       this.info.set({ ...i, unit: { ...i.unit, customDomain: u.customDomain } });

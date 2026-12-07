@@ -8,7 +8,7 @@ using ScoutPages.Infrastructure.Data;
 namespace ScoutPages.Api.Services;
 
 /// <summary>
-/// Reminder email (System > Email notifications): one email per person listing what's still waiting for them and their
+/// Reminder email (Admin > Email > Email notifications): one email per person listing what's still waiting for them and their
 /// Scouts: upcoming events they haven't answered, posts they must confirm and haven't, and equipment to return. Scouts'
 /// reminders go to their guardians as well (in a pack, instead) under MemberEmails' Youth Protection rules.
 /// </summary>

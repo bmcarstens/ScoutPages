@@ -7,7 +7,7 @@ namespace ScoutPages.Api.Services;
 
 /// <summary>
 /// Emails a receipt when equipment is checked out or checked in: to the borrower (and, for a Scout, their guardians,
-/// under MemberEmails' Youth Protection rules). Off with System > Email notifications > Equipment receipts.
+/// under MemberEmails' Youth Protection rules). Off with Admin > Email > Email notifications > Equipment receipts.
 /// </summary>
 public class EquipmentReceipts(AppDbContext db, Notifier notifier, MemberEmails memberEmails)
 {

@@ -817,8 +817,14 @@ check("SM uploads logo", req("POST", "/api/branding/logo", token=A, files={"file
 check("logo is kept in the storage location", any(open(f, "rb").read() == png for f in site_files()), site_files())
 b = req("GET", "/api/branding")[1]
 check("logo served publicly", b["logoUrl"] and req("GET", b["logoUrl"], raw=True) == (200, png), b)
-fb = req("GET", "/api/branding")[1]["features"]
+before = req("GET", "/api/branding")[1]
+fb = before["features"]
 check("messaging and equipment are on by default, messaging for every member type", fb == {"messaging": True, "equipment": True, "messagingUserTypes": 31, "healthUploads": True}, fb)
+check("only a System Manager saves the features", req("PUT", "/api/branding/features", {"messaging": True, "equipment": True}, S)[0] == 403)
+check("features save on their own, keeping the title and colors", req("PUT", "/api/branding/features", {"messaging": True, "equipment": True, "healthUploads": False}, A)[0] == 204
+      and (lambda b: b["features"]["healthUploads"] is False and b["siteName"] == before["siteName"] and b["colors"] == before["colors"])(req("GET", "/api/branding")[1]))
+check("...and back on", req("PUT", "/api/branding/features", {"messaging": True, "equipment": True, "healthUploads": True}, A)[0] == 204
+      and req("GET", "/api/branding")[1]["features"]["healthUploads"] is True)
 check("SM turns messaging off for scouts", req("PUT", "/api/branding", {"siteName": "Troop 42", "colors": {"button": "#123456"}, "features": {"messaging": True, "equipment": True, "messagingUserTypes": 30}}, A)[0] == 204
       and req("GET", "/api/branding")[1]["features"]["messagingUserTypes"] == 30)
 s, b = req("GET", "/api/channels", token=S)

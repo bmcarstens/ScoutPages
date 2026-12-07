@@ -4,7 +4,7 @@ namespace ScoutPages.Api.Services;
 
 /// <summary>
 /// Refuses the Messaging and Equipment endpoints (and live messaging) while a System Manager has turned the
-/// feature off on the Appearance page, and Messaging for member types it's turned off for. The web app hides them too;
+/// feature off on Admin > Unit, and Messaging for member types it's turned off for. The web app hides them too;
 /// this makes it hold for API clients.
 /// </summary>
 public partial class FeatureGate(RequestDelegate next)

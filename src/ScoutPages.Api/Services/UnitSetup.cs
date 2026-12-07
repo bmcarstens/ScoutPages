@@ -91,7 +91,7 @@ public class UnitSetup(IServiceScopeFactory scopes, OrgDirectory orgs, BrandingS
         if (isNew) await catalog.SetUpAsync(org.UnitType);
         // Health forms recorded as A/B or A/B/C before the types were configurable, and each unit's first set of types.
         await catalog.MigrateHealthFormsAsync(org.UnitType);
-        // A new pack starts in Cub Scout blue and gold, the System Admin unit in burgundy (System > Appearance changes it).
+        // A new pack starts in Cub Scout blue and gold, the System Admin unit in burgundy (Admin > Appearance changes it).
         if (isNew && BrandingStore.DefaultColors(org.UnitType, org.IsSystemAdmin) is { } colors && !await db.SiteSettings.AnyAsync(s => s.Key == BrandingStore.ColorsKey, ct))
         {
             await BrandingStore.SetAsync(db, BrandingStore.ColorsKey, System.Text.Json.JsonSerializer.Serialize(colors));

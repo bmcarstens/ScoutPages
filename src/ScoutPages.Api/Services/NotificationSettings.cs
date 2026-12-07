@@ -5,7 +5,7 @@ using ScoutPages.Infrastructure.Data;
 namespace ScoutPages.Api.Services;
 
 /// <summary>
-/// A unit's automatic email (System > Email notifications): announcements when events and posts go live, equipment
+/// A unit's automatic email (Admin > Email > Email notifications): announcements when events and posts go live, equipment
 /// receipts, and reminders every few days. Kept in SiteSettings; missing values are the defaults below.
 /// </summary>
 /// <param name="AnnounceEvents">Email members when an event goes live.</param>

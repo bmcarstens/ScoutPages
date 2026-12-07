@@ -3,17 +3,16 @@ import { Api, errorText } from '../core/api';
 import { Auth } from '../core/auth';
 import { UnitService } from '../core/unit';
 import { orgTypeLabels } from '../core/enums';
-import { SystemTabs } from '../shared/system-tabs';
+import { AdminTabs } from '../shared/admin-tabs';
 
 /**
  * System Admin unit (multi-unit deployments): every other unit with its System Managers. Emulating one opens their
  * unit as them for up to 60 minutes; it's recorded in both units' audit logs and they're emailed.
  */
 @Component({
-  imports: [SystemTabs],
+  imports: [AdminTabs],
   template: `
-  <h1>Units</h1>
-  <app-system-tabs active="units" />
+  <app-admin-tabs active="units" />
   @if (err()) { <div class="error">{{ err() }}</div> }
   <p class="muted small">Every unit on the site and its System Managers. To help a unit, sign in as one of its System Managers: it lasts up to
     60 minutes, is recorded in both units' audit logs, and they get an email saying who and when.</p>
