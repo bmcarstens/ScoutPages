@@ -89,7 +89,7 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         });
     }
 
-    private static List<Setting> StorageInfo(StorageSettings s, bool encrypted)
+    internal static List<Setting> StorageInfo(StorageSettings s, bool encrypted)
     {
         var list = s.Provider.Trim().ToLowerInvariant() switch
         {
@@ -141,7 +141,7 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         catch { return "Service account"; }
     }
 
-    private static List<Setting> EmailInfo(EmailSettings e)
+    internal static List<Setting> EmailInfo(EmailSettings e)
     {
         var list = e.Provider.Trim().ToLowerInvariant() switch
         {

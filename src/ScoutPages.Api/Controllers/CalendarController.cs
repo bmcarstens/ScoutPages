@@ -17,44 +17,58 @@ namespace ScoutPages.Api.Controllers;
 /// deactivated gets only public events there. Each unit also has a public feed of its public events.
 /// </summary>
 [Route("api/calendar")]
-public class CalendarController(AppDbContext db, AppSettings settings, OrgDirectory orgs, BrandingStore branding, Audit audit) : ApiControllerBase
+public class CalendarController(AppDbContext db, AppSettings settings, OrgDirectory orgs, BrandingStore branding, Audit audit, AccessService access) : ApiControllerBase
 {
     /// <summary>Events in a feed: everything from 90 days ago on.</summary>
     private static readonly TimeSpan History = TimeSpan.FromDays(90);
 
     private static string NewToken() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-    /// <summary>Signed in: your private feed's token (made the first time it's asked for).</summary>
-    [Authorize, HttpGet("token")]
-    public async Task<IActionResult> Token()
+    /// <summary>The member whose feed is asked for: yourself, or (userId) a youth member you're a guardian of. Null when not allowed.</summary>
+    private async Task<User?> FeedOwnerAsync(int? userId)
     {
-        if (!Me.IsApproved) return Forbidden();
-        var me = await db.Users.FirstAsync(u => u.Id == Me.Id);
-        if (me.CalendarToken == null)
-        {
-            me.CalendarToken = NewToken();
-            await db.SaveChangesAsync();
-        }
-        return Ok(new { token = me.CalendarToken, unit = Tenant.Require.Slug });
+        if (!Me.IsApproved) return null;
+        var id = userId ?? Me.Id;
+        if (id != Me.Id && !await access.IsGuardianOfAsync(Me.Id, id)) return null;
+        return await db.Users.FirstOrDefaultAsync(u => u.Id == id && u.IsActive && !u.IsDeleted);
     }
 
-    /// <summary>Signed in: a new token for your private feed; calendars using the old address stop updating.</summary>
-    [Authorize, HttpPost("token/reset")]
-    public async Task<IActionResult> ResetToken()
+    /// <summary>
+    /// Signed in: your private feed's token (made the first time it's asked for). With userId, the feed of a youth member
+    /// you're a guardian of.
+    /// </summary>
+    [Authorize, HttpGet("token")]
+    public async Task<IActionResult> Token([FromQuery] int? userId = null)
     {
-        if (!Me.IsApproved) return Forbidden();
-        var me = await db.Users.FirstAsync(u => u.Id == Me.Id);
-        me.CalendarToken = NewToken();
+        if (await FeedOwnerAsync(userId) is not { } owner) return Forbidden();
+        if (owner.CalendarToken == null)
+        {
+            owner.CalendarToken = NewToken();
+            await db.SaveChangesAsync();
+        }
+        return Ok(new { token = owner.CalendarToken, unit = Tenant.Require.Slug, owner.DisplayName });
+    }
+
+    /// <summary>
+    /// Signed in: a new token for your private feed (or, with userId, your youth member's); calendars using the old address
+    /// stop updating.
+    /// </summary>
+    [Authorize, HttpPost("token/reset")]
+    public async Task<IActionResult> ResetToken([FromQuery] int? userId = null)
+    {
+        if (await FeedOwnerAsync(userId) is not { } owner) return Forbidden();
+        owner.CalendarToken = NewToken();
         await db.SaveChangesAsync();
-        await audit.LogAsync("CalendarFeedReset", "User", me.Id);
-        return Ok(new { token = me.CalendarToken });
+        await audit.LogAsync("CalendarFeedReset", "User", owner.Id, owner.Id == Me.Id ? null : $"by guardian {Me.Id}");
+        return Ok(new { token = owner.CalendarToken });
     }
 
     /// <summary>
     /// Public (the token is the key): a member's own feed, named for them. The events that apply to them and the youth
     /// members they're a guardian of (asking for their member types, or that one of them responded to or holds a position
-    /// at), with the family's responses and positions in each event's description; published and past their show-on
-    /// date, from 90 days ago on. A member who's deactivated, removed or not yet approved gets only the public events.
+    /// at); published and past their show-on date, from 90 days ago on. Each title starts with the member's own response
+    /// ([Yes], [No], [Want to], [Interested], or [No response] when the event asks for their member type), and the
+    /// description lists the response of everyone in the family the event is for, and their event positions. A member who's deactivated, removed or not yet approved gets only the public events.
     /// </summary>
     [HttpGet("feed/{token}.ics")]
     public async Task<IActionResult> Feed(string token)
@@ -84,23 +98,30 @@ public class CalendarController(AppDbContext db, AppSettings settings, OrgDirect
             .OrderBy(e => e.StartDateTime).Take(1000)
             .Select(e => new
             {
-                e.Id, e.Title, e.Location, e.Description, e.StartDateTime, e.EndDateTime, e.CreatedAt, e.UpdatedAt,
+                e.Id, e.Title, e.Location, e.Description, e.StartDateTime, e.EndDateTime, e.CreatedAt, e.UpdatedAt, rsvpUserTypes = e.RsvpUserTypes,
                 rsvps = e.Rsvps.Where(r => r.IsCurrent && family.Contains(r.UserId)).Select(r => new { r.UserId, r.Status, r.UpdatedAt, r.CreatedAt }).ToList(),
             }).ToListAsync();
         var ids = events.Select(e => e.Id).ToList();
         var positions = await db.EventAssignments.AsNoTracking().Where(a => ids.Contains(a.EventId) && family.Contains(a.UserId))
             .Select(a => new { a.EventId, a.UserId, a.PositionType.Title }).ToListAsync();
 
-        string Who(int id) => id == user.Id ? "You" : people.FirstOrDefault(p => p.Id == id)?.DisplayName ?? "";
+        // Names, not "You": a guardian may subscribe to their youth member's feed too.
+        string Who(int id) => people.FirstOrDefault(p => p.Id == id)?.DisplayName ?? "";
+        bool AsksFor(UserType eventTypes, UserType t) => eventTypes == UserType.None || (eventTypes & t) != 0;
         var items = events.Select(e =>
         {
-            // Your family's part in it: responses and event positions.
-            var lines = e.rsvps.Select(r => $"{Who(r.UserId)}: {RsvpLabel(r.Status)}")
+            // Everyone in the family the event is for (or who answered anyway), the owner first, with their response.
+            var lines = people.OrderBy(p => p.Id != user.Id).ThenBy(p => p.DisplayName)
+                .Where(p => AsksFor(e.rsvpUserTypes, p.UserType) || e.rsvps.Any(r => r.UserId == p.Id))
+                .Select(p => e.rsvps.FirstOrDefault(r => r.UserId == p.Id) is { } r
+                    ? $"{p.DisplayName}: {RsvpLabel(r.Status)}" : $"{p.DisplayName}: No response")
                 .Concat(positions.Where(p => p.EventId == e.Id).Select(p => $"{Who(p.UserId)}: {p.Title}")).ToList();
-            var notGoing = e.rsvps.Count > 0 && e.rsvps.All(r => r.Status == RsvpStatus.No);
+            // The owner's own response starts the title.
+            var own = e.rsvps.FirstOrDefault(r => r.UserId == user.Id);
+            var prefix = own != null ? $"[{RsvpLabel(own.Status)}] " : AsksFor(e.rsvpUserTypes, user.UserType) ? "[No response] " : "";
             var changed = e.rsvps.Select(r => r.UpdatedAt ?? r.CreatedAt).Append(e.UpdatedAt ?? e.CreatedAt).Max();
-            return new CalendarEvent(e.Id, notGoing ? $"{e.Title} (not going)" : e.Title, e.Location, e.Description, e.StartDateTime, e.EndDateTime,
-                changed, lines.Count > 0 ? string.Join("\n", lines) : null);
+            return new CalendarEvent(e.Id, prefix + e.Title, e.Location, e.Description, e.StartDateTime, e.EndDateTime,
+                changed, lines.Count > 0 ? "RSVPs:\n" + string.Join("\n", lines) : null);
         }).ToList();
         return Calendar(org, $"{unitName}: {user.DisplayName}", items);
     }

@@ -1,9 +1,11 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using ScoutPages.Api.Services;
 using ScoutPages.Core.Entities;
 using ScoutPages.Core.Enums;
+using ScoutPages.Core.Interfaces;
 using ScoutPages.Core.Models;
 using ScoutPages.Infrastructure.Data;
 
@@ -37,6 +39,43 @@ public class UnitsController(AppDbContext db, AppSettings settings, OrgDirectory
         // The site's own address, for leaving a unit's custom domain (the list of units is there).
         siteUrl = settings.PublicUrl,
     });
+
+    /// <summary>
+    /// Public, only while the site isn't set up (no member account in any unit yet; 404 after): how the server is
+    /// deployed, so whoever is setting it up can check it before creating the first account. The deployment mode, the
+    /// site's address (PUBLIC_URL) and API address, the database type, the sign-in methods, the email relay and the
+    /// document storage with its encryption. No secrets, connection strings or account names.
+    /// </summary>
+    [HttpGet("setup")]
+    public async Task<IActionResult> Setup([FromServices] IAuthenticationSchemeProvider schemes, [FromServices] IDocumentStorage storage)
+    {
+        if (await db.Users.IgnoreQueryFilters().AnyAsync()) return NotFound();
+        var social = (await schemes.GetAllSchemesAsync()).Select(s => s.Name).Where(LocalLogin.SocialProviders.Contains).ToList();
+        var signIn = new List<SystemController.Setting>
+        {
+            new("Email + password", settings.Auth.AllowLocalLogin
+                ? social.Count == 0 ? "On (no social sign-in is set up, so it stays on)" : "Allowed (each unit's System Manager turns it on or off)"
+                : "Off (AUTH_ALLOW_LOCAL_LOGIN=false)"),
+        };
+        foreach (var p in LocalLogin.SocialProviders)
+            signIn.Add(new(p, social.Contains(p) ? "On" : "Not set up"));
+        signIn.Add(new("Two-step verification", "Authenticator app or emailed code, for email + password sign-in"));
+        // Account names (SMTP user, cloud credentials) stay on the server's Environment page.
+        static List<SystemController.Setting> Public(List<SystemController.Setting> list) =>
+            list.Where(s => s.Label is not ("Sign-in" or "Credentials")).ToList();
+        return Ok(new
+        {
+            mode = settings.MultiUnit ? "multi" : "single",
+            publicUrl = settings.PublicUrl,
+            apiUrl = $"{Request.Scheme}://{Request.Host}{Request.PathBase}/api",
+            database = DatabaseSetup.Normalize(settings.Database.Provider),
+            signIn,
+            email = Public(SystemController.EmailInfo(settings.Email)),
+            storage = Public(SystemController.StorageInfo(settings.Storage, storage.EncryptionEnabled)),
+            // Single-unit: the unit made at startup from SITE_NAME and UNIT_TYPE.
+            unit = settings.MultiUnit ? null : orgs.All.FirstOrDefault() is { } o ? Dto(o) : null,
+        });
+    }
 
     /// <summary>
     /// Public: every unit on the site, for the units page (multi-unit deployments), with its title, logo and header

@@ -54,7 +54,15 @@ check("lookups limited to the unit type (troop by default)", lk["unitType"] == 1
 check("award catalog is seeded", {"Eagle Scout", "Arrow of Light", "Order of the Arrow", "Recruiter"} <= {a["title"] for a in lk["awards"]})
 check("swim classifications aren't unit-specific", [x["title"] for x in lk["swimClassifications"]] == ["Non-Swimmer", "Beginner", "Swimmer"], lk["swimClassifications"])
 star = next(r for r in troop if r["title"] == "Star"); tender = next(r for r in troop if r["title"] == "Tenderfoot")
+s, setup = req("GET", "/api/units/setup")
+check("before the first account, anyone sees how the site is deployed", s == 200 and setup["mode"] == "single" and setup["database"] == "sqlite"
+      and setup["publicUrl"] and setup["apiUrl"].endswith("/api") and setup["unit"]["unitType"] == 1
+      and any(x["label"] == "Email + password" for x in setup["signIn"]) and any(x["label"] == "Provider" for x in setup["email"])
+      and {"label": "Encryption at rest", "value": "AES-256-GCM"} in setup["storage"], setup)
+check("...without secrets or account names", os.environ.get("STORAGE_ENCRYPTION_KEY", "IE1+py4G") not in json.dumps(setup)
+      and not any(x["label"] in ("Sign-in", "Credentials") for x in setup["email"] + setup["storage"]), setup)
 A = reg("a@x.org", "Leader A", 4)
+check("...and not once the first account exists", req("GET", "/api/units/setup")[0] == 404)
 Bt = reg("b@x.org", "Leader B", 4)
 C = reg("c@x.org", "MBC C", 8)
 S = reg("s@x.org", "Scout S", 1, "2012-05-01", tender["id"])
@@ -915,7 +923,7 @@ s, b = req("POST", "/api/events", {**ev, "title": "Hidden draft trip", "question
 s, ics = req("GET", f"/api/calendar/feed/{cal_token}.ics", raw=True)
 ics_t = ics.decode("utf-8") if isinstance(ics, bytes) else ""
 check("the feed opens without signing in, as iCalendar", s == 200 and ics_t.startswith("BEGIN:VCALENDAR\r\n") and ics_t.endswith("END:VCALENDAR\r\n")
-      and "BEGIN:VEVENT" in ics_t and "SUMMARY:Campout" in ics_t, ics_t[:300])
+      and "BEGIN:VEVENT" in ics_t and re.search(r"SUMMARY:\[[^\]]+\] Campout", ics_t), ics_t[:300])
 check("...with the member's events but not drafts", "Hidden draft trip" not in ics_t)
 check("...and lines folded to 75 octets", all(len(l.encode()) <= 75 for l in ics_t.split("\r\n")))
 check("a wrong feed address finds nothing", req("GET", "/api/calendar/feed/not-a-real-token.ics", raw=True)[0] == 404)
@@ -931,6 +939,31 @@ s, gics = req("GET", f"/api/calendar/feed/{g_token}.ics", raw=True)
 gics_t = gics.decode("utf-8") if isinstance(gics, bytes) else ""
 check("a guardian's feed is named for them and shows their youth member's response",
       s == 200 and "X-WR-CALNAME:" in gics_t and "Guardian G" in gics_t and "Scout S:" in gics_t.replace("\r\n ", ""), gics_t[:600])
+def vevent(cal, title):
+    """The unfolded VEVENT whose summary ends with this title (after any [RSVP] prefix)."""
+    flat = cal.replace("\r\n ", "")
+    return next((v for v in flat.split("BEGIN:VEVENT")[1:] if re.search(r"SUMMARY:(\[[^\]]+\] )?" + re.escape(title) + "\r\n", v)), "")
+RSVP_PREFIX = r"\[(Yes|No|Want to|Interested|No response)\] "
+gcamp = vevent(gics_t, "Campout")
+check("a guardian's event lists their youth member's response",
+      "RSVPs:" in gcamp and re.search(r"Scout S: (Yes|No|Want to|Interested|No response)", gcamp), gcamp[:600])
+check("...with no response prefix of their own when the event doesn't ask for them",
+      "SUMMARY:Campout\r\n" in gcamp and "Guardian G: " not in gcamp, gcamp[:400])
+s, b = req("GET", f"/api/calendar/token?userId={ids['S']}", token=G)
+s_token = b.get("token", "") if isinstance(b, dict) else ""
+check("a guardian gets their youth member's calendar address", s == 200 and len(s_token) >= 40 and s_token not in (g_token, new_token), b)
+check("...the youth member's own one", req("GET", "/api/calendar/token", token=S)[1]["token"] == s_token)
+cal_other = (req("GET", f"/api/calendar/token?userId={ids['S']}", token=D)[0], req("GET", f"/api/calendar/token?userId={ids['D']}", token=G)[0])
+check("...but not someone else's", cal_other == (403, 403), cal_other)
+s, sics = req("GET", f"/api/calendar/feed/{s_token}.ics", raw=True)
+sics_t = sics.decode("utf-8") if isinstance(sics, bytes) else ""
+check("the youth member's feed is theirs, starting each event with their RSVP", s == 200 and "Scout S" in sics_t
+      and re.search("SUMMARY:" + RSVP_PREFIX + "Campout", vevent(sics_t, "Campout")), sics_t[:500])
+s, b = req("POST", f"/api/calendar/token/reset?userId={ids['S']}", token=G)
+check("a guardian can give their youth member's calendar a new address", s == 200 and b["token"] != s_token
+      and req("GET", f"/api/calendar/feed/{s_token}.ics", raw=True)[0] == 404)
+cal_other = req("POST", f"/api/calendar/token/reset?userId={ids['S']}", token=D)
+check("...but not someone else's", cal_other[0] == 403, cal_other)
 check("a deactivated member's feed has only public events", req("PUT", f"/api/users/{ids['D']}/active", {"isActive": False}, A)[0] in (200, 204)
       and (lambda r: r[0] == 200 and b"SUMMARY:Campout" not in r[1] and b"(public)" in r[1])(req("GET", f"/api/calendar/feed/{new_token}.ics", raw=True)))
 req("PUT", f"/api/users/{ids['D']}/active", {"isActive": True}, A)

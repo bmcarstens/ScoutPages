@@ -180,12 +180,17 @@ until the event's RSVP date, unless the organizers lock RSVPs.`,
   {
     slug: 'calendar-feed', topic: 'Events', title: 'Adding events to your calendar',
     summary: 'Subscribe to the unit calendar in Google, Outlook or Apple Calendar.',
-    body: () => `
+    body: r => `
 On **[Events](/events)**, choose **Add to my calendar**. Use the Google Calendar or Outlook buttons, or copy the address
 into any calendar app that can subscribe to an internet calendar.
 
-The feed lists the events you can see and updates on its own. The address is private to you: if you shared it by
-mistake, choose **Get a new address** and the old one stops working.`,
+The feed lists the events for you${r.guardian ? ` and your ${r.words.youths}` : ''} and updates on its own. Each event's title starts
+with your RSVP, like **[Yes]** or **[No response]**, and its details list ${r.guardian ? `your own and each ${r.words.youth}'s response` : 'your response'}.
+${r.guardian ? `
+Below yours, each of your ${r.words.youths} has a calendar of their own, starting each event with their RSVP: subscribe to it on
+their phone, or on yours to keep their events separate.
+` : ''}
+The address is private: if one was shared by mistake, choose **Get a new address** under it and the old one stops working.`,
   },
   {
     slug: 'check-in', topic: 'Events', title: 'Checking in at an event',

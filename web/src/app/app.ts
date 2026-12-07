@@ -8,10 +8,11 @@ import { BrandingService } from './core/branding';
 import { UnitService } from './core/unit';
 import { CONTACT_EMAIL, SUPPORT_URL } from './core/site-info';
 import { HealthAccessDialog } from './shared/health-access';
+import { DeploymentInfo } from './shared/deployment-info';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, NgTemplateOutlet, HealthAccessDialog],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, NgTemplateOutlet, HealthAccessDialog, DeploymentInfo],
   template: `
   <!-- The unit's pages (posts published at /pages/...): a drop-down in the menu, when there are any. -->
   <ng-template #pagesMenu>
@@ -98,7 +99,7 @@ import { HealthAccessDialog } from './shared/health-access';
       <button class="small" (click)="auth.stopEmulating()">Stop emulating</button>
     </div>
   }
-  <main><router-outlet /></main>
+  <main><app-deployment-info /><router-outlet /></main>
   <app-health-access />
   <footer #footer class="site-footer no-print">
     <p>ScoutPages is free to use and free to modify. Neither it nor anything made from it may be used commercially
