@@ -73,11 +73,15 @@ When sending directly (no relay host), also:
 
 ## 3. Check it
 
+- **System → Email test** sends one right away and shows the error if it fails.
 - Send yourself an invitation from the site (**Invite**). If it doesn't arrive, look at the relay's log
   (`docker compose logs mail`, or TrueNAS: **Apps → scoutpages → Workloads → mail → logs**). Each message's
   delivery status is there.
 - Open the received email's headers (Gmail: **⋮ → Show original**). `DKIM: PASS` with `d=example.org`, `SPF: PASS`
   and `DMARC: PASS` mean it's set up. Tools like mail-tester.com score a test message.
+- `Client host rejected: Access denied` in the relay's log: the app connected from an address the relay doesn't
+  trust, usually IPv6 (TrueNAS app networks have it). The compose files set `POSTFIX_mynetworks` to every private
+  IPv4 and IPv6 range; keep that line when you copy the relay's settings.
 
 ## Notes
 

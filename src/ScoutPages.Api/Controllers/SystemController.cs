@@ -85,6 +85,7 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
             multiUnit = settings.MultiUnit,
             unitUrl = OrgDirectory.Link(settings, Tenant.Require, "/"),
             slugUrl = settings.PublicUrl.TrimEnd('/') + (settings.MultiUnit ? "/" + Tenant.Require.Slug : ""),
+            emailFrom = EmailFrom(),
         });
     }
 
@@ -191,7 +192,7 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         if (subject.Length > 200 || body.Length > 5000) return Problem400("Keep the subject under 200 characters and the message under 5,000.");
 
         var (fromAddress, fromName) = notifier.UnitSender();
-        var from = $"{fromName ?? settings.Email.FromName} <{fromAddress ?? settings.Email.FromAddress}>";
+        var from = EmailFrom();
         var provider = settings.Email.Provider.Trim().ToLowerInvariant();
         var html = $"<p>{System.Net.WebUtility.HtmlEncode(body).Replace("\n", "<br>")}</p>";
         try
@@ -201,10 +202,18 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         catch (Exception ex)
         {
             log.LogWarning(ex, "Test email to {To} failed", parsed.Address);
-            return StatusCode(StatusCodes.Status502BadGateway, new { error = $"Sending failed: {ex.Message}", from, provider });
+            // 422, not 502: reverse proxies (Cloudflare, nginx) replace a 502 with their own "Bad Gateway" page, hiding the reason.
+            return UnprocessableEntity(new { error = $"Sending failed: {ex.Message}", from, provider });
         }
         await audit.LogAsync("TestEmailSent", detail: $"to={parsed.Address}");
         return Ok(new { sent = provider is "smtp" or "sendgrid" or "mailgun", from, to = parsed.Address, provider });
+    }
+
+    /// <summary>The sender this unit's email uses: "Troop 12 &lt;troop-12.noreply@example.org&gt;".</summary>
+    private string EmailFrom()
+    {
+        var (address, name) = notifier.UnitSender();
+        return $"{name ?? settings.Email.FromName} <{address ?? settings.Email.FromAddress}>";
     }
 
     // ───────────── Emulation ─────────────

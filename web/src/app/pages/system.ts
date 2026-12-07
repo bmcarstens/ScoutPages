@@ -52,6 +52,10 @@ import { userTypeLabels } from '../core/enums';
       spam too). {{ canSendAnywhere() ? '' : 'It can only go to your own address.' }}</p>
     <form (ngSubmit)="sendTestEmail()">
       <div class="row">
+        <label style="flex:2">From <input name="from" [value]="info()?.emailFrom ?? ''" readonly disabled
+          title="Every email from this unit uses this sender. It comes from the unit's name and address and EMAIL_FROM."></label>
+      </div>
+      <div class="row">
         <label>To <input type="email" name="to" [(ngModel)]="mailForm.to" [disabled]="!canSendAnywhere()" required></label>
         <label style="flex:2">Subject <input name="subject" [(ngModel)]="mailForm.subject" maxlength="200"></label>
       </div>

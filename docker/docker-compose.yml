@@ -45,6 +45,8 @@ services:
       POSTFIX_myhostname: ${MAIL_HOSTNAME:-mail.example.org}
       DKIM_AUTOGENERATE: "true"
       DKIM_SELECTOR: ${MAIL_DKIM_SELECTOR:-mail}
+      # who may send through the relay: private IPv4 and IPv6 (TrueNAS app networks use IPv6). Safe because the port isn't published: only containers on this network can connect.
+      POSTFIX_mynetworks: "127.0.0.0/8 [::1]/128 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 [fc00::]/7"
       RELAYHOST: ${MAIL_RELAYHOST:-}
       RELAYHOST_USERNAME: ${MAIL_RELAYHOST_USERNAME:-}
       RELAYHOST_PASSWORD: ${MAIL_RELAYHOST_PASSWORD:-}
