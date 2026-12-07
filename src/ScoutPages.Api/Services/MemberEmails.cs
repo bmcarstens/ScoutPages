@@ -1,0 +1,51 @@
+using Microsoft.EntityFrameworkCore;
+using ScoutPages.Core.Entities;
+using ScoutPages.Core.Enums;
+using ScoutPages.Infrastructure.Data;
+
+namespace ScoutPages.Api.Services;
+
+/// <summary>One address an email goes to, and the person's name.</summary>
+public record Addressee(string Email, string Name);
+
+/// <summary>
+/// Who actually gets email meant for members, under Youth Protection: a Scout's confirmed guardians are always copied,
+/// and in a pack a Cub Scout isn't emailed at all (their parents and guardians are). Used by every email to members.
+/// </summary>
+public class MemberEmails(AppDbContext db, TenantContext tenant)
+{
+    /// <summary>A member to send to.</summary>
+    public record Member(int Id, string? Email, string DisplayName, UserType UserType);
+
+    private bool Pack => tenant.Org?.UnitType == OrgType.Pack;
+
+    /// <summary>For each member, the addresses that get their email: their own (except Cub Scouts) and, for Scouts, their guardians'.</summary>
+    public async Task<Dictionary<int, List<Addressee>>> ByMemberAsync(IReadOnlyCollection<Member> members, CancellationToken ct = default)
+    {
+        var scoutIds = members.Where(m => m.UserType == UserType.Scout).Select(m => m.Id).ToList();
+        var guardians = scoutIds.Count == 0 ? [] : await db.UserRelationships.AsNoTracking()
+            .Where(r => r.Type == RelationshipType.Guardian && scoutIds.Contains(r.UserId)
+                        && r.RelatedUser.IsActive && !r.RelatedUser.IsDeleted && r.RelatedUser.ApprovedAt != null && r.RelatedUser.Email != null)
+            .Select(r => new { r.UserId, Email = r.RelatedUser.Email!, r.RelatedUser.DisplayName }).ToListAsync(ct);
+        var byScout = guardians.ToLookup(g => g.UserId);
+        var pack = Pack;
+        var result = new Dictionary<int, List<Addressee>>();
+        foreach (var m in members)
+        {
+            var list = new List<Addressee>();
+            if (!(pack && m.UserType == UserType.Scout) && !string.IsNullOrWhiteSpace(m.Email)) list.Add(new(m.Email.Trim(), m.DisplayName));
+            if (m.UserType == UserType.Scout) list.AddRange(byScout[m.Id].Select(g => new Addressee(g.Email.Trim(), g.DisplayName)));
+            result[m.Id] = list.DistinctBy(a => a.Email, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        return result;
+    }
+
+    /// <summary>Everyone who gets an email sent to these members, once each.</summary>
+    public async Task<List<Addressee>> ForAsync(IReadOnlyCollection<Member> members, CancellationToken ct = default) =>
+        (await ByMemberAsync(members, ct)).Values.SelectMany(a => a).DistinctBy(a => a.Email, StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>The members in a query (approved and active only).</summary>
+    public static Task<List<Member>> MembersAsync(IQueryable<User> users, CancellationToken ct = default) =>
+        users.Where(u => u.IsActive && u.ApprovedAt != null)
+            .Select(u => new Member(u.Id, u.Email, u.DisplayName, u.UserType)).ToListAsync(ct);
+}

@@ -20,7 +20,7 @@ public class Post : BaseEntity
     public DateTime? ShowOn { get; set; }
     /// <summary>Hidden from members and the public after this (null: never).</summary>
     public DateTime? HideAfter { get; set; }
-    /// <summary>The audience email waits for ShowOn (sent by ScheduledPosts).</summary>
+    /// <summary>The audience email waits for ShowOn (sent by ScheduledAnnouncements).</summary>
     public bool NotifyPending { get; set; }
     /// <summary>One of the attached images, shown as a header (wide) or beside the text (tall). See FocusImage.</summary>
     public int? FocusDocumentId { get; set; }

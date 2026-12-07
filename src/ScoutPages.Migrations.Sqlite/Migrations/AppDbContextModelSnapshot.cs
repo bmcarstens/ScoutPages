@@ -672,6 +672,9 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                     b.Property<int?>("MinRankId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("NotifyPending")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("OrganizationId")
                         .HasColumnType("INTEGER");
 

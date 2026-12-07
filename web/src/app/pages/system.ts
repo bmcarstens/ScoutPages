@@ -46,6 +46,43 @@ import { userTypeLabels } from '../core/enums';
     </div>
   }
 
+  @if (notify(); as n) {
+  <div class="card">
+    <h2 style="margin-top:0">Email notifications</h2>
+    <p class="small">Automatic email to members, in the unit's email template. Scouts' parents and guardians are always copied, and in a pack
+      Cub Scouts' email goes to their parents instead.</p>
+    <h3>When something goes live</h3>
+    <label class="check"><input type="checkbox" [(ngModel)]="n.announceEvents">Email all members about a new event when it's published (or on its "show on" date)</label>
+    <label class="check"><input type="checkbox" [(ngModel)]="n.announcePosts">Email a new post's audience when it's published (or on its "show on" date)</label>
+    <p class="small muted" style="margin:.2rem 0 0 1.6rem">Pages are only emailed when their author ticks "Email the audience". Posts that must be read are always emailed.</p>
+    <label class="check"><input type="checkbox" [(ngModel)]="n.equipmentReceipts">Email a receipt when equipment is checked out and checked in</label>
+
+    <h3>Reminders</h3>
+    <div class="row" style="align-items:flex-end">
+      <label style="flex:0 0 12rem">Send every (days, 0 = off)
+        <input type="number" min="0" [max]="notifyMax()" [(ngModel)]="n.reminderDays"></label>
+      <label>Unit time zone
+        <select [(ngModel)]="n.timeZone">
+          <option [ngValue]="null">UTC (not set)</option>
+          @for (z of zones; track z) { <option [ngValue]="z">{{ z }}</option> }
+        </select></label>
+    </div>
+    <div [style.opacity]="n.reminderDays > 0 ? 1 : .5">
+      <label class="check"><input type="checkbox" [(ngModel)]="n.remindEvents" [disabled]="!(n.reminderDays > 0)">Upcoming events the member hasn't RSVP'd to</label>
+      <label class="check"><input type="checkbox" [(ngModel)]="n.remindPosts" [disabled]="!(n.reminderDays > 0)">Posts they must read and haven't confirmed (for 60 days after the post goes live)</label>
+      <label class="check"><input type="checkbox" [(ngModel)]="n.remindEquipment" [disabled]="!(n.reminderDays > 0)">Equipment to return (event gear after the event ends; other gear after it's been out a reminder period)</label>
+    </div>
+    <p class="small muted">Each person gets one email listing everything waiting for them and their Scouts, sent after 8 AM in the unit's time zone.
+      Event times in all email use this time zone.
+      @if (notifyInfo()?.lastReminderRun; as last) { Last sent {{ fmt(last) }}. }
+      @if (notifyInfo()?.nextReminderRun; as next) { Next: about {{ fmt(next) }}. }</p>
+    <div class="actions">
+      <button (click)="saveNotify()" [disabled]="busy()">Save notifications</button>
+      <button class="secondary" (click)="sendRemindersNow()" [disabled]="busy()" title="Send the reminder email now; the next one follows after the interval">Send reminders now</button>
+    </div>
+  </div>
+  }
+
   <div class="card">
     <h2 style="margin-top:0">Email test</h2>
     <p class="small">Sends one email right away from this unit's sender, so you can check that mail is set up and arrives (look in
@@ -152,6 +189,12 @@ export class SystemPage {
   removeMembers = false; password = '';
   types = userTypeLabels;
   mailForm = { to: '', subject: '', body: '' };
+  /** Email notifications (announcements, receipts, reminders). */
+  notify = signal<any>(null);
+  notifyInfo = signal<any>(null);
+  notifyMax = computed(() => this.notifyInfo()?.maxReminderDays ?? 60);
+  /** Time zones this browser knows (IANA names, as the server uses). */
+  readonly zones: string[] = (Intl as any).supportedValuesOf?.('timeZone') ?? [Intl.DateTimeFormat().resolvedOptions().timeZone];
   /** The site operator can test any address; other units' System Managers only their own. */
   canSendAnywhere = computed(() => { const i = this.info(); return !!i && (!i.multiUnit || i.unit.isSystemAdmin); });
   unitWord = () => this.lookups.groupWord().toLowerCase();
@@ -169,7 +212,35 @@ export class SystemPage {
         city: info.unit.city ?? '', state: info.unit.state ?? '', unlisted: !!info.unit.unlisted };
       this.resetMailForm();
       this.tests.set(await this.api.get('/api/system/test-accounts'));
+      await this.loadNotify();
     } catch (e) { this.err.set(errorText(e)); }
+  }
+
+  async loadNotify() {
+    const r = await this.api.get<any>('/api/system/notifications');
+    this.notifyInfo.set(r);
+    // Not set yet: suggest this browser's time zone (saved with the next "Save notifications").
+    this.notify.set({ ...r.settings, timeZone: r.settings.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone });
+  }
+
+  fmt(iso: string) { return new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
+
+  saveNotify() {
+    this.run(async () => {
+      const n = this.notify();
+      await this.api.put('/api/system/notifications', { ...n, reminderDays: Math.max(0, Math.floor(+n.reminderDays || 0)) });
+      await this.loadNotify();
+      return 'Email notifications saved.';
+    });
+  }
+
+  sendRemindersNow() {
+    if (!confirm('Send the reminder email to everyone with something waiting, now?')) return;
+    this.run(async () => {
+      const r = await this.api.post<{ sent: number }>('/api/system/notifications/send-reminders');
+      await this.loadNotify();
+      return r.sent ? `Sent ${r.sent} reminder email${r.sent === 1 ? '' : 's'}.` : 'Nothing is waiting, so no reminders were needed.';
+    });
   }
 
   resetMailForm() {

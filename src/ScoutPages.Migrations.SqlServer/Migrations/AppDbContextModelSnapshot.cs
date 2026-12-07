@@ -703,6 +703,9 @@ namespace ScoutPages.Migrations.SqlServer.Migrations
                     b.Property<int?>("MinRankId")
                         .HasColumnType("int");
 
+                    b.Property<bool>("NotifyPending")
+                        .HasColumnType("bit");
+
                     b.Property<int>("OrganizationId")
                         .HasColumnType("int");
 

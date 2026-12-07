@@ -145,7 +145,8 @@ builder.Services.AddScoped<IEmailSender>(sp => settings.Email.Provider.Trim().To
 });
 builder.Services.AddSingleton<EmailQueue>();
 builder.Services.AddHostedService<EmailWorker>();
-builder.Services.AddHostedService<ScheduledPosts>();
+builder.Services.AddHostedService<ScheduledAnnouncements>();
+builder.Services.AddHostedService<ReminderService>();
 
 // ─── App services ───────────────────────────────────────────────────────────
 builder.Services.AddHttpContextAccessor();
@@ -161,6 +162,10 @@ builder.Services.AddScoped<AccessService>();
 builder.Services.AddScoped<Audit>();
 builder.Services.AddScoped<Notifier>();
 builder.Services.AddSingleton<EmailTemplates>();
+builder.Services.AddScoped<MemberEmails>();
+builder.Services.AddScoped<Announcements>();
+builder.Services.AddScoped<Reminders>();
+builder.Services.AddScoped<EquipmentReceipts>();
 builder.Services.AddSingleton<BrandingStore>();
 builder.Services.AddScoped<SiteAssets>();
 builder.Services.AddScoped<ListImport>();

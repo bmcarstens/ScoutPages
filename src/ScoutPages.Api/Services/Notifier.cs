@@ -6,8 +6,10 @@ namespace ScoutPages.Api.Services;
 public class Notifier(EmailQueue queue, AppSettings settings, BrandingStore branding, TenantContext tenant, EmailTemplates templates)
 {
     /// <param name="markdown">bodyText is Markdown (the Email members page); otherwise plain text.</param>
+    /// <param name="actionLabel">The link button's text (default "Open in {unit}").</param>
     /// <returns>The email queued, or null when there was nobody to send to.</returns>
-    public EmailMessage? Send(IEnumerable<string?> to, string subject, string bodyText, string? linkPath = null, bool markdown = false)
+    public EmailMessage? Send(IEnumerable<string?> to, string subject, string bodyText, string? linkPath = null, bool markdown = false,
+        string? actionLabel = null)
     {
         var recipients = to.Where(e => !string.IsNullOrWhiteSpace(e)).Select(e => e!).Distinct().ToList();
         if (recipients.Count == 0) return null;
@@ -16,7 +18,7 @@ public class Notifier(EmailQueue queue, AppSettings settings, BrandingStore bran
         var unitName = branding.For(tenant.OrganizationId).SiteName;
         // The unit's header (logo, name) and footer (Youth Protection for packs and troops), in its theme: EmailTemplates/.
         var (html, text) = templates.Render(tenant.Org, subject,
-            markdown ? templates.Markdown(tenant.Org, bodyText) : EmailTemplates.TextToHtml(bodyText), bodyText, link);
+            markdown ? templates.Markdown(tenant.Org, bodyText) : EmailTemplates.TextToHtml(bodyText), bodyText, link, actionLabel);
         // A unit's mail comes from <slug>.<EMAIL_FROM local part>@<EMAIL_FROM domain> (troop-12.noreply@example.org),
         // under the unit's display name.
         var (fromAddress, fromName) = UnitSender();

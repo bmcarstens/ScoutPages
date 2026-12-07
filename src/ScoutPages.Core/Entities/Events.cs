@@ -23,6 +23,8 @@ public class Event : BaseEntity
     public DateTime? PublishedAt { get; set; }
     /// <summary>A published event stays hidden from members and the public until then (null: as soon as it's published).</summary>
     public DateTime? ShowOn { get; set; }
+    /// <summary>The members' email waits for ShowOn (sent by ScheduledAnnouncements).</summary>
+    public bool NotifyPending { get; set; }
     /// <summary>Attendance is taken (by Event Managers and the Event Master; see EventAttendance).</summary>
     public bool AttendanceEnabled { get; set; }
     /// <summary>Members can also check themselves in, from 2 hours before it starts until 6 hours after it ends.</summary>

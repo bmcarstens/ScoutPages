@@ -114,7 +114,7 @@ guardian links. The rules themselves are described in the README ("How the rules
 | `/api/lookups` | Ranks, dens/patrols, positions, event positions, swim levels, roles and the award catalog (public); event positions; ranks and positions (`DELETE /ranks`, `POST /ranks/defaults?set=cub\|scouts`, same for `/positions`) and awards (`DELETE /awards`, `POST /awards/defaults`) for User Managers |
 | `/api/public` | Public events and posts (no sign-in) |
 | `/api/branding` | Site title, colors, logo, and the Messaging/Equipment switches (`features`, with `messagingUserTypes`: the member-type flags that can use Messaging) |
-| `/api/system` | System Manager tools: unit settings, a test email (`POST /test-email`; other units only to their own address), emulation, test accounts, sample content, site reset. Server setup (`/server`: API, database, storage, email relay) and environment variables (`/environment`, names only) are for the System Admin unit (or a single-unit site's unit) |
+| `/api/system` | System Manager tools: unit settings, a test email (`POST /test-email`; other units only to their own address), email notifications (`GET/PUT /notifications`: announcements when events and posts go live, equipment receipts, reminders every N days; `POST /notifications/send-reminders` sends them now), emulation, test accounts, sample content, site reset. Server setup (`/server`: API, database, storage, email relay) and environment variables (`/environment`, names only) are for the System Admin unit (or a single-unit site's unit) |
 | `/healthz` | Health check |
 
 ## Real-time messages (SignalR)

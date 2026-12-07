@@ -10,7 +10,7 @@ using ScoutPages.Infrastructure.Data;
 namespace ScoutPages.Api.Controllers;
 
 [Authorize, Route("api/posts")]
-public partial class PostsController(AppDbContext db, AccessService access, Notifier notifier, Audit audit) : ApiControllerBase
+public partial class PostsController(AppDbContext db, AccessService access, Announcements announce, Audit audit) : ApiControllerBase
 {
     private IQueryable<Post> Visible()
     {
@@ -217,8 +217,8 @@ public partial class PostsController(AppDbContext db, AccessService access, Noti
         await db.SaveChangesAsync();
         await SetDocuments(post.Id, req.DocumentIds, post.IsPublic);
         if (req.Questions != null) await SetQuestionsAsync(post.Id, req.Questions);
-        // Emails go out when the post is first published (now, or later from a draft), or on its show-on date.
-        if (post.IsPublished && (req.Notify || req.ReadRsvpRequired)) await NotifyOrWaitAsync(post);
+        // The audience's email goes out when the post is first published (now, or later from a draft), or on its show-on date.
+        if (post.IsPublished) { await announce.PostPublishedAsync(post, req.Notify); await db.SaveChangesAsync(); }
         return Ok(new { post.Id });
     }
 
@@ -244,20 +244,8 @@ public partial class PostsController(AppDbContext db, AccessService access, Noti
         await db.SaveChangesAsync();
         await SetDocuments(id, req.DocumentIds, post.IsPublic);
         if (req.Questions != null) await SetQuestionsAsync(id, req.Questions);
-        if (firstPublish && (req.Notify || req.ReadRsvpRequired)) await NotifyOrWaitAsync(post);
+        if (firstPublish) { await announce.PostPublishedAsync(post, req.Notify); await db.SaveChangesAsync(); }
         return NoContent();
-    }
-
-    /// <summary>Emails the audience now, or (show-on date still ahead) marks it for ScheduledPosts to send then.</summary>
-    private async Task NotifyOrWaitAsync(Post post)
-    {
-        if (post.ShowOn > DateTime.UtcNow)
-        {
-            post.NotifyPending = true;
-            await db.SaveChangesAsync();
-            return;
-        }
-        await ScheduledPosts.NotifyAudienceAsync(db, notifier, post);
     }
 
     /// <summary>

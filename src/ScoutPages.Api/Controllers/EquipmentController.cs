@@ -9,7 +9,7 @@ using ScoutPages.Infrastructure.Data;
 namespace ScoutPages.Api.Controllers;
 
 [Authorize, Route("api/equipment")]
-public class EquipmentController(AppDbContext db, AccessService access) : ApiControllerBase
+public class EquipmentController(AppDbContext db, AccessService access, EquipmentReceipts receipts) : ApiControllerBase
 {
     private bool IsQm => Me.Has(SystemRoles.Quartermaster);
 
@@ -111,6 +111,7 @@ public class EquipmentController(AppDbContext db, AccessService access) : ApiCon
         };
         db.EquipmentCheckouts.Add(c);
         await db.SaveChangesAsync();
+        await receipts.CheckedOutAsync(c.Id);
         return Ok(new { c.Id });
     }
 
@@ -131,6 +132,7 @@ public class EquipmentController(AppDbContext db, AccessService access) : ApiCon
         c.Equipment.Condition = req.Condition;
         if (!string.IsNullOrWhiteSpace(req.Location)) c.Equipment.Location = req.Location;
         await db.SaveChangesAsync();
+        await receipts.CheckedInAsync(c.Id);
         return NoContent();
     }
 

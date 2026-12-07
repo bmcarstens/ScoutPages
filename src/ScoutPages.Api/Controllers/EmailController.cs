@@ -14,7 +14,7 @@ namespace ScoutPages.Api.Controllers;
 /// Every email sent is kept (SentEmail): its sender and the unit's Youth Protection Officers can read it.
 /// </summary>
 [Authorize, Route("api/email")]
-public class EmailController(AppDbContext db, Notifier notifier, EmailTemplates templates, Audit audit) : ApiControllerBase
+public class EmailController(AppDbContext db, Notifier notifier, EmailTemplates templates, MemberEmails memberEmails, Audit audit) : ApiControllerBase
 {
     public const int MaxSubject = 200, MaxBody = 20000;
 
@@ -137,7 +137,7 @@ public class EmailController(AppDbContext db, Notifier notifier, EmailTemplates 
     /// </summary>
     private async Task<Recipients> RecipientsAsync(EmailRequest req)
     {
-        var q = db.Users.AsNoTracking().Where(u => u.IsActive && u.ApprovedAt != null);
+        var q = db.Users.AsNoTracking();
         string description;
         switch (req.Target?.Trim().ToLowerInvariant())
         {
@@ -160,22 +160,17 @@ public class EmailController(AppDbContext db, Notifier notifier, EmailTemplates 
                 return Fail("Choose who to send to.");
         }
 
-        var members = await q.Select(u => new { u.Id, u.Email, u.UserType, u.DisplayName }).ToListAsync();
-        var scoutIds = members.Where(m => m.UserType == UserType.Scout).Select(m => m.Id).ToList();
-        var guardians = scoutIds.Count == 0 ? [] : await db.UserRelationships.AsNoTracking()
-            .Where(r => r.Type == RelationshipType.Guardian && scoutIds.Contains(r.UserId)
-                        && r.RelatedUser.IsActive && !r.RelatedUser.IsDeleted && r.RelatedUser.ApprovedAt != null && r.RelatedUser.Email != null)
-            .Select(r => new { Email = r.RelatedUser.Email!, r.RelatedUser.DisplayName }).Distinct().ToListAsync();
-        var pack = Tenant.Org?.UnitType == OrgType.Pack;
-        var people = members.Where(m => !(pack && m.UserType == UserType.Scout)).Select(m => (m.Email, m.DisplayName))
-            .Concat(guardians.Select(g => ((string?)g.Email, g.DisplayName)))
-            .Concat(req.CopyMe && Me.User is { } me ? [(me.Email, me.DisplayName)] : [])
-            .Where(p => !string.IsNullOrWhiteSpace(p.Item1)).Select(p => (Email: p.Item1!.Trim(), Name: p.Item2))
-            .ToList();
+        // Youth Protection rules (guardians copied; in a pack, instead of the Cub Scout): see MemberEmails.
+        var members = await MemberEmails.MembersAsync(q);
+        var people = await memberEmails.ForAsync(members);
+        var own = members.Where(m => !string.IsNullOrWhiteSpace(m.Email)).Select(m => m.Email!.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var guardians = people.Count(p => !own.Contains(p.Email));
+        if (req.CopyMe && Me.User is { Email: { Length: > 0 } myEmail } me) people.Add(new(myEmail.Trim(), me.DisplayName));
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in people) names.TryAdd(p.Email, p.Name);
         var emails = people.Select(p => p.Email).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        return new(emails, names, members.Count, guardians.Count, pack ? scoutIds.Count : 0, description);
+        var youthLeftOut = Tenant.Org?.UnitType == OrgType.Pack ? members.Count(m => m.UserType == UserType.Scout) : 0;
+        return new(emails, names, members.Count, guardians, youthLeftOut, description);
     }
 
     private static Recipients Fail(string error) => new([], [], 0, 0, 0, "", error);

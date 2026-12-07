@@ -36,7 +36,10 @@ import { toIso, toLocal } from '../core/schedule';
     <p class="small muted" style="margin-top:-.4rem">Once published, it's hidden from members and visitors before "show on" and after "hide after";
       Content Writers still see it, marked. The audience email waits for "show on".</p>
     <label class="check"><input type="checkbox" name="rr" [(ngModel)]="m.readRsvpRequired">Members must confirm they've read it</label>
-    @if (!m.publishedAt) { <label class="check"><input type="checkbox" name="n" [(ngModel)]="m.notify">Email the audience when it's published</label> }
+    @if (!m.publishedAt) {
+      @if (m.isPage) { <label class="check"><input type="checkbox" name="n" [(ngModel)]="m.notify">Email the audience when it's published</label> }
+      @else { <p class="small muted">Its audience is emailed when it's published (or on "show on"), unless a System Manager has turned post emails off.</p> }
+    }
     @if (ready()) {
       <app-question-editor [questions]="m.questions" intro="Optional. Members answer on the post; answering confirms they've read it (instead of the &quot;I have read this&quot; button)." />
     }

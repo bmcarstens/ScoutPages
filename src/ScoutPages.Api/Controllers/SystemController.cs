@@ -168,6 +168,52 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         return list;
     }
 
+    // ───────────── Email notifications ─────────────
+
+    /// <summary>System Manager: automatic email (announcements, equipment receipts, reminders) and when reminders last went out.</summary>
+    [HttpGet("notifications")]
+    public async Task<IActionResult> GetNotifications()
+    {
+        if (!IsSm) return Forbidden();
+        var s = await NotificationSettings.LoadAsync(db);
+        var last = await NotificationSettings.LastReminderRunAsync(db);
+        DateTime? next = null;
+        if (s.ReminderDays > 0 && (s.RemindEvents || s.RemindPosts || s.RemindEquipment))
+        {
+            // The first time at or after both the interval and 8 AM in the unit's time zone.
+            var due = last?.AddDays(s.ReminderDays).AddHours(-2) ?? DateTime.UtcNow;
+            var local = TimeZoneInfo.ConvertTimeFromUtc(due, s.Zone);
+            if (local.Hour < ReminderService.SendFromHour) local = local.Date.AddHours(ReminderService.SendFromHour);
+            next = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), s.Zone);
+        }
+        return Ok(new { settings = s, lastReminderRun = last, nextReminderRun = next, maxReminderDays = NotificationSettings.MaxReminderDays });
+    }
+
+    /// <summary>System Manager: changes the unit's automatic email.</summary>
+    [HttpPut("notifications")]
+    public async Task<IActionResult> SaveNotifications([FromBody] NotificationSettings req)
+    {
+        if (!IsSm) return Forbidden();
+        if (req.ReminderDays < 0 || req.ReminderDays > NotificationSettings.MaxReminderDays)
+            return Problem400($"Reminders can be every 1 to {NotificationSettings.MaxReminderDays} days (0 turns them off).");
+        if (!string.IsNullOrWhiteSpace(req.TimeZone) && !TimeZoneInfo.TryFindSystemTimeZoneById(req.TimeZone.Trim(), out _))
+            return Problem400($"Unknown time zone: {req.TimeZone}.");
+        await req.StoreAsync(db);
+        await db.SaveChangesAsync();
+        await audit.LogAsync("NotificationSettingsChanged", detail: System.Text.Json.JsonSerializer.Serialize(req));
+        return NoContent();
+    }
+
+    /// <summary>System Manager: sends the reminder email now (and starts the interval again from now).</summary>
+    [HttpPost("notifications/send-reminders")]
+    public async Task<IActionResult> SendRemindersNow([FromServices] Reminders reminders, CancellationToken ct)
+    {
+        if (!IsSm) return Forbidden();
+        var sent = await reminders.RunAsync(ct);
+        await audit.LogAsync("RemindersSent", detail: $"emails={sent}");
+        return Ok(new { sent });
+    }
+
     // ───────────── Email test ─────────────
 
     public record TestEmailRequest(string? To, string? Subject, string? Body);

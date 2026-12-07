@@ -14,7 +14,7 @@ using static ScoutPages.Api.Services.EventLogic;
 namespace ScoutPages.Api.Controllers;
 
 [Authorize, Route("api/events")]
-public class EventsController(AppDbContext db, AccessService access, IDocumentStorage storage, Audit audit, Notifier notifier,
+public class EventsController(AppDbContext db, AccessService access, IDocumentStorage storage, Audit audit, Notifier notifier, Announcements announce,
     AppSettings settings, BrandingStore branding) : ApiControllerBase
 {
     private bool IsManager => Me.Has(SystemRoles.EventManager);
@@ -235,6 +235,8 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         db.Events.Add(ev);
         await db.SaveChangesAsync();
         await SyncChildren(ev, req);
+        // Members are emailed when it's first published: now, or on its show-on date.
+        if (ev.IsPublished) { await announce.EventPublishedAsync(ev); await db.SaveChangesAsync(); }
         return Ok(new { ev.Id });
     }
 
@@ -245,10 +247,12 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         if (!IsManager) return Forbidden();
         var ev = await LoadEvent(id);
         if (ev == null) return NotFound();
+        var firstPublish = ev.PublishedAt == null && req.IsPublished;
         var err = Apply(ev, req) ?? await FocusImage.ValidateAsync(db, req.FocusDocumentId, req.DocumentIds);
         if (err != null) return Problem400(err);
         await db.SaveChangesAsync();
         await SyncChildren(ev, req);
+        if (firstPublish) { await announce.EventPublishedAsync(ev); await db.SaveChangesAsync(); }
         return NoContent();
     }
 

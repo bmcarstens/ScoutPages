@@ -703,6 +703,9 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.Property<int?>("MinRankId")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("NotifyPending")
+                        .HasColumnType("boolean");
+
                     b.Property<int>("OrganizationId")
                         .HasColumnType("integer");
 

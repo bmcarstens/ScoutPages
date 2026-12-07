@@ -674,6 +674,9 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.Property<int?>("MinRankId")
                         .HasColumnType("int");
 
+                    b.Property<bool>("NotifyPending")
+                        .HasColumnType("tinyint(1)");
+
                     b.Property<int>("OrganizationId")
                         .HasColumnType("int");
 

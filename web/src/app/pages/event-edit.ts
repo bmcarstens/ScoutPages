@@ -90,7 +90,8 @@ import { toIso, toLocal } from '../core/schedule';
       <button type="button" [disabled]="busy()" (click)="saveAs(true)">Publish</button>
       <button type="submit" class="secondary" [disabled]="busy()">Save draft</button>
     }
-    @if (!m.isPublished) { <p class="small muted">Drafts are only visible to Event Managers and Content Writers.</p> }
+    @if (!m.isPublished) { <p class="small muted">Drafts are only visible to Event Managers and Content Writers. Members are emailed about the event
+      when it's first published (or on "show on"), unless a System Manager has turned event emails off.</p> }
 
     <a [routerLink]="id() ? ['/events', id()] : ['/events']" style="margin-left:1rem">Cancel</a>
     @if (id()) { <button type="button" class="danger" style="float:right" (click)="remove()">Delete event</button> }
