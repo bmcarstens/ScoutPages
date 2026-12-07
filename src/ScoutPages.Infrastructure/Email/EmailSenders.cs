@@ -36,8 +36,9 @@ public class SmtpEmailSender(EmailSettings s) : IEmailSender
         var (fromAddress, fromName) = Sender.Of(m, s);
         var msg = new MimeMessage();
         msg.From.Add(new MailboxAddress(fromName, fromAddress));
-        // Send to the sender and BCC recipients so member addresses aren't exposed to each other.
-        msg.To.Add(new MailboxAddress(fromName, fromAddress));
+        // Recipients are BCC so member addresses aren't exposed to each other. The To header is an empty group, which is
+        // never a recipient: addressing the sender instead made the relay deliver (or refuse) a copy to noreply.
+        msg.To.Add(new GroupAddress("undisclosed-recipients"));
         foreach (var to in m.To) msg.Bcc.Add(MailboxAddress.Parse(to));
         msg.Subject = m.Subject;
         msg.Body = new BodyBuilder { HtmlBody = m.HtmlBody, TextBody = m.TextBody }.ToMessageBody();
