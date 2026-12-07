@@ -1,4 +1,5 @@
 import { Component, inject, input, signal } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
@@ -8,7 +9,7 @@ import { Auth } from '../core/auth';
 const icons: Record<string, string> = { Microsoft: '🟦', Google: '🟥', Facebook: '🔵' };
 
 @Component({
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, NgTemplateOutlet],
   template: `
   <div class="card" style="max-width:420px;margin:2rem auto">
     <h1>Sign in</h1>
@@ -54,13 +55,23 @@ const icons: Record<string, string> = { Microsoft: '🟦', Google: '🟥', Faceb
       <a class="btn secondary" style="width:100%;justify-content:center;margin-bottom:.5rem" [href]="units.externalLoginUrl(p)">{{ icon(p) }} Continue with {{ p }}</a>
     }
     @if (providers().local) {
-      @if (providers().external.length) { <p class="muted small" style="text-align:center">or</p> }
-      <form (ngSubmit)="login()">
-        <label>Email <input name="email" type="email" [(ngModel)]="email" required autocomplete="username"></label>
-        <label>Password <input name="password" type="password" [(ngModel)]="password" required autocomplete="current-password"></label>
-        <button type="submit" [disabled]="busy()">Sign in</button>
-      </form>
-      <p class="small" style="margin-bottom:0"><a routerLink="/forgot-password">Forgot password?</a></p>
+      <ng-template #localForm>
+        <form (ngSubmit)="login()">
+          <label>Email <input name="email" type="email" [(ngModel)]="email" required autocomplete="username"></label>
+          <label>Password <input name="password" type="password" [(ngModel)]="password" required autocomplete="current-password"></label>
+          <button type="submit" [disabled]="busy()">Sign in</button>
+        </form>
+        <p class="small" style="margin-bottom:0"><a routerLink="/forgot-password">Forgot password?</a></p>
+      </ng-template>
+      <!-- With Google, Microsoft or Facebook available, email and password is folded away (most members use those). -->
+      @if (providers().external.length) {
+        <details class="local-login" style="margin-top:.75rem">
+          <summary class="small">Sign in with email and password</summary>
+          <div style="margin-top:.5rem"><ng-container *ngTemplateOutlet="localForm" /></div>
+        </details>
+      } @else {
+        <ng-container *ngTemplateOutlet="localForm" />
+      }
       <p class="small">New here? <a routerLink="/register">Create an account</a></p>
     }
     @if (unreachable()) {

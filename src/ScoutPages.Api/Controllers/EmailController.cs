@@ -26,9 +26,8 @@ public class EmailController(AppDbContext db, Notifier notifier, EmailTemplates 
     /// <param name="CopyMe">Also send to the sender.</param>
     public record EmailRequest(string? Subject, string? Body, string? Target, int? GroupId, int UserTypes, bool CopyMe = true);
 
-    /// <summary>Registered leaders, User Managers and System Managers can email members.</summary>
-    private bool CanSend => Me.IsApproved && ((Me.Type & (UserType.RegisteredLeader | UserType.ExternalRegisteredLeader)) != 0
-                                              || Me.Has(SystemRoles.UserManager) || Me.Has(SystemRoles.SystemManager));
+    /// <summary>User Managers, Content Writers and Event Managers can email members.</summary>
+    private bool CanSend => Me.IsApproved && (Me.Has(SystemRoles.UserManager) || Me.Has(SystemRoles.ContentWriter) || Me.Has(SystemRoles.EventManager));
 
     /// <summary>Youth Protection Officers read every member's sent email.</summary>
     private bool IsYpo => Me.IsApproved && Me.Has(SystemRoles.YouthProtectionOfficer);
@@ -87,7 +86,8 @@ public class EmailController(AppDbContext db, Notifier notifier, EmailTemplates 
     public async Task<IActionResult> SentList([FromQuery] bool all = false, [FromQuery] string? q = null, [FromQuery] int skip = 0, [FromQuery] int take = 50)
     {
         if (all && !IsYpo) return Forbidden("Only Youth Protection Officers can see everyone's email.");
-        if (!all && !CanSend && !IsYpo) return Forbidden();
+        // Your own sent email stays readable after you lose the roles that let you send it.
+        if (!all && !Me.IsApproved) return Forbidden();
         var rows = db.SentEmails.AsNoTracking();
         if (!all) { var me = Me.Id; rows = rows.Where(m => m.SenderUserId == me); }
         if (!string.IsNullOrWhiteSpace(q))

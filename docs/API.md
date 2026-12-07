@@ -65,6 +65,26 @@ they can use `/api/auth/*`, `/api/public/*`, `/api/branding`, `GET /api/lookups`
 profile (`GET /api/users/{me}`, `PUT /api/users/{me}/profile`). Invitations from a User Manager or System Manager
 approve the account on sign-up.
 
+### Invitations
+
+- Any approved member can invite people with `POST /api/invitations` (`{ email, displayName, message }`). Members who
+  aren't managers can have at most 20 open invitations.
+- `GET /api/invitations` lists a member's own invitations. User Managers, System Managers and Youth Protection Officers
+  see everyone's.
+- Each row has `canManage`. Only the inviter or a manager can resend (`POST /api/invitations/{id}/resend`) or revoke
+  (`DELETE /api/invitations/{id}`). Youth Protection Officers can only look.
+
+**Inviting from a CSV file.** User Managers and System Managers can send `POST /api/invitations/import?send=false|true`
+as multipart form data, with `file` (CSV, up to 1 MB and 500 people) and an optional `message` that goes in every email.
+
+- **Columns:** `email` and `name`. A header row is optional; without one, the first column is the email and the second is
+  the name. With one, `First Name` and `Last Name` columns are joined into the name.
+- **`send=false`** only checks the file. Each row comes back as `invite` or `skip`, with a reason.
+- **`send=true`** sends the invitations.
+- **Skipped rows:** invalid addresses, repeats within the file, people who already have an account, and people who
+  already have an open invitation.
+- **Response:** `{ rows: [{ line, email, name, status, reason }], toInvite, sent, skipped }`.
+
 ## Permissions
 
 Every rule is enforced on the server for the signed-in member; the web app only hides what you can't use. The
@@ -109,12 +129,13 @@ guardian links. The rules themselves are described in the README ("How the rules
 | `/api/channels` | Message channels, members, messages, unread counts, favorites |
 | `/api/equipment` | Equipment, check-out and check-in |
 | `/api/invitations` | Invitations by email |
-| `/api/email` | Email members (registered leaders, User and System Managers): the whole unit, a patrol or den, or member types, in the unit's email template. `preview` returns the recipient count and the rendered email; `send` queues it. Scouts' guardians are always copied; in a pack, Cub Scouts' email goes to their parents. Every email is kept: `sent` lists your own (`all=true`: everyone's, Youth Protection Officers), `sent/{id}` shows one as it went out with every recipient |
+| `/api/email` | Email members (User Managers, Content Writers and Event Managers): the whole unit, a patrol or den, or member types, in the unit's email template. `preview` returns the recipient count and the rendered email; `send` queues it. Scouts' guardians are always copied; in a pack, Cub Scouts' email goes to their parents. Every email is kept: `sent` lists your own (`all=true`: everyone's, Youth Protection Officers), `sent/{id}` shows one as it went out with every recipient |
 | `/api/lists` | Managed lists for event and post questions (Event Managers): items, CSV upload (`/{id}/csv`), item icons |
 | `/api/lookups` | Ranks, dens/patrols, positions, event positions, swim levels, roles and the award catalog (public); event positions; ranks and positions (`DELETE /ranks`, `POST /ranks/defaults?set=cub\|scouts`, same for `/positions`) and awards (`DELETE /awards`, `POST /awards/defaults`) for User Managers |
 | `/api/public` | Public events and posts (no sign-in) |
 | `/api/branding` | Site title, colors, logo, and the Messaging/Equipment switches (`features`, with `messagingUserTypes`: the member-type flags that can use Messaging) |
-| `/api/system` | System Manager tools: unit settings, a test email (`POST /test-email`; other units only to their own address), email + password sign-in for the unit (`GET/PUT /sign-in`), welcome emails per member type (`GET/PUT /welcome`, `POST /welcome/test`), email notifications (`GET/PUT /notifications`: announcements when events and posts go live, equipment receipts, reminders every N days; `POST /notifications/send-reminders` sends them now), emulation, test accounts, sample content, site reset. Server setup (`/server`: API, database, storage, email relay) and environment variables (`/environment`, names only) are for the System Admin unit (or a single-unit site's unit) |
+| `/api/audit` | System Managers: the audit log. `GET` (filters `q`, `action`, `userId`, `from`, `to`; `skip`/`take` up to 200) lists entries newest first with the total, `GET /filters` the actions logged, `GET /csv` downloads what matches (up to 100,000 rows; the download is logged). A unit's System Managers see their unit; in a multi-unit deployment the System Admin unit's see every unit (`unitId` narrows to one, and rows carry the unit) |
+| `/api/system` | System Manager tools: unit settings, a test email (`POST /test-email`; other units only to their own address), email + password sign-in for the unit (`GET/PUT /sign-in`), welcome emails per member type (`GET/PUT /welcome`, `POST /welcome/test`; until a unit writes its own, a default for its unit type is sent and `isDefault` is true; `reset: true` goes back to it), email notifications (`GET/PUT /notifications`: announcements when events and posts go live, equipment receipts, reminders every N days; `POST /notifications/send-reminders` sends them now), emulation, test accounts, sample content, site reset. Server setup (`/server`: API, database, storage, email relay) and environment variables (`/environment`, names only) are for the System Admin unit (or a single-unit site's unit) |
 | `/healthz` | Health check |
 
 ## Real-time messages (SignalR)

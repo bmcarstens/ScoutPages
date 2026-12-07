@@ -1,0 +1,520 @@
+import { Roles, UserType } from '../core/enums';
+
+/** The words that change with the unit's program, so articles read right for a pack, a troop or another group. */
+export interface HelpWords {
+  /** Cub Scout / Scout / youth member, and plurals. */
+  youth: string; youths: string;
+  /** den / patrol / group. */
+  group: string; groups: string;
+  /** Cubmaster / Scoutmaster / unit leader. */
+  topLeader: string;
+  pack: boolean;
+}
+
+export const helpWords = (unitType: number | undefined): HelpWords =>
+  unitType === 2 ? { youth: 'Cub Scout', youths: 'Cub Scouts', group: 'den', groups: 'dens', topLeader: 'Cubmaster', pack: true }
+  : unitType === 1 ? { youth: 'Scout', youths: 'Scouts', group: 'patrol', groups: 'patrols', topLeader: 'Scoutmaster', pack: false }
+  : { youth: 'youth member', youths: 'youth members', group: 'group', groups: 'groups', topLeader: 'unit leader', pack: false };
+
+/** Who's reading: an article is shown when every condition it sets matches. */
+export interface HelpReader {
+  userType: number;
+  roles: string[];
+  /** Has scouts linked to them as a guardian. */
+  guardian: boolean;
+  messaging: boolean;
+  equipment: boolean;
+  /** Has accounts in other units (Switch unit). */
+  otherUnits: boolean;
+  unitType: number | undefined;
+  words: HelpWords;
+}
+
+export interface HelpArticle {
+  slug: string;
+  title: string;
+  summary: string;
+  topic: HelpTopic;
+  /** Member types it's for (flags); left out = everyone. */
+  types?: number;
+  /** Shown to members with any of these roles (in addition to `types`, when both are set: either one is enough). */
+  roles?: string[];
+  /** Also shown to guardians of a youth member (when `types` doesn't already match). */
+  guardians?: boolean;
+  /** Only when the unit uses this feature (and, for messaging, for this member type). */
+  feature?: 'messaging' | 'equipment' | 'otherUnits';
+  /** Unit types it applies to (OrgType numbers); left out = every unit. */
+  units?: number[];
+  body: (r: HelpReader) => string;
+}
+
+export type HelpTopic = 'Getting started' | 'Events' | 'Posts and documents' | 'Messages and email' | 'Your family'
+  | 'Equipment' | 'Leaders' | 'Event Manager' | 'Content Writer' | 'Quartermaster' | 'Health Officer' | 'User Manager'
+  | 'Youth Protection Officer' | 'System Manager';
+
+export const helpTopics: HelpTopic[] = ['Getting started', 'Events', 'Posts and documents', 'Messages and email', 'Your family',
+  'Equipment', 'Leaders', 'Event Manager', 'Content Writer', 'Quartermaster', 'Health Officer', 'User Manager',
+  'Youth Protection Officer', 'System Manager'];
+
+const Adults = UserType.UnitAdult | UserType.RegisteredLeader | UserType.ExternalRegisteredLeader | UserType.ExternalAdult;
+const Leaders = UserType.RegisteredLeader | UserType.ExternalRegisteredLeader;
+const isYouth = (r: HelpReader) => r.userType === UserType.Scout;
+
+/** Whether the reader should see the article. */
+export function helpFor(a: HelpArticle, r: HelpReader): boolean {
+  if (a.units && !a.units.includes(r.unitType ?? 0)) return false;
+  if (a.feature === 'messaging' && !r.messaging) return false;
+  if (a.feature === 'equipment' && !r.equipment) return false;
+  if (a.feature === 'otherUnits' && !r.otherUnits) return false;
+  if (!a.types && !a.roles && !a.guardians) return true;
+  return (!!a.types && (a.types & r.userType) !== 0)
+    || (!!a.roles && a.roles.some(x => r.roles.includes(x)))
+    || (!!a.guardians && r.guardian);
+}
+
+export const helpArticles: HelpArticle[] = [
+  // ───────────── Getting started ─────────────
+  {
+    slug: 'finding-your-way', topic: 'Getting started', title: 'Finding your way around',
+    summary: 'What is in the menu and where to find your own settings.',
+    body: r => `
+The menu at the top of every page takes you to the main parts of the site:
+
+- **[Events](/events)**: meetings, outings and everything else coming up. RSVP here.
+- **[Posts](/posts)**: news, announcements, permission requests and surveys.
+${r.messaging ? '- **[Messages](/channels)**: chat channels with your ' + r.words.group + ' and leaders.\n' : ''}- **[Documents](/documents)**: forms and flyers you can download.
+${r.equipment ? '- **[Equipment](/equipment)**: the unit\'s gear and anything checked out to you.\n' : ''}
+Choose **your name** at the top right for your own things: **Profile**, **Invite**, this **Help**, and
+anything your roles let you manage.
+
+## Waiting for approval?
+
+New accounts can sign in straight away, but until a leader approves the account you only see public content and your
+own profile. You get an email when you're approved. People invited by a User Manager are approved as soon as they sign up.`,
+  },
+  {
+    slug: 'your-profile', topic: 'Getting started', title: 'Updating your profile',
+    summary: 'Your photo, contact details, allergies and how you sign in.',
+    body: r => `
+Open **[Profile](/profile)** from the menu under your name.
+
+- **Details**: your name, phone, address and (optionally) your Scouting America member ID.
+- **Photo**: shown on your profile card, in messages and on event attendee lists.
+- **Allergies**: shown to leaders${isYouth(r) ? ' and your parents and guardians' : ''} and on event rosters so they can plan meals and activities.
+- **Signing in**: connect a Google, Microsoft or Facebook account, change your password, or turn on two-step
+  verification for extra security.
+
+Other members only see your **profile card**: your name, photo, rank and positions. Contact details stay with leaders.`,
+  },
+  {
+    slug: 'email-preferences', topic: 'Getting started', title: 'Choosing which emails you get',
+    summary: 'Turn automatic emails about events, posts or equipment on or off.',
+    body: () => `
+On **[Profile](/profile)**, the **Email notifications** card lets you choose which automatic emails you get:
+
+- **Events**: when a new event you can attend is published, and reminders to RSVP.
+- **Posts**: when a new post is shared with you, and reminders to read posts that need confirming.
+- **Equipment**: receipts when gear is checked out to you or returned, and reminders to bring it back.
+
+Messages that leaders send you, invitations, and account emails (like password resets and approval) always arrive.`,
+  },
+  {
+    slug: 'invite-someone', topic: 'Getting started', title: 'Inviting someone to join',
+    summary: 'Send a sign-up link to a new family member, leader or friend.',
+    types: Adults,
+    body: () => `
+Choose **[Invite](/invite)** under your name, enter their email address (and their name if you like), add a personal
+note and choose **Send invitation**.
+
+- The link only works for that email address and expires after 14 days. You can **Resend** (a fresh link) or
+  **Revoke** it from the list below the form.
+- You can also copy the link and send it yourself.
+- Once they sign up, a User Manager approves the account (unless a User Manager sent the invitation).`,
+  },
+  {
+    slug: 'switch-units', topic: 'Getting started', title: 'Switching between units',
+    summary: 'Move between units where you have an account.',
+    feature: 'otherUnits',
+    body: () => `
+If you belong to more than one unit and sign in to each with the same Google, Microsoft or Facebook account, your other
+units are listed under your name in the menu. Choose one to switch to it; you're signed in there straight away.
+
+Each unit keeps its own profile, roles and settings for you, so update them in each unit.`,
+  },
+  {
+    slug: 'staying-safe', topic: 'Getting started', title: 'Staying safe online',
+    summary: 'How the site protects you, and who to tell if something is wrong.',
+    types: UserType.Scout,
+    body: r => `
+${r.words.pack ? 'Cub Scouts' : 'Youth members'} are protected by the same Youth Protection rules online as at meetings:
+
+- Every message channel with youth includes at least **two registered leaders**, so nobody chats one-on-one with an adult.
+- Email to you always goes to your parents and guardians too.
+- If anything online or at a meeting makes you uncomfortable, tell your parent, a leader you trust, or call the
+  **Scouts First Helpline at 1-844-726-8871**.`,
+  },
+
+  // ───────────── Events ─────────────
+  {
+    slug: 'rsvp', topic: 'Events', title: 'Signing up for an event',
+    summary: 'Answer Yes, Want to, Interested or No, and fill in the RSVP form.',
+    body: r => `
+Open **[Events](/events)** and choose an event, or use the buttons on its card.
+
+- **Yes**: you're going. Only **Yes** counts as attending.
+- **Want to**: you'd like to go${isYouth(r) ? ' and need a parent or guardian to confirm' : ''}.
+- **Interested**: tell me more.
+- **No**: you're not going. This saves straight away.
+${isYouth(r) ? `
+As a ${r.words.youth}, you answer **Want to**, **Interested** or **No**. A parent or guardian answers **Yes** to sign you up.
+` : ''}
+Choosing Yes, Want to or Interested opens the RSVP form: answer any questions, choose an emergency contact for the
+event, attach documents if asked, and choose **Save RSVP** at the bottom. Nothing is saved until you do.
+
+Some events have a cost that depends on when you first answered Yes, or on your answers. You can change your RSVP
+until the event's RSVP date, unless the organizers lock RSVPs.`,
+  },
+  {
+    slug: 'calendar-feed', topic: 'Events', title: 'Adding events to your calendar',
+    summary: 'Subscribe to the unit calendar in Google, Outlook or Apple Calendar.',
+    body: () => `
+On **[Events](/events)**, choose **Add to my calendar**. Use the Google Calendar or Outlook buttons, or copy the address
+into any calendar app that can subscribe to an internet calendar.
+
+The feed lists the events you can see and updates on its own. The address is private to you: if you shared it by
+mistake, choose **Get a new address** and the old one stops working.`,
+  },
+  {
+    slug: 'check-in', topic: 'Events', title: 'Checking in at an event',
+    summary: 'Tap "I\'m here" or scan the event\'s QR code.',
+    body: () => `
+When an event lets members check themselves in, open the event page (or scan the QR code at the sign-in table) and
+tap **I'm here**. Check-in opens 2 hours before the event starts and closes 6 hours after it ends.
+
+Leaders can also take attendance for you, so don't worry if you forget.`,
+  },
+  {
+    slug: 'event-updates', topic: 'Events', title: 'Posting updates on an event',
+    summary: 'Send attendees news like "running 15 minutes late".',
+    types: UserType.RegisteredLeader,
+    body: () => `
+Registered leaders who are attending an event can post messages on its page, for example a change of meeting point or
+a late return. You can choose to hide a message after 24 hours so old news doesn't linger.`,
+  },
+
+  // ───────────── Posts and documents ─────────────
+  {
+    slug: 'posts', topic: 'Posts and documents', title: 'Reading posts and answering surveys',
+    summary: 'Confirm you have read a post, or answer its questions.',
+    body: () => `
+**[Posts](/posts)** has news and announcements shared with you. Each post shows who it's for.
+
+- When a post asks you to confirm, choose **I have read this** at the bottom.
+- Some posts are surveys: answer the questions and choose **Submit answers**. Answering counts as reading it, and you can change
+  your answers later.
+
+You'll get a reminder by email while a post you need to confirm is still unread.`,
+  },
+  {
+    slug: 'documents', topic: 'Posts and documents', title: 'Finding forms and documents',
+    summary: 'Download permission slips, health forms and flyers.',
+    body: () => `
+**[Documents](/documents)** lists the forms and flyers the unit shares, such as permission slips and the Annual Health and
+Medical Record. Images and PDFs open in a window; other files download.
+
+Documents attached to an event or post are also on that event's or post's page.`,
+  },
+
+  // ───────────── Messages and email ─────────────
+  {
+    slug: 'messages', topic: 'Messages and email', title: 'Chatting in message channels',
+    summary: 'Channels, unread messages and favorites.',
+    feature: 'messaging',
+    body: r => `
+**[Messages](/channels)** lists the channels you're in. Channels with unread messages are marked, and a pop-up tells you
+about new ones wherever you are on the site. Star (☆) a channel to keep it at the top.
+
+Messages can include photos and documents, and use **bold**, *italics*, lists and links.
+
+## The two-leader rule
+
+Every channel must include **two registered leaders**. If a leader leaves and that rule breaks, the channel is paused
+until another qualifying leader joins. ${isYouth(r) ? `This keeps everyone safe: there's never a private chat between a ${r.words.youth} and an adult.`
+  : 'To start a channel, choose **+ New channel** and add members, including two registered leaders.'}`,
+  },
+  {
+    slug: 'email-members', topic: 'Messages and email', title: 'Emailing members',
+    summary: 'Write once and send to the whole unit, a den or patrol, or certain member types.',
+    roles: [Roles.UserManager, Roles.ContentWriter, Roles.EventManager],
+    body: r => `
+User Managers, Content Writers and Event Managers can email members. Choose **[Email members](/email)** under your name.
+
+1. Choose who gets it: the whole unit, one or more ${r.words.groups}, or member types such as Unit Adults.
+2. Write a subject and your message. Markdown works (**bold**, *italics*, lists, links), and the preview shows the email
+   exactly as members will see it, in the unit's colors with the Youth Protection footer.
+3. Choose **Send**.
+
+Email to a ${r.words.youth} always goes to their parents and guardians too${r.words.pack ? '; in a pack, only to them' : ''}.
+Every email you send is kept under **Sent**, where the Youth Protection Officer can also review it.`,
+  },
+
+  // ───────────── Your family ─────────────
+  {
+    slug: 'connect-to-your-youth', topic: 'Your family', title: 'Connecting to your child',
+    summary: 'Link your account so you can RSVP for them and update their profile.',
+    types: UserType.UnitAdult, guardians: true,
+    body: r => `
+Ask a User Manager (or any leader) to link your account to your ${r.words.youth}'s as their **guardian**. Once linked:
+
+- Your ${r.words.youths} are listed under **Youth** on your [profile](/profile). Open one to update their details,
+  photo, allergies, emergency contacts and health form.
+- Every event shows RSVP buttons for you and each of your ${r.words.youths}.
+- Email to your ${r.words.youth} comes to you as well.`,
+  },
+  {
+    slug: 'rsvp-for-your-youth', topic: 'Your family', title: 'Signing your child up for events',
+    summary: 'Answer Yes for your child and fill in their RSVP form.',
+    types: UserType.UnitAdult, guardians: true,
+    body: r => `
+On an event, you see a row of RSVP buttons for yourself and each ${r.words.youth} linked to you.
+
+- ${r.words.youths} can answer **Want to** themselves. Only a parent or guardian can answer **Yes**, and your Yes confirms them.
+- Fill in their RSVP form: questions, the emergency contact for the event, and any documents asked for. Then choose
+  **Save RSVP**.
+- If the event has a cost, it's shown as you answer.`,
+  },
+  {
+    slug: 'health-form', topic: 'Your family', title: 'Uploading a health form',
+    summary: 'Store the Annual Health and Medical Record safely.',
+    body: r => `
+Most outings need a current **Annual Health and Medical Record**. Download it from [Documents](/documents), fill it in,
+then upload it on ${isYouth(r) || r.guardian ? 'the member\'s' : 'your'} profile under **Health form** with the date it was completed.
+
+Health forms are private. Only the member${r.guardian || isYouth(r) ? ', their parents and guardians' : ''}, the unit's
+Health Officer and the Health Officer of an event they attend can open them. Every view is recorded.`,
+  },
+  {
+    slug: 'emergency-contacts', topic: 'Your family', title: 'Emergency contacts',
+    summary: 'Name who to call, and pick the primary contact.',
+    body: () => `
+On your [profile](/profile), add the people to call in an emergency. They must have an account in the unit, and each one
+is asked to confirm before it counts. Mark one as **primary** (★): it's chosen for you on RSVPs and listed first on
+event rosters.
+
+If someone named you as their emergency contact, you can confirm or decline it on your profile, and step down later.`,
+  },
+
+  // ───────────── Equipment ─────────────
+  {
+    slug: 'checking-out-gear', topic: 'Equipment', title: 'Checking out gear for an event',
+    summary: 'Borrow unit equipment for an outing and return it.',
+    feature: 'equipment',
+    body: () => `
+Events marked **Equipment required** list the gear set aside for them. On the event page, choose **Check out** next to an
+item to take responsibility for it. You get an email receipt.
+
+When you bring it back, choose **Check in** and note its condition (and anything broken or missing). Anything checked
+out to you is listed on **[Equipment](/equipment)** under **Checked out to you**, and you'll get reminders until it's
+returned.`,
+  },
+
+  // ───────────── Leaders ─────────────
+  {
+    slug: 'members-directory', topic: 'Leaders', title: 'Looking up members',
+    summary: 'Contact details, guardians, emergency contacts and allergies.',
+    types: UserType.RegisteredLeader, roles: [Roles.UserManager, Roles.HealthOfficer, Roles.SystemManager],
+    body: () => `
+**[Members](/members)** (under your name) lists everyone in the unit. Open a member to see their contact details,
+guardians, emergency contacts, allergies, rank, positions and awards. Health forms aren't shown here: only the Health
+Officer can open them.`,
+  },
+  {
+    slug: 'youth-protection-online', topic: 'Leaders', title: 'Youth Protection on the site',
+    summary: 'How the site keeps two-deep leadership in messages and email.',
+    types: Leaders,
+    body: r => `
+The site applies Youth Protection rules for you:
+
+- **No one-on-one messages.** Every channel needs two registered leaders. You can be one of them.
+- **Email copies.** Email to a ${r.words.youth} always goes to their parents and guardians too.
+- **A record of everything.** Sent email and messages are kept, and the Youth Protection Officer can review them.
+
+Keep your Youth Protection training current, and report concerns to the **Scouts First Helpline at 1-844-726-8871**.`,
+  },
+
+  // ───────────── Event Manager ─────────────
+  {
+    slug: 'create-event', topic: 'Event Manager', title: 'Creating an event',
+    summary: 'Dates, who can come, prices, questions and publishing.',
+    roles: [Roles.EventManager],
+    body: r => `
+On **[Events](/events)**, choose **New event**.
+
+- **When and where**: moving the start also moves the end and RSVP-by date.
+- **Who should RSVP**: member types asked to respond, and who's eligible (age, rank, ${r.words.groups}, swim level).
+- **Prices**: price tiers by RSVP date. The tier uses the date of each member's first Yes.
+- **Questions**: yes/no, select one, select many or rank choice, optionally adding cost or using a managed list.
+- **Equipment required** lets members check out unit gear for it. **Take attendance** and **Members can check
+  themselves in** turn on attendance.
+
+New events start as **drafts** that only Content Writers and Event Managers see. When you **Publish**, everyone who can
+see the event is emailed (on its **show on** date, if you set one), and members who haven't answered get reminders.`,
+  },
+  {
+    slug: 'manage-rsvps', topic: 'Event Manager', title: 'RSVPs, positions, rosters and attendance',
+    summary: 'Lock RSVPs, assign event positions, print rosters and take attendance.',
+    roles: [Roles.EventManager],
+    body: () => `
+From an event's page:
+
+- **RSVPs & positions**: see every response, change one for a member, **lock** RSVPs, and give attending members event
+  positions (Event Master, Health Officer, Quartermaster, Senior Patrol Leader and more).
+- **Roster**: print it (answers on a second line) or download it as CSV, with emergency contacts and allergies.
+- **Attendance**: mark who's there and download it as CSV. The **QR code** can be printed for a sign-in table.`,
+  },
+  {
+    slug: 'managed-lists', topic: 'Event Manager', title: 'Managed lists',
+    summary: 'Reusable options such as T-shirt sizes or merit badges.',
+    roles: [Roles.EventManager],
+    body: () => `
+**[Lists](/lists)** keeps named lists of items, each with a description, cost and icon. Event and post questions can take
+their options from a list, and changing the list updates those questions. Load items from a CSV with the columns
+**name**, **description**, **cost** and **icon** (only name is required).`,
+  },
+
+  // ───────────── Content Writer ─────────────
+  {
+    slug: 'write-post', topic: 'Content Writer', title: 'Writing a post',
+    summary: 'Audience, confirmations, attachments and email.',
+    roles: [Roles.ContentWriter],
+    body: () => `
+On **[Posts](/posts)**, choose **New post**.
+
+- **Audience**: who can see it. Tick **Public** to show it without signing in.
+- **Members must confirm they've read it** for permission slips and important news: members are reminded until they do.
+- **Attachments**: find existing documents or upload new ones. One image can be the **focus image** at the top.
+- **Show on / hide after**: publish now but show it later, or hide it after a date.
+- **Email the audience when it's published** sends it to everyone who can see it, on its show-on date.
+
+Posts start as drafts that only Content Writers see, until you **Publish**.`,
+  },
+  {
+    slug: 'pages', topic: 'Content Writer', title: 'Creating pages',
+    summary: 'Lasting pages such as "About us" or "Joining", with their own address.',
+    roles: [Roles.ContentWriter],
+    body: () => `
+Tick **Show as a page** on a post to turn it into a page. Give it an address (like \`about-us\`) and it's listed under
+**Pages** in the menu at \`/pages/about-us\`; leave the address blank to show it at the top of the home page. Pages
+follow the post's audience, so a public page is open to everyone.`,
+  },
+  {
+    slug: 'surveys', topic: 'Content Writer', title: 'Surveys and responses',
+    summary: 'Add questions to a post and download the answers.',
+    roles: [Roles.ContentWriter],
+    body: () => `
+Add questions to a post to make it a survey: yes/no, select one, select many or rank choice, each for everyone or only
+some member types. Members answer on the post. Choose **View responses** to see each member's answers and who hasn't
+answered yet, or **Download responses** for a CSV.`,
+  },
+
+  // ───────────── Quartermaster ─────────────
+  {
+    slug: 'manage-equipment', topic: 'Quartermaster', title: 'Managing equipment',
+    summary: 'Add gear, check it out and in, and assign it to events.',
+    roles: [Roles.Quartermaster], feature: 'equipment',
+    body: () => `
+On **[Equipment](/equipment)** you can add items with asset tags, check anything out to anyone and check it back in with
+its condition. Each item keeps its full history. Gear can be set aside for events marked **Equipment required**, where
+attendees can check it out for themselves. Members get an email receipt each time, and reminders until gear comes back.`,
+  },
+
+  // ───────────── Health Officer ─────────────
+  {
+    slug: 'health-officer', topic: 'Health Officer', title: 'Health forms and swim tests',
+    summary: 'Review health forms and record swim classifications.',
+    roles: [Roles.HealthOfficer],
+    body: () => `
+As Health Officer you can open any member's health form from their page under **[Members](/members)**, and upload one
+for them. Every view and download is recorded in the audit log. Record **swim classifications** and test dates on the
+member's page; events can require a swim level.
+
+The Health Officer assigned to a particular event can open the forms of its attendees until 7 days after it ends.`,
+  },
+
+  // ───────────── User Manager ─────────────
+  {
+    slug: 'approve-members', topic: 'User Manager', title: 'Approving new members',
+    summary: 'Let new sign-ups see the unit\'s content.',
+    roles: [Roles.UserManager],
+    body: () => `
+You get an email for each new sign-up. Open **[Members](/members)**: the **Waiting for approval** list is at the top.
+Check who they are, correct their member type if needed, and approve them. They're emailed when approved.
+
+People you invite yourself are approved as soon as they sign up.`,
+  },
+  {
+    slug: 'roles-and-links', topic: 'User Manager', title: 'Roles, guardians and member types',
+    summary: 'Give roles, link parents to their children, and deactivate accounts.',
+    roles: [Roles.UserManager],
+    body: r => `
+Open a member from **[Members](/members)** to:
+
+- Give or remove **roles** (Event Manager, Content Writer, Quartermaster, Health Officer, Youth Protection Officer…).
+  Each role can only go to the member types set on the [Admin](/admin) page.
+- **Link a guardian** to a ${r.words.youth}: the parent then sees them on events and can update their profile.
+- Change the **member type**, ${r.words.group}, rank, positions and awards.
+- **Deactivate** an account: they're signed out at once and their history is kept. Reactivating restores everything.`,
+  },
+  {
+    slug: 'bulk-invite', topic: 'User Manager', title: 'Inviting many people from a CSV file',
+    summary: 'Upload a spreadsheet of names and email addresses.',
+    roles: [Roles.UserManager, Roles.SystemManager],
+    body: () => `
+On **[Invite](/invite)**, use **Invite many people from a CSV file**. Save your spreadsheet as CSV with the columns
+**email** and **name** (or **First Name** and **Last Name**); there's a sample file to start from.
+
+When you choose the file, the site checks every row first and lists who will be invited and who is skipped (invalid
+addresses, repeats, existing accounts and open invitations). Then choose **Send**. Invitations you send approve the
+account on sign-up.`,
+  },
+  {
+    slug: 'admin-page', topic: 'User Manager', title: 'Ranks, positions and awards',
+    summary: 'Set up the lists the unit uses, with their emblems.',
+    roles: [Roles.UserManager],
+    body: r => `
+The **[Admin](/admin)** page holds the unit's ${r.words.groups}, positions, event positions, ranks, awards and roles.
+Use the **Add ${r.words.pack ? 'Cub Scout' : r.unitType === 1 ? 'Scouts BSA' : ''} ranks** and **positions** buttons to add the official
+lists with their emblems, and upload your own icon or patch for anything.`,
+  },
+
+  // ───────────── Youth Protection Officer ─────────────
+  {
+    slug: 'ypo', topic: 'Youth Protection Officer', title: 'Reviewing messages, email and invitations',
+    summary: 'What you can see as Youth Protection Officer.',
+    roles: [Roles.YouthProtectionOfficer],
+    body: () => `
+As Youth Protection Officer you can review:
+
+- **Every message channel**, without being a member (you don't count as one of a channel's two leaders), and add a
+  qualifying leader to a paused channel.
+- **Every email** members have sent: [Email members](/email) → **Sent**, then tick **Everyone's email**. Opening someone else's email
+  is recorded in the audit log.
+- **Every invitation** on [Invite](/invite), including who sent it.`,
+  },
+
+  // ───────────── System Manager ─────────────
+  {
+    slug: 'system-settings', topic: 'System Manager', title: 'Running the site',
+    summary: 'Appearance, sign-in, welcome emails and automatic email.',
+    roles: [Roles.SystemManager],
+    body: () => `
+The **[System](/system)** page is where you:
+
+- Set the unit's name, logo and colors, and turn **Messaging** and **Equipment** on or off (**Appearance**).
+- Choose whether members can sign in with a **username and password** as well as Google, Microsoft or Facebook.
+- Write the **welcome emails** new members get, one for each member type. Until you change one, a default written for
+  your unit type is sent.
+- Choose which **automatic emails** go out (new events and posts, equipment receipts) and how often **reminders** are sent.
+- Create **test accounts** and **sample content** to try things out, and **emulate** a member to see what they see.`,
+  },
+];

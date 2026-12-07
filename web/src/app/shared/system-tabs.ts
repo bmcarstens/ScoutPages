@@ -14,6 +14,7 @@ import { UnitService } from '../core/unit';
   <nav class="tabs">
     <a routerLink="/system" [class.active]="active() === 'settings'">Settings & tools</a>
     <a routerLink="/system/appearance" [class.active]="active() === 'appearance'">Appearance</a>
+    <a routerLink="/system/logs" [class.active]="active() === 'logs'">Logs</a>
     @if (!units.multi || units.unit()?.isSystemAdmin) { <a routerLink="/system/environment" [class.active]="active() === 'environment'">Environment</a> }
     @if (units.multi && units.unit()?.isSystemAdmin) { <a routerLink="/manage-units" [class.active]="active() === 'units'">Units</a> }
   </nav>`,
@@ -21,5 +22,5 @@ import { UnitService } from '../core/unit';
 export class SystemTabs {
   units = inject(UnitService);
   auth = inject(Auth);
-  active = input.required<'settings' | 'appearance' | 'environment' | 'units'>();
+  active = input.required<'settings' | 'appearance' | 'logs' | 'environment' | 'units'>();
 }

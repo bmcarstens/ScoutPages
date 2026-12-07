@@ -73,8 +73,8 @@ import { userTypeLabels } from '../core/enums';
   @if (welcome().length) {
   <div class="card">
     <h2 style="margin-top:0">Welcome emails</h2>
-    <p class="small">Sent in the unit's email template as soon as someone finishes registering, one message for each member type. Leave a
-      message blank to send none. Use <code>{{ '{{name}}' }}</code> for the new member's name and <code>{{ '{{unit}}' }}</code> for the unit's.
+    <p class="small">Sent in the unit's email template as soon as someone finishes registering, one message for each member type. Until you
+      change one, members get a default written for your unit's type that explains how they use the site. Save a message blank to send none. Use <code>{{ '{{name}}' }}</code> for the new member's name and <code>{{ '{{unit}}' }}</code> for the unit's.
       A Youth member's welcome also goes to their parents and guardians (in a pack, only to them).</p>
     <div class="tabs">
       @for (w of welcome(); track w.userType) {
@@ -84,12 +84,13 @@ import { userTypeLabels } from '../core/enums';
     </div>
     @if (currentWelcome(); as w) {
       <label>Subject <input [(ngModel)]="w.subject" maxlength="200" placeholder="Welcome to {{ info()?.siteName ?? 'the unit' }}"></label>
-      <label>Message for {{ w.label }} members</label>
+      <label>Message for {{ w.label }} members @if (w.isDefault) { <span class="badge">Default</span> }</label>
       <app-markdown-editor [name]="'welcome' + w.userType" [(value)]="w.body" minHeight="180px"
         placeholder="Hi {{ '{{name}}' }}, welcome to {{ '{{unit}}' }}! …" />
       <div class="actions" style="margin-top:.6rem">
         <button class="small" (click)="saveWelcome(w)" [disabled]="busy()">Save {{ w.label }} welcome</button>
         <button class="small secondary" (click)="testWelcome(w)" [disabled]="busy() || !w.body?.trim()">Send me a test</button>
+        @if (!w.isDefault) { <button class="small secondary" (click)="resetWelcome(w)" [disabled]="busy()">Reset to default</button> }
       </div>
     }
   </div>
@@ -239,7 +240,7 @@ export class SystemPage {
   types = userTypeLabels;
   mailForm = { to: '', subject: '', body: '' };
   /** Welcome email per member type (see /api/system/welcome). */
-  welcome = signal<{ userType: number; label: string; subject: string; body: string }[]>([]);
+  welcome = signal<Welcome[]>([]);
   welcomeType = signal(1);
   currentWelcome = computed(() => this.welcome().find(w => w.userType === this.welcomeType()));
   /** Email + password sign-in for this unit (see /api/system/sign-in). */
@@ -270,16 +271,21 @@ export class SystemPage {
       this.tests.set(await this.api.get('/api/system/test-accounts'));
       await this.loadNotify();
       await this.loadSignIn();
-      this.welcome.set((await this.api.get<any[]>('/api/system/welcome')).map(w => ({ ...w, subject: w.subject ?? '', body: w.body ?? '' })));
+      this.welcome.set((await this.api.get<any[]>('/api/system/welcome')).map(welcomeForm));
     } catch (e) { this.err.set(errorText(e)); }
   }
 
-  saveWelcome(w: { userType: number; label: string; subject: string; body: string }) {
+  saveWelcome(w: Welcome, reset = false) {
     this.run(async () => {
-      await this.api.put('/api/system/welcome', { userType: w.userType, subject: w.subject, body: w.body });
-      this.welcome.set([...this.welcome()]);
-      return w.body?.trim() ? `${w.label} welcome email saved.` : `${w.label} members get no welcome email now.`;
+      const saved = welcomeForm(await this.api.put('/api/system/welcome', { userType: w.userType, subject: w.subject, body: w.body, reset }));
+      this.welcome.set(this.welcome().map(x => x.userType === saved.userType ? saved : x));
+      return reset ? `${w.label} members get the default welcome email again.`
+        : w.body?.trim() ? `${w.label} welcome email saved.` : `${w.label} members get no welcome email now.`;
     });
+  }
+
+  resetWelcome(w: Welcome) {
+    if (confirm(`Replace the ${w.label} welcome email with the default?`)) this.saveWelcome(w, true);
   }
 
   testWelcome(w: { userType: number; subject: string; body: string }) {
@@ -455,3 +461,7 @@ export class SystemPage {
     } catch (e) { this.err.set(errorText(e)); }
   }
 }
+
+/** A member type's welcome email on the form. isDefault: the unit hasn't written its own. */
+interface Welcome { userType: number; label: string; subject: string; body: string; isDefault: boolean }
+const welcomeForm = (w: any): Welcome => ({ ...w, subject: w.subject ?? '', body: w.body ?? '', isDefault: !!w.isDefault });

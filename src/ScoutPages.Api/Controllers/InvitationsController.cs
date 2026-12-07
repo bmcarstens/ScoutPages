@@ -23,6 +23,8 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
     private const int MaxOpenPerMember = 20;
 
     private bool IsManager => Me.Has(SystemRoles.UserManager) || Me.Has(SystemRoles.SystemManager);
+    /// <summary>Managers and Youth Protection Officers see everyone's invitations (YPOs can only look).</summary>
+    private bool SeesAll => IsManager || (Me.IsApproved && Me.Has(SystemRoles.YouthProtectionOfficer));
 
     public static string Hash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
@@ -44,17 +46,99 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
         if (!IsManager && await db.Invitations.CountAsync(i => i.InvitedByUserId == Me.Id && i.AcceptedAt == null && i.ExpiresAt > DateTime.UtcNow) >= MaxOpenPerMember)
             return Problem400($"You have {MaxOpenPerMember} open invitations. Revoke some or wait for them to be used.");
 
+        var (invite, token) = await InviteAsync(email, req.DisplayName, req.Message);
+        return Ok(new { invite.Id, link = LinkPath(token) });
+    }
+
+    /// <summary>Saves and emails one invitation (checks done by the caller).</summary>
+    private async Task<(Invitation Invite, string Token)> InviteAsync(string email, string? displayName, string? message)
+    {
         var token = NewToken();
         var invite = new Invitation
         {
-            Email = email, DisplayName = string.IsNullOrWhiteSpace(req.DisplayName) ? null : req.DisplayName.Trim(),
+            Email = email, DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim(),
             TokenHash = Hash(token), InvitedByUserId = Me.Id, AutoApprove = IsManager, ExpiresAt = DateTime.UtcNow.Add(Lifetime),
         };
         db.Invitations.Add(invite);
         await db.SaveChangesAsync();
         await audit.LogAsync("InvitationSent", "Invitation", invite.Id, $"{email} autoApprove={invite.AutoApprove}");
-        Send(invite, token, req.Message);
-        return Ok(new { invite.Id, link = LinkPath(token) });
+        Send(invite, token, message);
+        return (invite, token);
+    }
+
+    public const int MaxImportRows = 500;
+    public const long MaxImportBytes = 1024 * 1024;
+
+    /// <summary>One row of a CSV import: Line is the row's line in the file (1 = first); Status is "invite" (checked
+    /// only), "sent", or "skip" (with Reason).</summary>
+    public record ImportRow(int Line, string Email, string? Name, string Status, string? Reason = null);
+
+    /// <summary>
+    /// User Manager or System Manager: invites everyone in a CSV file. Columns: email and (optional) name, found by a
+    /// header row ("email", "name" / "display name" / "first name" + "last name"), else the first two columns. With
+    /// send=false it only checks the rows (who would be invited, who is skipped and why); send=true invites them. The
+    /// note goes in every email. Skipped: invalid addresses, members who already have an account, open invitations, and
+    /// repeats in the file.
+    /// </summary>
+    [HttpPost("import"), RequestSizeLimit(MaxImportBytes + 64 * 1024)]
+    public async Task<IActionResult> Import(IFormFile file, [FromForm] string? message, [FromQuery] bool send = false)
+    {
+        if (!IsManager) return Forbidden("Only User Managers and System Managers can invite from a file.");
+        if (file == null || file.Length == 0) return Problem400("Choose a CSV file.");
+        if (file.Length > MaxImportBytes) return Problem400("The file must be 1 MB or less.");
+        if (message?.Trim().Length > 500) return Problem400("The note can be at most 500 characters.");
+        string text;
+        using (var reader = new StreamReader(file.OpenReadStream(), Encoding.UTF8, detectEncodingFromByteOrderMarks: true)) text = await reader.ReadToEndAsync();
+        var rows = CsvReader.Parse(text);
+        if (rows.Count == 0) return Problem400("The file is empty.");
+
+        // A header row names the columns; otherwise email is first and name second.
+        static string Norm(string h) => new string(h.Trim().ToLowerInvariant().Where(char.IsLetter).ToArray());
+        var header = rows[0].Select(Norm).ToList();
+        int emailCol = 0, nameCol = 1, firstCol = -1, lastCol = -1, start = 0;
+        if (header.Any(h => h is "email" or "emailaddress" or "email1"))
+        {
+            start = 1;
+            emailCol = header.FindIndex(h => h is "email" or "emailaddress" or "email1");
+            nameCol = header.FindIndex(h => h is "name" or "displayname" or "fullname");
+            firstCol = header.FindIndex(h => h is "firstname" or "first" or "givenname");
+            lastCol = header.FindIndex(h => h is "lastname" or "last" or "surname" or "familyname");
+        }
+        if (rows.Count - start > MaxImportRows) return Problem400($"A file can have at most {MaxImportRows} people. Split it into smaller files.");
+
+        string Cell(string[] r, int i) => i >= 0 && i < r.Length ? r[i].Trim() : "";
+        var existing = (await db.Users.Where(u => !u.IsDeleted && u.NormalizedEmail != null).Select(u => u.NormalizedEmail!).ToListAsync()).ToHashSet();
+        var now = DateTime.UtcNow;
+        var open = (await db.Invitations.Where(i => i.AcceptedAt == null && i.ExpiresAt > now).Select(i => i.Email).ToListAsync())
+            .Select(e => e.ToUpperInvariant()).ToHashSet();
+        var seen = new HashSet<string>();
+        var result = new List<ImportRow>();
+        for (var n = start; n < rows.Count; n++)
+        {
+            var r = rows[n];
+            var email = Cell(r, emailCol);
+            var name = Cell(r, nameCol);
+            if (name.Length == 0 && (firstCol >= 0 || lastCol >= 0)) name = $"{Cell(r, firstCol)} {Cell(r, lastCol)}".Trim();
+            if (name.Length > 200) name = name[..200];
+            var line = n + 1;
+            if (email.Length == 0 && r.All(c => string.IsNullOrWhiteSpace(c))) continue;
+            string? reason =
+                !MailAddress.TryCreate(email, out var parsed) || parsed.Address != email ? "Not a valid email address"
+                : !seen.Add(email.ToUpperInvariant()) ? "Listed earlier in the file"
+                : existing.Contains(email.ToUpperInvariant()) ? "Already has an account"
+                : open.Contains(email.ToUpperInvariant()) ? "Already has an open invitation (resend it from the list)"
+                : null;
+            if (reason != null) { result.Add(new(line, email, name.Length == 0 ? null : name, "skip", reason)); continue; }
+            if (!send) { result.Add(new(line, email, name.Length == 0 ? null : name, "invite")); continue; }
+            await InviteAsync(email, name, message);
+            result.Add(new(line, email, name.Length == 0 ? null : name, "sent"));
+        }
+        if (send) await audit.LogAsync("InvitationsImported", detail: $"{file.FileName}: sent={result.Count(x => x.Status == "sent")} skipped={result.Count(x => x.Status == "skip")}");
+        return Ok(new
+        {
+            rows = result,
+            toInvite = result.Count(x => x.Status == "invite"), sent = result.Count(x => x.Status == "sent"), skipped = result.Count(x => x.Status == "skip"),
+        });
     }
 
     private void Send(Invitation invite, string token, string? message)
@@ -68,17 +152,19 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
         notifier.Send([invite.Email], $"You're invited to {site}", body, LinkPath(token));
     }
 
-    /// <summary>Managers see every invitation; other members see their own.</summary>
+    /// <summary>Managers and Youth Protection Officers see every invitation; other members see their own.</summary>
     [HttpGet]
     public async Task<IActionResult> List()
     {
         var now = DateTime.UtcNow;
         var q = db.Invitations.AsNoTracking();
-        if (!IsManager) q = q.Where(i => i.InvitedByUserId == Me.Id);
+        if (!SeesAll) q = q.Where(i => i.InvitedByUserId == Me.Id);
+        var manager = IsManager;
         return Ok(await q.OrderByDescending(i => i.CreatedAt).Take(200).Select(i => new
         {
             i.Id, i.Email, i.DisplayName, i.AutoApprove, i.CreatedAt, i.ExpiresAt, i.AcceptedAt, i.AcceptedUserId,
             invitedBy = i.InvitedBy.DisplayName, mine = i.InvitedByUserId == Me.Id,
+            canManage = manager || i.InvitedByUserId == Me.Id,
             status = i.AcceptedAt != null ? "Accepted" : i.ExpiresAt <= now ? "Expired" : "Open",
         }).ToListAsync());
     }

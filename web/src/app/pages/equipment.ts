@@ -1,6 +1,7 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
 import { Auth } from '../core/auth';
 import { LookupService } from '../core/lookups';
@@ -9,7 +10,7 @@ import { CheckinDialog } from '../shared/checkin-dialog';
 import { CheckoutDialog } from '../shared/checkout-dialog';
 
 @Component({
-  imports: [FormsModule, DatePipe, CheckinDialog, CheckoutDialog],
+  imports: [FormsModule, DatePipe, RouterLink, CheckinDialog, CheckoutDialog],
   template: `
   <h1>Equipment</h1>
   @if (err()) { <div class="error">{{ err() }}</div> }
@@ -33,6 +34,28 @@ import { CheckoutDialog } from '../shared/checkout-dialog';
       <button (click)="save()" [disabled]="!edit.title">Save</button> @if (edit.id) { <button class="secondary" (click)="reset()">Cancel</button> }
     </div>
   }
+  <div class="tabs">
+    <button [class.active]="view() === 'all'" (click)="view.set('all')">All equipment</button>
+    <button [class.active]="view() === 'out'" (click)="view.set('out')">Checked out ({{ outCount() }})</button>
+  </div>
+  @if (view() === 'out') {
+    <!-- Who has what: every item that's out, grouped by the member responsible for it. -->
+    @for (g of byMember(); track g.userId) {
+      <div class="card">
+        <h2 style="margin-top:0"><a [routerLink]="['/people', g.userId]">{{ g.name }}</a> <span class="muted small">({{ g.items.length }})</span></h2>
+        <div class="table-wrap"><table>
+          <tr><th>Item</th><th>Tag</th><th>Since</th><th>Event</th><th></th></tr>
+          @for (e of g.items; track e.id) {
+            <tr>
+              <td>{{ e.title }}</td><td>{{ e.assetTag }}</td><td>{{ e.checkout.checkoutDate | date: 'mediumDate' }}</td><td>{{ e.checkout.eventTitle }}</td>
+              <td>@if (isQm() || g.userId === myId()) {
+                <button class="small secondary" (click)="checkinDlg.open(e.checkout.id, e.title, e.condition)">Check in</button> }</td>
+            </tr>
+          }
+        </table></div>
+      </div>
+    } @empty { <p class="muted">Nothing is checked out right now.</p> }
+  } @else {
   <div class="row" style="align-items:center">
     <input type="search" placeholder="Search equipment by name, tag or location" [ngModel]="q()" (ngModelChange)="q.set($event)" style="flex:3 1 260px">
     <label class="check" style="flex:0 0 auto;margin:0"><input type="checkbox" [(ngModel)]="retired" (change)="load()">Show retired</label>
@@ -62,6 +85,7 @@ import { CheckoutDialog } from '../shared/checkout-dialog';
       }
     } @empty { <tr><td colspan="6" class="muted">{{ q() ? 'No equipment matches “' + q() + '”.' : 'No equipment.' }}</td></tr> }
   </table></div>
+  }
   <p class="muted small">Equipment assigned to an event can be checked out by attendees from the event page.</p>
   <app-checkin-dialog #checkinDlg (done)="load()" />
   <app-checkout-dialog #checkoutDlg (done)="load()" />`,
@@ -76,6 +100,18 @@ export class EquipmentPage {
   /** Everyone but you, for the "Responsible person" choice. */
   others = () => this.lookups.directory().filter(u => u.id !== this.auth.me()?.id);
   q = signal('');
+  view = signal<'all' | 'out'>('all');
+  myId = () => this.auth.me()?.id;
+  outCount = computed(() => this.items().filter(e => e.checkout).length);
+  /** Items that are out, grouped by who has them (A–Z, you first). */
+  byMember = computed(() => {
+    const groups = new Map<number, { userId: number; name: string; items: any[] }>();
+    for (const e of this.items().filter(x => x.checkout)) {
+      const g = groups.get(e.checkout.userId) ?? { userId: e.checkout.userId, name: e.checkout.displayName, items: [] as any[] };
+      g.items.push(e); groups.set(g.userId, g);
+    }
+    return [...groups.values()].sort((a, b) => (a.userId === this.myId() ? -1 : b.userId === this.myId() ? 1 : a.name.localeCompare(b.name)));
+  });
   filtered = () => {
     const q = this.q().trim().toLowerCase();
     return q ? this.items().filter(e => `${e.title} ${e.assetTag ?? ''} ${e.location ?? ''}`.toLowerCase().includes(q)) : this.items();

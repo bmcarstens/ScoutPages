@@ -17,11 +17,13 @@ import { UserType, genderOptions, needsGender, userTypeOptions } from '../core/e
     @if (inviteInfo(); as i) {
       <div class="ok">{{ i.invitedBy }} invited you. {{ i.autoApprove ? 'Your account will be ready to use as soon as you sign up.' : 'After you sign up, a User Manager will approve your account.' }}
         Sign up with <strong>{{ i.email }}</strong>.</div>
-      @if (!ticket() && providers().length && local()) {
-        <div class="actions" style="margin-bottom:.6rem">
-          @for (p of providers(); track p) { <a class="btn secondary" [href]="units.externalLoginUrl(p)">Sign up with {{ p }}</a> }
-        </div>
-      }
+    }
+    @if (!ticket() && providers().length && local()) {
+      <!-- Social sign-up is always offered when a provider is set up, including for a new unit's first member. -->
+      <div class="actions" style="margin-bottom:.4rem">
+        @for (p of providers(); track p) { <a class="btn secondary" [href]="units.externalLoginUrl(p)">Sign up with {{ p }}</a> }
+      </div>
+      <p class="muted small" style="margin-top:0">or create an account with an email address and password:</p>
     }
     @if (ticketInfo(); as t) { <p class="muted">Signing up with {{ t.provider }}{{ t.email ? ' as ' + t.email : '' }}.</p> }
     @if (err()) { <div class="error">{{ err() }}</div> }

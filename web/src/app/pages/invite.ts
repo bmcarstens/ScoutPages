@@ -5,7 +5,10 @@ import { RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
 import { Auth } from '../core/auth';
 
-/** Any approved member can invite people. User/System Managers' invitations approve the account on sign-up. */
+/**
+ * Any approved member can invite people. User/System Managers' invitations approve the account on sign-up, and they can
+ * invite many people from a CSV file. Managers and Youth Protection Officers see every invitation.
+ */
 @Component({
   imports: [FormsModule, DatePipe, RouterLink],
   template: `
@@ -30,12 +33,51 @@ import { Auth } from '../core/auth';
     <button type="submit" [disabled]="busy() || !m.email">Send invitation</button>
   </form>
 
-  <h2>{{ manager() ? 'All invitations' : 'Your invitations' }}</h2>
+  @if (manager()) {
+    <div class="card">
+      <h2 style="margin-top:0">Invite many people from a CSV file</h2>
+      <p class="small muted">One person per row. Columns: <b>email</b> and <b>name</b> (a header row is optional; "First Name" and
+        "Last Name" columns work too). Up to 500 people per file. People who already have an account or an open invitation are skipped.
+        <a href="" (click)="$event.preventDefault(); sample()">Download a sample file</a></p>
+      <div class="row" style="align-items:end">
+        <label>CSV file <input #csvInput type="file" accept=".csv,text/csv" (change)="pick($any($event.target).files?.[0])"></label>
+      </div>
+      <label>Personal note for everyone (optional) <textarea [(ngModel)]="bulkMessage" maxlength="500" style="min-height:60px"></textarea></label>
+      @if (bulk(); as b) {
+        <p class="small">
+          @if (b.sent) { <b>{{ b.sent }}</b> invitation{{ b.sent === 1 ? '' : 's' }} sent. }
+          @else { <b>{{ b.toInvite }}</b> {{ b.toInvite === 1 ? 'person' : 'people' }} will be invited. }
+          @if (b.skipped) { {{ b.skipped }} skipped. }
+        </p>
+        <div class="table-wrap" style="max-height:320px;overflow:auto"><table>
+          <tr><th>Line</th><th>Email</th><th>Name</th><th>Result</th></tr>
+          @for (r of b.rows; track r.line) {
+            <tr>
+              <td>{{ r.line }}</td><td>{{ r.email }}</td><td>{{ r.name }}</td>
+              <td>@switch (r.status) {
+                @case ('sent') { <span class="badge green">Sent</span> }
+                @case ('invite') { <span class="badge">Will invite</span> }
+                @default { <span class="badge amber">Skipped</span> <span class="small muted">{{ r.reason }}</span> }
+              }</td>
+            </tr>
+          } @empty { <tr><td colspan="4" class="muted">No people found in the file.</td></tr> }
+        </table></div>
+      }
+      <div class="actions" style="margin-top:8px">
+        @if (bulk() && !bulk().sent && bulk().toInvite) {
+          <button (click)="importCsv(true)" [disabled]="busy()">Send {{ bulk().toInvite }} invitation{{ bulk().toInvite === 1 ? '' : 's' }}</button>
+        }
+        @if (file()) { <button class="secondary" (click)="clearCsv(csvInput)" [disabled]="busy()">Clear</button> }
+      </div>
+    </div>
+  }
+
+  <h2>{{ seesAll() ? 'All invitations' : 'Your invitations' }}</h2>
   <div class="table-wrap"><table>
-    <tr><th>Email</th><th>Name</th>@if (manager()) { <th>Invited by</th> }<th>Sent</th><th>Status</th><th></th></tr>
+    <tr><th>Email</th><th>Name</th>@if (seesAll()) { <th>Invited by</th> }<th>Sent</th><th>Status</th><th></th></tr>
     @for (i of invites(); track i.id) {
       <tr>
-        <td>{{ i.email }}</td><td>{{ i.displayName }}</td>@if (manager()) { <td>{{ i.invitedBy }}</td> }
+        <td>{{ i.email }}</td><td>{{ i.displayName }}</td>@if (seesAll()) { <td>{{ i.invitedBy }}</td> }
         <td>{{ i.createdAt | date: 'mediumDate' }}</td>
         <td>
           <div class="badges">@switch (i.status) {
@@ -45,7 +87,7 @@ import { Auth } from '../core/auth';
           }</div>
           @if (i.autoApprove) { <div class="small muted" style="text-align:right">approved on sign-up</div> }
         </td>
-        <td>@if (i.status !== 'Accepted') {
+        <td>@if (i.status !== 'Accepted' && i.canManage) {
           <span class="actions"><button class="small secondary" (click)="resend(i)" [disabled]="busy()">Resend</button>
             <button class="small danger" (click)="revoke(i)" [disabled]="busy()">Revoke</button></span> }</td>
       </tr>
@@ -60,6 +102,10 @@ export class InvitePage {
   link = signal('');
   m = { email: '', displayName: '', message: '' };
   manager = () => this.auth.has(this.auth.roles.UserManager) || this.auth.has(this.auth.roles.SystemManager);
+  seesAll = () => this.manager() || this.auth.isYpo();
+  file = signal<File | null>(null);
+  bulk = signal<any>(null);
+  bulkMessage = '';
   managerRole = () => this.auth.has(this.auth.roles.UserManager) ? 'User Manager' : 'System Manager';
 
   ngOnInit() { this.load(); }
@@ -92,6 +138,33 @@ export class InvitePage {
   revoke(i: any) {
     if (!confirm(`Revoke the invitation for ${i.email}? The link stops working.`)) return;
     this.run(async () => { await this.api.delete(`/api/invitations/${i.id}`); this.link.set(''); return 'Invitation revoked.'; });
+  }
+
+  pick(f: File | undefined) {
+    this.file.set(f ?? null); this.bulk.set(null);
+    if (f) this.importCsv(false);
+  }
+
+  /** Checks the file (send=false) or sends the invitations. */
+  importCsv(send: boolean) {
+    const f = this.file();
+    if (!f) return;
+    this.run(async () => {
+      const r = await this.api.upload(`/api/invitations/import?send=${send}`, f, { message: this.bulkMessage.trim() || null });
+      this.bulk.set(r);
+      if (send) return `${r.sent} invitation${r.sent === 1 ? '' : 's'} sent.`;
+      return r.toInvite ? 'Check the list below, then send.' : 'Nobody in this file can be invited.';
+    });
+  }
+
+  clearCsv(input: HTMLInputElement) { input.value = ''; this.file.set(null); this.bulk.set(null); this.bulkMessage = ''; }
+
+  sample() {
+    const csv = ['email,name', 'jane.doe@example.com,Jane Doe', 'john.smith@example.com,John Smith', ''].join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    a.download = 'invitations.csv'; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   }
 
   copy() { navigator.clipboard?.writeText(this.link()); this.msg.set('Link copied.'); }

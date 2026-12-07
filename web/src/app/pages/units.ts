@@ -130,6 +130,9 @@ export class UnitsPage {
           first account, which gets every role.</p>
       }
     }
+    @if (social().length) {
+      <p class="small muted">You can create that account with {{ socialList() }}, or with an email address and password.</p>
+    }
     <button type="submit" [disabled]="busy() || !name.trim() || !slug.trim()">{{ busy() ? 'Creating…' : 'Create unit' }}</button>
   </form>`,
 })
@@ -144,6 +147,11 @@ export class CreateUnitPage {
   unitType = this.firstAdmin ? 4 : 1; slugEdited = false;
   city = ''; state = '';
   err = signal(''); busy = signal(false);
+  /** Social sign-in providers set up on the server: the first account can use one. */
+  social = signal<string[]>([]);
+  socialList = () => { const s = this.social(); return s.length > 1 ? s.slice(0, -1).join(', ') + ' or ' + s[s.length - 1] : s[0]; };
+
+  ngOnInit() { this.api.get<{ external: string[] }>('/api/auth/providers').then(p => this.social.set(p.external ?? []), () => {}); }
 
   nameChanged() {
     if (!this.slugEdited)

@@ -30,6 +30,8 @@ export const routes: Routes = [
       { path: 'documents', loadComponent: () => import('./pages/documents').then(m => m.DocumentsPage) },
       { path: 'lists', loadComponent: () => import('./pages/lists').then(m => m.ListsPage) },
       { path: 'email', loadComponent: () => import('./pages/email').then(m => m.EmailPage) },
+      { path: 'help', loadComponent: () => import('./pages/help').then(m => m.HelpPage) },
+      { path: 'help/:slug', loadComponent: () => import('./pages/help').then(m => m.HelpPage) },
       { path: 'invite', loadComponent: () => import('./pages/invite').then(m => m.InvitePage) },
       { path: 'members', loadComponent: () => import('./pages/members').then(m => m.MembersPage) },
       { path: 'people/:id', loadComponent: () => import('./pages/person').then(m => m.PersonPage) },
@@ -40,6 +42,7 @@ export const routes: Routes = [
       { path: 'channels/:id', loadComponent: () => import('./pages/channel-detail').then(m => m.ChannelDetailPage) },
       { path: 'system', loadComponent: () => import('./pages/system').then(m => m.SystemPage) },
       { path: 'system/appearance', loadComponent: () => import('./pages/appearance').then(m => m.AppearancePage) },
+      { path: 'system/logs', loadComponent: () => import('./pages/audit-log').then(m => m.AuditLogPage) },
       { path: 'system/environment', loadComponent: () => import('./pages/environment').then(m => m.EnvironmentPage) },
       // System Admin unit: every other unit, with sign-in as their System Managers (also a System tab).
       { path: 'manage-units', loadComponent: () => import('./pages/system-units').then(m => m.SystemUnitsPage) },

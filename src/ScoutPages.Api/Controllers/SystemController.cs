@@ -203,18 +203,22 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
 
     // ───────────── Welcome emails ─────────────
 
-    /// <summary>System Manager: the welcome email for each member type (Markdown; {{name}} and {{unit}} are filled in).</summary>
+    /// <summary>
+    /// System Manager: the welcome email for each member type (Markdown; {{name}} and {{unit}} are filled in). isDefault:
+    /// the unit hasn't written its own, so the built-in message for its unit type is sent.
+    /// </summary>
     [HttpGet("welcome")]
     public async Task<IActionResult> GetWelcome([FromServices] WelcomeMessages welcome)
     {
         if (!IsSm) return Forbidden();
         var all = await welcome.LoadAsync();
-        return Ok(WelcomeMessages.Types.Select(t => new { userType = t, label = UserTypes.Label(t), all[t].Subject, all[t].Body }));
+        return Ok(WelcomeMessages.Types.Select(t => new { userType = t, label = UserTypes.Label(t), all[t].Subject, all[t].Body, all[t].IsDefault }));
     }
 
-    public record WelcomeRequest(UserType UserType, string? Subject, string? Body);
+    /// <summary>A welcome email to save. Reset: go back to the built-in message (Subject and Body are ignored).</summary>
+    public record WelcomeRequest(UserType UserType, string? Subject, string? Body, bool Reset = false);
 
-    /// <summary>System Manager: saves one member type's welcome email (a blank message turns it off).</summary>
+    /// <summary>System Manager: saves one member type's welcome email (a blank message turns it off; reset restores the default).</summary>
     [HttpPut("welcome")]
     public async Task<IActionResult> SaveWelcome([FromBody] WelcomeRequest req, [FromServices] WelcomeMessages welcome)
     {
@@ -222,10 +226,12 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         if (!WelcomeMessages.Types.Contains(req.UserType)) return Problem400("Choose a member type.");
         if ((req.Subject?.Length ?? 0) > WelcomeMessages.MaxSubject || (req.Body?.Length ?? 0) > WelcomeMessages.MaxBody)
             return Problem400($"Keep the subject under {WelcomeMessages.MaxSubject} characters and the message under {WelcomeMessages.MaxBody:N0}.");
-        await welcome.StoreAsync(req.UserType, new(req.Subject, req.Body));
+        await welcome.StoreAsync(req.UserType, new(req.Subject, req.Body), req.Reset);
         await db.SaveChangesAsync();
-        await audit.LogAsync("WelcomeEmailChanged", detail: $"{UserTypes.Label(req.UserType)}: {(string.IsNullOrWhiteSpace(req.Body) ? "off" : "set")}");
-        return NoContent();
+        await audit.LogAsync("WelcomeEmailChanged",
+            detail: $"{UserTypes.Label(req.UserType)}: {(req.Reset ? "default" : string.IsNullOrWhiteSpace(req.Body) ? "off" : "set")}");
+        var m = (await welcome.LoadAsync())[req.UserType];
+        return Ok(new { userType = req.UserType, label = UserTypes.Label(req.UserType), m.Subject, m.Body, m.IsDefault });
     }
 
     /// <summary>System Manager: sends a member type's welcome email (as written, saved or not) to you only.</summary>

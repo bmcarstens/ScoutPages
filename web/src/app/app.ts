@@ -69,6 +69,7 @@ import { CONTACT_EMAIL, SUPPORT_URL } from './core/site-info';
               @if (auth.has(auth.roles.SystemManager)) { <a routerLink="/system" routerLinkActive="active">System</a> }
               <a routerLink="/invite" routerLinkActive="active">Invite</a>
             }
+            <a routerLink="/help" routerLinkActive="active">Help</a>
             @if (auth.otherUnits().length) {
               <!-- Your accounts in other units (same social sign-in): switch without signing in again. -->
               <div class="user-menu-heading">Switch unit</div>

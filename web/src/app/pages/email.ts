@@ -109,7 +109,7 @@ export class SentEmails {
   template: `
   <h1>Email members</h1>
   @if (!allowed() && !auth.isYpo()) {
-    <div class="error">Only registered leaders, User Managers and System Managers can email members.</div>
+    <div class="error">Only User Managers, Content Writers and Event Managers can email members.</div>
   } @else {
   <div class="tabs">
     @if (allowed()) { <button [class.active]="tab() === 'write'" (click)="openTab('write')">Write</button> }
