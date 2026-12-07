@@ -20,10 +20,11 @@ ARG TARGETARCH
 WORKDIR /src
 COPY src/ ./src/
 RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
-    arch=$(case "$TARGETARCH" in amd64|"") echo x64 ;; *) echo "$TARGETARCH" ;; esac) \
- && dotnet restore src/ScoutPages.Api/ScoutPages.Api.csproj -a "$arch" \
- && dotnet publish src/ScoutPages.Api/ScoutPages.Api.csproj -c Release -a "$arch" --self-contained false --no-restore \
-      -o /app -p:UseAppHost=false
+    set -e && \
+    arch=$(case "$TARGETARCH" in amd64|"") echo x64 ;; *) echo "$TARGETARCH" ;; esac) && \
+    echo "Building for architecture: $arch" && \
+    dotnet restore src/ScoutPages.Api/ScoutPages.Api.csproj -a "$arch" && \
+    dotnet publish src/ScoutPages.Api/ScoutPages.Api.csproj -c Release -a "$arch" --self-contained false --no-restore -o /app -p:UseAppHost=false
 
 # ─── Runtime ──────────────────────────────────────────────────────────────────
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
