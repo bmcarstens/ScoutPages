@@ -196,8 +196,11 @@ unit) and `keys` (sign-in keys).
 - **Restore.** Stop the app, roll back the snapshot (or copy `db`, `storage` and `keys` back), keep the same
   `STORAGE_ENCRYPTION_KEY`, and start the app.
 
-Using PostgreSQL, MySQL or SQL Server instead of SQLite? Set `DATABASE_PROVIDER` and `DATABASE_CONNECTION_STRING`
-(examples in `.env.example`) and back that database up as well.
+Using PostgreSQL, MySQL or SQL Server instead of SQLite? The app YAML has an optional database service for each at the
+bottom: uncomment one, its `depends_on` line and its `DATABASE_PROVIDER` / `DATABASE_CONNECTION_STRING` lines, and set
+the passwords. Its folder (`postgres`, `mysql` or `mssql`) sits in the same dataset, so the snapshots above cover it
+(for a consistent copy, stop the app before the snapshot or also keep a regular dump). To use a database server you
+already run elsewhere, just set `DATABASE_PROVIDER` and `DATABASE_CONNECTION_STRING` (examples in `.env.example`).
 
 ---
 

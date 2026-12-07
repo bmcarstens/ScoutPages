@@ -14,3 +14,6 @@ src/ScoutPages.Api/wwwroot/
 .idea/
 src/ScoutPages.Api/data/
 # Local backups of the project
+
+# My own deployment (real secrets)
+docker/docker-compose.mine.yml

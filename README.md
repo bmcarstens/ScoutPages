@@ -34,6 +34,11 @@ Build the image on its own: `docker build -f docker/Dockerfile -t scoutpages .` 
 **Optional mail relay:** `docker compose … --profile mail up -d` adds a Postfix relay that signs outgoing mail with DKIM
 for your domain and delivers it directly or through your provider; see [docs/EMAIL-RELAY.md](docs/EMAIL-RELAY.md).
 
+**Optional database server:** `docker compose … --profile postgres up -d` (or `mysql`, `sqlserver`) runs PostgreSQL 17,
+MySQL 8.4 or SQL Server 2022 next to the app, which waits for it to be healthy. Set the server's password in `.env`
+(`POSTGRES_PASSWORD`, `MYSQL_PASSWORD` + `MYSQL_ROOT_PASSWORD`, or `MSSQL_SA_PASSWORD`) and point `DATABASE_PROVIDER` /
+`DATABASE_CONNECTION_STRING` at it (examples in `.env.example`). Its data is kept in a named Docker volume.
+
 **Hosting on TrueNAS, with the code on GitHub:** see [docs/TRUENAS.md](docs/TRUENAS.md). GitHub Actions
 (`.github/workflows/docker-publish.yml`) builds the image for amd64 and arm64 on every push to `main` and publishes it to
 GitHub Container Registry (`ghcr.io/<owner>/scoutpages`, with version tags for `v*.*.*` git tags), and

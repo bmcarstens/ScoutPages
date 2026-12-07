@@ -23,7 +23,7 @@ namespace ScoutPages.Api.Controllers;
 [Authorize, Route("api/system")]
 public class SystemController(AppDbContext db, AppSettings settings, IDocumentStorage storage, UserManager<User> users, SiteAssets assets,
     SignInManager<User> signIn, TokenService tokens, IDataProtectionProvider dp, IHubContext<MessagingHub> hub, Audit audit,
-    ILogger<SystemController> log, BrandingStore branding) : ApiControllerBase
+    ILogger<SystemController> log, BrandingStore branding, Notifier notifier, IEmailSender mail) : ApiControllerBase
 {
     private const string TestPasswordKey = "TestAccounts.Password";
     private IDataProtector TestPasswordProtector => dp.CreateProtector("test-account-password");
@@ -165,6 +165,46 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         };
         list.Add(new("From", $"{e.FromName} <{e.FromAddress}>"));
         return list;
+    }
+
+    // ───────────── Email test ─────────────
+
+    public record TestEmailRequest(string? To, string? Subject, string? Body);
+
+    /// <summary>
+    /// System Manager: sends one email now (not queued) from the unit's sender, so a failure is reported here. The site
+    /// operator can send to any address; other units' System Managers only to their own, so the site can't be used to
+    /// mail strangers.
+    /// </summary>
+    [HttpPost("test-email")]
+    public async Task<IActionResult> TestEmail([FromBody] TestEmailRequest req, CancellationToken ct)
+    {
+        if (!IsSm) return Forbidden();
+        var to = (req.To ?? "").Trim();
+        if (!MimeKit.MailboxAddress.TryParse(to, out var parsed) || !parsed.Address.Contains('@'))
+            return Problem400("Enter one email address to send to.");
+        var myEmail = Me.User?.Email ?? "";
+        if (!IsSiteOperator && !string.Equals(parsed.Address, myEmail, StringComparison.OrdinalIgnoreCase))
+            return Problem400($"You can send a test only to your own address ({myEmail}).");
+        var subject = string.IsNullOrWhiteSpace(req.Subject) ? $"Test email from {branding.Current.SiteName}" : req.Subject.Trim();
+        var body = string.IsNullOrWhiteSpace(req.Body) ? "This is a test email." : req.Body.Trim();
+        if (subject.Length > 200 || body.Length > 5000) return Problem400("Keep the subject under 200 characters and the message under 5,000.");
+
+        var (fromAddress, fromName) = notifier.UnitSender();
+        var from = $"{fromName ?? settings.Email.FromName} <{fromAddress ?? settings.Email.FromAddress}>";
+        var provider = settings.Email.Provider.Trim().ToLowerInvariant();
+        var html = $"<p>{System.Net.WebUtility.HtmlEncode(body).Replace("\n", "<br>")}</p>";
+        try
+        {
+            await mail.SendAsync(new EmailMessage([parsed.Address], subject, html, body, fromAddress, fromName), ct);
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "Test email to {To} failed", parsed.Address);
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = $"Sending failed: {ex.Message}", from, provider });
+        }
+        await audit.LogAsync("TestEmailSent", detail: $"to={parsed.Address}");
+        return Ok(new { sent = provider is "smtp" or "sendgrid" or "mailgun", from, to = parsed.Address, provider });
     }
 
     // ───────────── Emulation ─────────────

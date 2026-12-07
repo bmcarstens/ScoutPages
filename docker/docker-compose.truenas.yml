@@ -27,8 +27,16 @@ services:
       MAX_UPLOAD_MB: "50"
       TZ: "America/Chicago"                           # CHANGE: server time zone (logs)
       # ─── Database (SQLite on the dataset) ───
+      # To use one of the optional database servers below instead, uncomment it, its depends_on entry and its
+      # provider / connection string here (same password as the server's), and delete these two SQLite lines.
       DATABASE_PROVIDER: "sqlite"
       DATABASE_CONNECTION_STRING: "Data Source=/data/db/scoutpages.db"
+      # DATABASE_PROVIDER: "postgres"
+      # DATABASE_CONNECTION_STRING: "Host=postgres;Database=scoutpages;Username=scoutpages;Password=CHANGE"
+      # DATABASE_PROVIDER: "mysql"
+      # DATABASE_CONNECTION_STRING: "Server=mysql;Database=scoutpages;User=scoutpages;Password=CHANGE"
+      # DATABASE_PROVIDER: "sqlserver"
+      # DATABASE_CONNECTION_STRING: "Server=sqlserver;Database=scoutpages;User Id=sa;Password=CHANGE;TrustServerCertificate=True"
       # ─── Documents ───
       STORAGE_PROVIDER: "local"
       STORAGE_LOCAL_PATH: "/data/storage"
@@ -51,6 +59,10 @@ services:
       # SMTP_SECURITY: "starttls"
       # SMTP_USERNAME: ""
       # SMTP_PASSWORD: ""
+    # depends_on:                                     # uncomment with the database server you use (one line only)
+    #   postgres: { condition: service_healthy }
+    #   mysql: { condition: service_healthy }
+    #   sqlserver: { condition: service_healthy }
     restart: unless-stopped
 
   # ─── Optional: mail relay with DKIM signing (docs/EMAIL-RELAY.md) ───
@@ -71,4 +83,62 @@ services:
   #   volumes:
   #     - /mnt/tank/apps/scoutpages/dkim:/etc/opendkim/keys
   #     - /mnt/tank/apps/scoutpages/mail-spool:/var/spool/postfix
+  #   restart: unless-stopped
+
+  # ─── Optional: database server (pick at most one; SQLite above needs none) ───
+  # Uncomment one, then switch the app's DATABASE_* lines and depends_on above to it. Create its folder in the
+  # dataset first; the image sets the owner itself, except SQL Server (see below). Not published on the network: the
+  # app reaches it by name. Snapshot this folder with the rest of apps/scoutpages.
+
+  # PostgreSQL 17
+  # postgres:
+  #   image: postgres:17
+  #   environment:
+  #     POSTGRES_DB: "scoutpages"
+  #     POSTGRES_USER: "scoutpages"
+  #     POSTGRES_PASSWORD: ""                         # CHANGE (and in the app's connection string)
+  #   volumes:
+  #     - /mnt/tank/apps/scoutpages/postgres:/var/lib/postgresql/data
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "pg_isready -U scoutpages -d scoutpages"]
+  #     interval: 10s
+  #     timeout: 5s
+  #     retries: 10
+  #     start_period: 20s
+  #   restart: unless-stopped
+
+  # MySQL 8.4
+  # mysql:
+  #   image: mysql:8.4
+  #   environment:
+  #     MYSQL_DATABASE: "scoutpages"
+  #     MYSQL_USER: "scoutpages"
+  #     MYSQL_PASSWORD: ""                            # CHANGE (and in the app's connection string)
+  #     MYSQL_ROOT_PASSWORD: ""                       # CHANGE
+  #   volumes:
+  #     - /mnt/tank/apps/scoutpages/mysql:/var/lib/mysql
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
+  #     interval: 10s
+  #     timeout: 5s
+  #     retries: 10
+  #     start_period: 30s
+  #   restart: unless-stopped
+
+  # SQL Server 2022 (Intel/AMD systems only; give it 2 GB of memory). Make the mssql folder owned by user 10001
+  # (Shell: chown 10001:0 /mnt/tank/apps/scoutpages/mssql). The app creates the scoutpages database on first start.
+  # sqlserver:
+  #   image: mcr.microsoft.com/mssql/server:2022-latest
+  #   environment:
+  #     ACCEPT_EULA: "Y"
+  #     MSSQL_PID: "Express"                          # or Developer / Standard / Enterprise with a licence
+  #     MSSQL_SA_PASSWORD: ""                         # CHANGE: 8+ characters, three of upper/lower/digit/symbol
+  #   volumes:
+  #     - /mnt/tank/apps/scoutpages/mssql:/var/opt/mssql
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' -b -o /dev/null"]
+  #     interval: 10s
+  #     timeout: 10s
+  #     retries: 10
+  #     start_period: 40s
   #   restart: unless-stopped

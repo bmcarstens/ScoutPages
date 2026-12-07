@@ -9,6 +9,14 @@ using ScoutPages.Core.Models;
 
 namespace ScoutPages.Infrastructure.Email;
 
+internal static class Sender
+{
+    /// <summary>The message's own sender (a unit's), else EMAIL_FROM / EMAIL_FROM_NAME.</summary>
+    public static (string Address, string Name) Of(EmailMessage m, EmailSettings s) =>
+        (string.IsNullOrWhiteSpace(m.FromAddress) ? s.FromAddress : m.FromAddress,
+         string.IsNullOrWhiteSpace(m.FromName) ? s.FromName : m.FromName);
+}
+
 /// <summary>Used when no email provider is configured: logs instead of sending.</summary>
 public class LogOnlyEmailSender(ILogger<LogOnlyEmailSender> log) : IEmailSender
 {
@@ -25,10 +33,11 @@ public class SmtpEmailSender(EmailSettings s) : IEmailSender
 {
     public async Task SendAsync(EmailMessage m, CancellationToken ct = default)
     {
+        var (fromAddress, fromName) = Sender.Of(m, s);
         var msg = new MimeMessage();
-        msg.From.Add(new MailboxAddress(s.FromName, s.FromAddress));
+        msg.From.Add(new MailboxAddress(fromName, fromAddress));
         // Send to the sender and BCC recipients so member addresses aren't exposed to each other.
-        msg.To.Add(new MailboxAddress(s.FromName, s.FromAddress));
+        msg.To.Add(new MailboxAddress(fromName, fromAddress));
         foreach (var to in m.To) msg.Bcc.Add(MailboxAddress.Parse(to));
         msg.Subject = m.Subject;
         msg.Body = new BodyBuilder { HtmlBody = m.HtmlBody, TextBody = m.TextBody }.ToMessageBody();
@@ -53,13 +62,14 @@ public class SendGridEmailSender(HttpClient http, EmailSettings s) : IEmailSende
 {
     public async Task SendAsync(EmailMessage m, CancellationToken ct = default)
     {
+        var (fromAddress, fromName) = Sender.Of(m, s);
         var content = new List<object> { new { type = "text/html", value = m.HtmlBody } };
         if (m.TextBody != null) content.Insert(0, new { type = "text/plain", value = m.TextBody });
         var payload = new
         {
             // One personalization per recipient keeps addresses private.
             personalizations = m.To.Select(t => new { to = new[] { new { email = t } } }).ToArray(),
-            from = new { email = s.FromAddress, name = s.FromName },
+            from = new { email = fromAddress, name = fromName },
             subject = m.Subject,
             content
         };
@@ -77,12 +87,14 @@ public class MailgunEmailSender(HttpClient http, EmailSettings s) : IEmailSender
 {
     public async Task SendAsync(EmailMessage m, CancellationToken ct = default)
     {
+        var (fromAddress, fromName) = Sender.Of(m, s);
+        var from = new MailboxAddress(fromName, fromAddress).ToString(true);
         var baseUrl = string.IsNullOrWhiteSpace(s.ApiBaseUrl) ? "https://api.mailgun.net" : s.ApiBaseUrl.TrimEnd('/');
         foreach (var to in m.To)
         {
             var form = new List<KeyValuePair<string, string>>
             {
-                new("from", $"{s.FromName} <{s.FromAddress}>"),
+                new("from", from),
                 new("to", to),
                 new("subject", m.Subject),
                 new("html", m.HtmlBody)

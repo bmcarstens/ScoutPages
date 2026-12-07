@@ -20,7 +20,9 @@ public interface IDocumentStorage
     Task DeleteAsync(string path, CancellationToken ct = default);
 }
 
-public record EmailMessage(IReadOnlyList<string> To, string Subject, string HtmlBody, string? TextBody = null);
+/// <summary>An email to send. FromAddress / FromName replace EMAIL_FROM / EMAIL_FROM_NAME when given (a unit's own sender).</summary>
+public record EmailMessage(IReadOnlyList<string> To, string Subject, string HtmlBody, string? TextBody = null,
+    string? FromAddress = null, string? FromName = null);
 
 public interface IEmailSender
 {

@@ -47,6 +47,23 @@ import { userTypeLabels } from '../core/enums';
   }
 
   <div class="card">
+    <h2 style="margin-top:0">Email test</h2>
+    <p class="small">Sends one email right away from this unit's sender, so you can check that mail is set up and arrives (look in
+      spam too). {{ canSendAnywhere() ? '' : 'It can only go to your own address.' }}</p>
+    <form (ngSubmit)="sendTestEmail()">
+      <div class="row">
+        <label>To <input type="email" name="to" [(ngModel)]="mailForm.to" [disabled]="!canSendAnywhere()" required></label>
+        <label style="flex:2">Subject <input name="subject" [(ngModel)]="mailForm.subject" maxlength="200"></label>
+      </div>
+      <label>Message <textarea name="body" [(ngModel)]="mailForm.body" rows="6" maxlength="5000"></textarea></label>
+      <div class="actions">
+        <button type="submit" [disabled]="busy() || !mailForm.to">{{ busy() ? 'Sending…' : 'Send test email' }}</button>
+        <button type="button" class="secondary" (click)="resetMailForm()" [disabled]="busy()">Restore defaults</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
     <h2 style="margin-top:0">Test accounts</h2>
     <p class="small">Sample members that use your email address with a tag, e.g. <code>{{ example() }}</code>, so their mail reaches your inbox:
       one for each role (except System Manager), 10 youth with 1 to 3 guardians each, spread over three sample patrols (dens for a pack),
@@ -130,6 +147,9 @@ export class SystemPage {
   resetOpen = signal(false);
   removeMembers = false; password = '';
   types = userTypeLabels;
+  mailForm = { to: '', subject: '', body: '' };
+  /** The site operator can test any address; other units' System Managers only their own. */
+  canSendAnywhere = computed(() => { const i = this.info(); return !!i && (!i.multiUnit || i.unit.isSystemAdmin); });
   unitWord = () => this.lookups.groupWord().toLowerCase();
   example = computed(() => {
     const email = this.auth.me()?.email ?? 'you@example.org', at = email.lastIndexOf('@');
@@ -143,8 +163,28 @@ export class SystemPage {
       this.info.set(info);
       this.unitForm = { name: info.unit.name, slug: info.unit.slug, unitType: info.unit.unitType, customDomain: info.unit.customDomain ?? '',
         city: info.unit.city ?? '', state: info.unit.state ?? '', unlisted: !!info.unit.unlisted };
+      this.resetMailForm();
       this.tests.set(await this.api.get('/api/system/test-accounts'));
     } catch (e) { this.err.set(errorText(e)); }
+  }
+
+  resetMailForm() {
+    const site = this.info()?.siteName ?? 'ScoutPages';
+    const now = new Date().toLocaleString();
+    this.mailForm = {
+      to: this.auth.me()?.email ?? '',
+      subject: `Test email from ${site}`,
+      body: `Hello,\n\nThis is a test email from ${site}, sent ${now} with the Email test tool on the System page.\n\n`
+        + `If you're reading this, email from the site is working. No reply is needed.`,
+    };
+  }
+
+  sendTestEmail() {
+    this.run(async () => {
+      const r = await this.api.post<{ sent: boolean; from: string; to: string; provider: string }>('/api/system/test-email', this.mailForm);
+      return r.sent ? `Sent to ${r.to} from ${r.from}.`
+        : `Not sent: email is turned off (EMAIL_PROVIDER=${r.provider || 'none'}), so it was only written to the server log.`;
+    });
   }
 
   async run(f: () => Promise<string>) {

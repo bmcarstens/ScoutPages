@@ -6,8 +6,9 @@
 #   image: ghcr.io/bmcarstens/scoutpages:latest
 # TrueNAS: see docker/docker-compose.truenas.yml and docs/TRUENAS.md.
 #
-# Default: SQLite + local file storage in ./data. To use another database, uncomment one of the
-# database services below and set DATABASE_PROVIDER / DATABASE_CONNECTION_STRING in .env.
+# Default: SQLite + local file storage in ./data. To run PostgreSQL, MySQL or SQL Server alongside the app, start
+# with its profile (--profile postgres | mysql | sqlserver; see the database services below) and set
+# DATABASE_PROVIDER / DATABASE_CONNECTION_STRING and the server's password in .env.
 #
 # Optional mail relay with DKIM signing (docs/EMAIL-RELAY.md): set the MAIL_* values in .env and
 #   EMAIL_PROVIDER=smtp, SMTP_HOST=mail, SMTP_PORT=587, SMTP_SECURITY=none
@@ -27,6 +28,10 @@ services:
       - ${DATA_DIR:-../data}/db:/data/db
       - ${DATA_DIR:-../data}/storage:/data/storage
       - ${DATA_DIR:-../data}/keys:/data/keys
+    depends_on:                       # only the database whose profile is on; the rest are skipped
+      postgres: { condition: service_healthy, required: false }
+      mysql: { condition: service_healthy, required: false }
+      sqlserver: { condition: service_healthy, required: false }
     restart: unless-stopped
 
   # Postfix relay: accepts mail from the app on the internal network (port 587, not published), signs it with DKIM
@@ -48,25 +53,74 @@ services:
       - ${DATA_DIR:-../data}/mail-spool:/var/spool/postfix
     restart: unless-stopped
 
-  # sqlserver:
-  #   image: mcr.microsoft.com/mssql/server:2022-latest
-  #   environment: { ACCEPT_EULA: "Y", MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD}" }
-  #   volumes: [ "mssql:/var/opt/mssql" ]
-  #   # DATABASE_PROVIDER=sqlserver
-  #   # DATABASE_CONNECTION_STRING=Server=sqlserver;Database=scoutpages;User Id=sa;Password=...;TrustServerCertificate=True
+  # ─── Optional database servers (pick at most one) ───
+  # Each starts only with its profile. Set DATABASE_PROVIDER and DATABASE_CONNECTION_STRING in .env to match (the
+  # examples are in .env.example), with the same password as the server's *_PASSWORD value. Not published on the host:
+  # the app reaches them on the internal network by service name. Data lives in named volumes (back them up).
+  #   docker compose -f docker/docker-compose.yml --env-file .env --profile postgres up -d --build
 
-  # mysql:
-  #   image: mysql:8.4
-  #   environment: { MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD}", MYSQL_DATABASE: scoutpages }
-  #   volumes: [ "mysql:/var/lib/mysql" ]
-  #   # DATABASE_PROVIDER=mysql
-  #   # DATABASE_CONNECTION_STRING=Server=mysql;Database=scoutpages;User=root;Password=...
+  # PostgreSQL 17: DATABASE_PROVIDER=postgres
+  #   DATABASE_CONNECTION_STRING=Host=postgres;Database=scoutpages;Username=scoutpages;Password=<POSTGRES_PASSWORD>
+  postgres:
+    profiles: ["postgres"]
+    image: postgres:17
+    environment:
+      POSTGRES_DB: scoutpages
+      POSTGRES_USER: scoutpages
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scoutpages -d scoutpages"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
 
-  # postgres:
-  #   image: postgres:17
-  #   environment: { POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}", POSTGRES_DB: scoutpages }
-  #   volumes: [ "pg:/var/lib/postgresql/data" ]
-  #   # DATABASE_PROVIDER=postgres
-  #   # DATABASE_CONNECTION_STRING=Host=postgres;Database=scoutpages;Username=postgres;Password=...
+  # MySQL 8.4: DATABASE_PROVIDER=mysql
+  #   DATABASE_CONNECTION_STRING=Server=mysql;Database=scoutpages;User=scoutpages;Password=<MYSQL_PASSWORD>
+  mysql:
+    profiles: ["mysql"]
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: scoutpages
+      MYSQL_USER: scoutpages
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-}
+    volumes:
+      - mysql:/var/lib/mysql
+    healthcheck:
+      # 127.0.0.1 (TCP), so it isn't healthy while first-start setup runs without networking
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
 
-# volumes: { mssql: {}, mysql: {}, pg: {} }
+  # SQL Server 2022 (amd64 hosts only; needs 2 GB of memory): DATABASE_PROVIDER=sqlserver
+  #   DATABASE_CONNECTION_STRING=Server=sqlserver;Database=scoutpages;User Id=sa;Password=<MSSQL_SA_PASSWORD>;TrustServerCertificate=True
+  # The app creates the scoutpages database on first start. MSSQL_SA_PASSWORD needs 8+ characters with three of:
+  # upper case, lower case, digits, symbols (or SQL Server won't start).
+  sqlserver:
+    profiles: ["sqlserver"]
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: ${MSSQL_PID:-Express}
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-}
+    volumes:
+      - mssql:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' -b -o /dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+    restart: unless-stopped
+
+volumes:
+  postgres: {}
+  mysql: {}
+  mssql: {}
