@@ -24,6 +24,21 @@ public class UnitCatalog(AppDbContext db, SiteAssets assets)
 
     private const UserType Youth = UserType.Scout, Adult = UserType.RegisteredLeader;
 
+    /// <summary>The Annual Health and Medical Record (680-001); parts A and B and parts A, B and C share one download.</summary>
+    public const string AhmrUrl = "https://filestore.scouting.org/filestore/HealthSafety/pdf/680-001_AB.pdf";
+
+    /// <summary>
+    /// Each unit type's health forms, in order ("Add Scouting America forms" on the Admin page, and a new unit's starting
+    /// set). A custom unit has none (it adds its own).
+    /// </summary>
+    public static (string Title, string Short, string Url)[]? HealthForms(OrgType unitType) => unitType is OrgType.Pack or OrgType.Troop
+        ?
+        [
+            ("Annual Health and Medical Record (680-001) A/B", "A/B", AhmrUrl),
+            ("Annual Health and Medical Record (680-001) A/B/C", "A/B/C", AhmrUrl),
+        ]
+        : null;
+
     /// <summary>The official unit positions for youth (Scouts) and adults (Unit Registered Leaders), with emblems in SeedData/positions.</summary>
     public static readonly Dictionary<string, (OrgType Org, string Name, (string Title, UserType For)[] Positions)> PositionSets = new()
     {
@@ -168,8 +183,70 @@ public class UnitCatalog(AppDbContext db, SiteAssets assets)
     }
 
     /// <summary>
-    /// A new unit: the official ranks and positions for its type, and the common awards, with emblems. The System Admin
-    /// unit (type Custom) and other custom units make their own, so they get none of them.
+    /// The unit type's health forms (see HealthForms), after any the unit added itself. A form with the same title is
+    /// reused (restored if it was removed); its link and short title are filled in only where blank.
+    /// </summary>
+    public async Task<CatalogResult> AddHealthFormsAsync(OrgType unitType)
+    {
+        var set = HealthForms(unitType) ?? [];
+        var existing = await db.HealthFormTypes.IgnoreQueryFilters(QueryFilters.AllButTenant).Where(h => h.OrgType == unitType).ToListAsync();
+        int added = 0, restored = 0;
+        var next = existing.Where(h => !h.IsDeleted).Select(h => h.Ordinal).DefaultIfEmpty(-1).Max() + 1;
+        foreach (var (title, shortTitle, url) in set)
+        {
+            var form = existing.Where(h => string.Equals(h.Title, title, StringComparison.OrdinalIgnoreCase)).OrderBy(h => h.IsDeleted).FirstOrDefault();
+            if (form == null) { form = new HealthFormType { Title = title, OrgType = unitType, Ordinal = next++ }; db.HealthFormTypes.Add(form); existing.Add(form); added++; }
+            else if (form.IsDeleted) { form.IsDeleted = false; form.DeletedAt = null; form.Ordinal = next++; restored++; }
+            if (string.IsNullOrWhiteSpace(form.ShortTitle)) form.ShortTitle = shortTitle;
+            if (string.IsNullOrWhiteSpace(form.Url)) form.Url = url;
+        }
+        await db.SaveChangesAsync();
+        return new CatalogResult(added, restored, 0, "Scouting America health forms");
+    }
+
+    /// <summary>
+    /// Health forms recorded before the types were configurable (A/B = 1, A/B/C = 2) are moved to the unit's matching
+    /// form type, which is added (or restored) when it's missing. A unit that never had any health form types gets its
+    /// type's defaults once. Safe to repeat.
+    /// </summary>
+    public async Task MigrateHealthFormsAsync(OrgType unitType)
+    {
+        if (unitType == OrgType.Admin) return;
+        if (!await db.HealthFormTypes.IgnoreQueryFilters(QueryFilters.AllButTenant).AnyAsync(h => h.OrgType == unitType))
+            await AddHealthFormsAsync(unitType);
+        var users = await db.Users.IgnoreQueryFilters(QueryFilters.AllButTenant).Where(u => u.HealthDocumentType != null).ToListAsync();
+        var docs = await db.Documents.IgnoreQueryFilters(QueryFilters.AllButTenant).Where(d => d.HealthDocumentType != null).ToListAsync();
+        if (users.Count == 0 && docs.Count == 0) return;
+        var forms = await db.HealthFormTypes.IgnoreQueryFilters(QueryFilters.AllButTenant).Where(h => h.OrgType == unitType).ToListAsync();
+        var byLegacy = new Dictionary<HealthDocumentType, HealthFormType>();
+        foreach (var legacy in new[] { HealthDocumentType.AB, HealthDocumentType.ABC })
+        {
+            var shortTitle = legacy == HealthDocumentType.AB ? "A/B" : "A/B/C";
+            var form = forms.Where(h => string.Equals(h.ShortTitle, shortTitle, StringComparison.OrdinalIgnoreCase)
+                                        || h.Title.EndsWith(" " + shortTitle, StringComparison.OrdinalIgnoreCase) || h.Title == shortTitle)
+                .OrderBy(h => h.IsDeleted).FirstOrDefault();
+            if (form == null)
+            {
+                form = new HealthFormType
+                {
+                    Title = $"Annual Health and Medical Record (680-001) {shortTitle}", ShortTitle = shortTitle, Url = AhmrUrl, OrgType = unitType,
+                    Ordinal = forms.Select(h => h.Ordinal).DefaultIfEmpty(-1).Max() + 1,
+                };
+                db.HealthFormTypes.Add(form);
+                forms.Add(form);
+            }
+            else if (form.IsDeleted) { form.IsDeleted = false; form.DeletedAt = null; }
+            byLegacy[legacy] = form;
+        }
+        await db.SaveChangesAsync();
+        foreach (var u in users) { u.HealthFormTypeId ??= byLegacy[u.HealthDocumentType!.Value].Id; u.HealthDocumentType = null; }
+        foreach (var d in docs) { d.HealthFormTypeId ??= byLegacy[d.HealthDocumentType!.Value].Id; d.HealthDocumentType = null; }
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// A new unit: the official ranks and positions for its type, the common awards (with emblems) and its health forms.
+    /// The System Admin unit (type Custom) and other custom units make their own, so they get none of them.
     /// </summary>
     public async Task SetUpAsync(OrgType unitType)
     {
@@ -177,5 +254,6 @@ public class UnitCatalog(AppDbContext db, SiteAssets assets)
         await AddRanksAsync(SetFor(unitType));
         await AddPositionsAsync(SetFor(unitType));
         await AddAwardsAsync(unitType);
+        await AddHealthFormsAsync(unitType);
     }
 }

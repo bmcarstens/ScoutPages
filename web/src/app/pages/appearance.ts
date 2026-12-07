@@ -58,6 +58,11 @@ import { userTypeOptions } from '../core/enums';
         </div>
       }
       <label class="check"><input type="checkbox" [(ngModel)]="features.equipment" (ngModelChange)="dirty.set(true)">Equipment (gear and check-out)</label>
+      <label class="check"><input type="checkbox" [(ngModel)]="features.healthUploads" (ngModelChange)="dirty.set(true)">Health form uploads</label>
+      @if (!features.healthUploads) {
+        <p class="small muted" style="margin:0 0 .5rem 1.6rem">Members still record which health form they completed and when, but don't upload the
+          file. Forms already uploaded stay until they're removed. The health forms themselves are set up on the Admin page.</p>
+      }
       <p class="small muted">Turning one off hides it from the menu and event pages and stops it on the server. Nothing is deleted;
         turning it back on brings everything back.</p>
     </div>
@@ -85,7 +90,7 @@ export class AppearancePage implements OnDestroy {
   colorDefs = brandColors;
   title = '';
   colors: Record<string, string> = {};
-  features = { messaging: true, equipment: true, messagingUserTypes: 31 };
+  features = { messaging: true, equipment: true, messagingUserTypes: 31, healthUploads: true };
   types = userTypeOptions;
   /** Picked but not yet uploaded, or marked for removal. */
   logoFile: File | null = null; logoPreview: string | null = null; logoRemoved = false;
@@ -107,7 +112,7 @@ export class AppearancePage implements OnDestroy {
     this.title = b.customSiteName ?? '';
     this.colors = Object.fromEntries(brandColors.map(c => [c.key, b.colors[c.key] ?? c.default]));
     this.features = { messaging: b.features?.messaging !== false, equipment: b.features?.equipment !== false,
-      messagingUserTypes: b.features?.messagingUserTypes ?? 31 };
+      messagingUserTypes: b.features?.messagingUserTypes ?? 31, healthUploads: b.features?.healthUploads !== false };
     this.clearPickedLogo();
     this.logoRemoved = false;
     this.dirty.set(false);

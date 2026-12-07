@@ -133,6 +133,8 @@ public class Document : BaseEntity
     public string? Title { get; set; }
     /// <summary>Health documents: the date the form was completed.</summary>
     public DateOnly? CompletedOn { get; set; }
+    public int? HealthFormTypeId { get; set; }
+    /// <summary>Before health form types were configurable (see User.HealthDocumentType).</summary>
     public HealthDocumentType? HealthDocumentType { get; set; }
     public int? ReplacedByDocumentId { get; set; }
     public int? ReplacesDocumentId { get; set; }

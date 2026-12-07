@@ -87,7 +87,10 @@ public class UnitSetup(IServiceScopeFactory scopes, OrgDirectory orgs, BrandingS
         // positions or awards; a custom unit: just "No Rank", then its own).
         await Seeder.SeedAsync(db, isNew || org.UnitType is OrgType.Admin or OrgType.Custom ? org.UnitType : null, ct);
         await Seeder.EnsureNoRankAsync(db, org.UnitType, ct);
-        if (isNew) await scope.ServiceProvider.GetRequiredService<UnitCatalog>().SetUpAsync(org.UnitType);
+        var catalog = scope.ServiceProvider.GetRequiredService<UnitCatalog>();
+        if (isNew) await catalog.SetUpAsync(org.UnitType);
+        // Health forms recorded as A/B or A/B/C before the types were configurable, and each unit's first set of types.
+        await catalog.MigrateHealthFormsAsync(org.UnitType);
         // A new pack starts in Cub Scout blue and gold, the System Admin unit in burgundy (System > Appearance changes it).
         if (isNew && BrandingStore.DefaultColors(org.UnitType, org.IsSystemAdmin) is { } colors && !await db.SiteSettings.AnyAsync(s => s.Key == BrandingStore.ColorsKey, ct))
         {

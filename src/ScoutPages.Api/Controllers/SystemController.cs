@@ -978,7 +978,8 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
                 .SetProperty(u => u.PhotoDocumentId, (int?)null)
                 .SetProperty(u => u.HealthDocumentId, (int?)null)
                 .SetProperty(u => u.HealthDocumentDate, (DateOnly?)null)
-                .SetProperty(u => u.HealthDocumentType, (HealthDocumentType?)null));
+                .SetProperty(u => u.HealthDocumentType, (HealthDocumentType?)null)
+                .SetProperty(u => u.HealthFormTypeId, (int?)null));
             counts["documents"] = await db.Documents.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
             if (req.RemoveMembers)
             {

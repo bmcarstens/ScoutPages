@@ -7,10 +7,11 @@ import { Messaging } from './core/messaging';
 import { BrandingService } from './core/branding';
 import { UnitService } from './core/unit';
 import { CONTACT_EMAIL, SUPPORT_URL } from './core/site-info';
+import { HealthAccessDialog } from './shared/health-access';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, NgTemplateOutlet],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, NgTemplateOutlet, HealthAccessDialog],
   template: `
   <!-- The unit's pages (posts published at /pages/...): a drop-down in the menu, when there are any. -->
   <ng-template #pagesMenu>
@@ -97,6 +98,7 @@ import { CONTACT_EMAIL, SUPPORT_URL } from './core/site-info';
     </div>
   }
   <main><router-outlet /></main>
+  <app-health-access />
   <footer #footer class="site-footer no-print">
     <p>ScoutPages is free to use and free to modify. Neither it nor anything made from it may be used commercially
       (<a href="https://polyformproject.org/licenses/noncommercial/1.0.0/" target="_blank" rel="noopener license">PolyForm Noncommercial License 1.0.0</a>).</p>

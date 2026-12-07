@@ -79,7 +79,7 @@ public class DocumentsController(AppDbContext db, AccessService access, IDocumen
 
     /// <summary>Downloads a document. With inline=true, images and PDFs are shown in the browser; other types always download. Health forms follow the HIPAA rules and are audited.</summary>
     [HttpGet("{id:int}")]
-    public async Task<IActionResult> Download(int id, [FromQuery] bool inline = false)
+    public async Task<IActionResult> Download(int id, [FromServices] Reauth reauth, [FromQuery] bool inline = false)
     {
         var doc = await db.Documents.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id);
         if (doc == null) return NotFound();
@@ -90,6 +90,7 @@ public class DocumentsController(AppDbContext db, AccessService access, IDocumen
         }
         if (doc.IsHealth)
         {
+            if (reauth.Check(Request) is { } refused) return refused;
             await audit.LogAsync("HealthDocumentViewed", "Document", id, $"subject={doc.UserId}");
             Response.Headers.CacheControl = "no-store";
         }

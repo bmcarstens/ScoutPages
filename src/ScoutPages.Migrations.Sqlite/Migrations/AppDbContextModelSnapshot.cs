@@ -418,6 +418,9 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                     b.Property<int?>("HealthDocumentType")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("HealthFormTypeId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("INTEGER");
 
@@ -457,6 +460,8 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("HealthFormTypeId");
 
                     b.HasIndex("OrganizationId");
 
@@ -1367,6 +1372,53 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                     b.HasIndex("UnitId");
 
                     b.ToTable("EventUnits");
+                });
+
+            modelBuilder.Entity("ScoutPages.Core.Entities.HealthFormType", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Ordinal")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("OrgType")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("OrganizationId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ShortTitle")
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Url")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId");
+
+                    b.ToTable("HealthFormTypes");
                 });
 
             modelBuilder.Entity("ScoutPages.Core.Entities.Icon", b =>
@@ -2304,6 +2356,9 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                     b.Property<int?>("HealthDocumentType")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("HealthFormTypeId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("INTEGER");
 
@@ -2396,6 +2451,8 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                         .IsUnique();
 
                     b.HasIndex("HealthDocumentId");
+
+                    b.HasIndex("HealthFormTypeId");
 
                     b.HasIndex("NormalizedEmail")
                         .HasDatabaseName("EmailIndex");
@@ -2749,6 +2806,11 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
 
             modelBuilder.Entity("ScoutPages.Core.Entities.Document", b =>
                 {
+                    b.HasOne("ScoutPages.Core.Entities.HealthFormType", null)
+                        .WithMany()
+                        .HasForeignKey("HealthFormTypeId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("ScoutPages.Core.Entities.Organization", null)
                         .WithMany()
                         .HasForeignKey("OrganizationId")
@@ -3195,6 +3257,15 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                     b.Navigation("Unit");
                 });
 
+            modelBuilder.Entity("ScoutPages.Core.Entities.HealthFormType", b =>
+                {
+                    b.HasOne("ScoutPages.Core.Entities.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("ScoutPages.Core.Entities.Icon", b =>
                 {
                     b.HasOne("ScoutPages.Core.Entities.Organization", null)
@@ -3489,6 +3560,11 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                         .HasForeignKey("HealthDocumentId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("ScoutPages.Core.Entities.HealthFormType", "HealthFormType")
+                        .WithMany()
+                        .HasForeignKey("HealthFormTypeId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("ScoutPages.Core.Entities.Organization", null)
                         .WithMany()
                         .HasForeignKey("OrganizationId")
@@ -3521,6 +3597,8 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("HealthDocument");
+
+                    b.Navigation("HealthFormType");
 
                     b.Navigation("PhotoDocument");
 

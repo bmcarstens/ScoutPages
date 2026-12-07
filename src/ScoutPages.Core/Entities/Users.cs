@@ -53,6 +53,10 @@ public class User : IdentityUser<int>, ISoftDelete, IOrgScoped
 
     // Health (HIPAA protected: the document itself is only reachable through HealthAccess rules)
     public DateOnly? HealthDocumentDate { get; set; }
+    /// <summary>Which of the unit's health forms (see <see cref="HealthFormType"/>) the member completed.</summary>
+    public int? HealthFormTypeId { get; set; }
+    public HealthFormType? HealthFormType { get; set; }
+    /// <summary>Before health form types were configurable: A/B or A/B/C. Moved to HealthFormTypeId at startup, then cleared.</summary>
     public HealthDocumentType? HealthDocumentType { get; set; }
     public int? HealthDocumentId { get; set; }
     public Document? HealthDocument { get; set; }
@@ -184,6 +188,22 @@ public class Rank : BaseEntity, IHasIcon
     public int Ordinal { get; set; }
     /// <summary>Changes on every upload, so icon URLs can be cached forever.</summary>
     public string? IconVersion { get; set; }
+}
+
+/// <summary>
+/// A health form a unit collects (for packs and troops, the Annual Health and Medical Record parts A/B and A/B/C), set up
+/// on the Admin page like ranks: each unit has its own, for its unit type, with an optional link to the blank form.
+/// </summary>
+public class HealthFormType : BaseEntity
+{
+    public string Title { get; set; } = string.Empty;
+    /// <summary>Shown on rosters and the member list (such as "A/B"); the title when blank.</summary>
+    public string? ShortTitle { get; set; }
+    /// <summary>Where to download the blank form (http or https).</summary>
+    public string? Url { get; set; }
+    public OrgType OrgType { get; set; }
+    public int Ordinal { get; set; }
+    public string Label => string.IsNullOrWhiteSpace(ShortTitle) ? Title : ShortTitle;
 }
 
 /// <summary>Swim test level. The same for troops and packs.</summary>

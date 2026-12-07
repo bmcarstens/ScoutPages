@@ -15,7 +15,7 @@ namespace ScoutPages.Api.Controllers;
 
 [Authorize, Route("api/users")]
 public class UsersController(AppDbContext db, AccessService access, IDocumentStorage storage, Audit audit,
-    UserManager<User> userManager, IHubContext<MessagingHub> hub, AppSettings settings, Notifier notifier) : ApiControllerBase
+    UserManager<User> userManager, IHubContext<MessagingHub> hub, AppSettings settings, Notifier notifier, BrandingStore branding) : ApiControllerBase
 {
     /// <summary>Member directory (names only) for pickers: channel members, emergency contacts, etc.</summary>
     [HttpGet("directory")]
@@ -40,11 +40,11 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
             u.Id, u.DisplayName, u.Email, u.Phone, u.UserType, u.IsActive, u.IsTestAccount, isApproved = u.ApprovedAt != null, u.ScoutAccountId,
             rank = u.UserType == UserType.Scout ? u.Rank!.Title : null, unit = u.Unit!.Name,
             swimClassification = u.SwimClassification!.Title, u.SwimClassificationDate,
-            u.HealthDocumentType, u.HealthDocumentDate,
-            hasHealthDocument = u.HealthDocumentId != null,
+            u.HealthFormTypeId, healthFormType = u.HealthFormType == null ? null : (u.HealthFormType.ShortTitle ?? u.HealthFormType.Title),
+            u.HealthDocumentDate, hasHealthDocument = u.HealthDocumentId != null,
         }).ToListAsync();
         return Ok(rows.Select(r => new { r.Id, r.DisplayName, r.Email, r.Phone, r.UserType, r.IsActive, r.IsTestAccount, r.isApproved, r.ScoutAccountId, r.rank, r.unit,
-            r.swimClassification, r.SwimClassificationDate, r.HealthDocumentType, r.HealthDocumentDate,
+            r.swimClassification, r.SwimClassificationDate, r.HealthFormTypeId, r.healthFormType, r.HealthDocumentDate,
             canDownloadHealth = canHealth && r.hasHealthDocument }));
     }
 
@@ -88,6 +88,8 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         if (u == null) return NotFound();
         // Rank, positions and awards are projected so their icon images aren't loaded, only the icon versions.
         var unitRow = await db.Units.Where(x => x.Id == u.UnitId).Select(x => new { x.Id, x.Name, x.IconVersion }).FirstOrDefaultAsync();
+        var healthForm = u.HealthFormTypeId == null ? null
+            : await db.HealthFormTypes.Where(h => h.Id == u.HealthFormTypeId).Select(h => new { h.Title, h.ShortTitle, h.Url }).FirstOrDefaultAsync();
         var rank = u.UserType != UserType.Scout ? null : await db.Ranks.Where(r => r.Id == u.RankId).Select(r => new { r.Id, r.Title, r.IconVersion }).FirstOrDefaultAsync();
         var userPositions = await db.UserPositions.AsNoTracking().Where(p => p.UserId == id)
             .Select(p => new { p.Id, p.PositionId, p.Position.Title, p.Position.OrgType, p.Position.IconVersion }).ToListAsync();
@@ -112,8 +114,8 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
             u.RankId, rank = rank?.Title, rankIconUrl = rank == null ? null : ImageSniffer.IconUrl("ranks", rank.Id, rank.IconVersion),
             u.UnitId, unit = unitRow?.Name, unitIconUrl = unitRow == null ? null : ImageSniffer.IconUrl("units", unitRow.Id, unitRow.IconVersion),
             u.SwimClassificationId, swimClassification = u.SwimClassification?.Title, u.SwimClassificationDate,
-            u.HealthDocumentType, u.HealthDocumentDate,
-            hasHealthForm = u.HealthDocumentId != null,
+            u.HealthFormTypeId, healthFormType = healthForm?.ShortTitle ?? healthForm?.Title, healthFormTitle = healthForm?.Title,
+            u.HealthDocumentDate, hasHealthForm = u.HealthDocumentId != null,
             canViewHealth = u.HealthDocumentId != null && await access.CanViewHealthAsync(id),
             canUploadHealth = await access.CanUploadHealthForAsync(id),
             // Two-step verification: for the member and User Managers (who can reset it).
@@ -634,10 +636,13 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
     /// authorization is recorded in the audit log.
     /// </summary>
     [HttpPost("{id:int}/health-document"), RequestSizeLimit(50 * 1024 * 1024)]
-    public async Task<IActionResult> UploadHealth(int id, IFormFile file, [FromForm] DateOnly completedOn, [FromForm] HealthDocumentType type,
+    public async Task<IActionResult> UploadHealth(int id, IFormFile file, [FromForm] DateOnly completedOn, [FromForm] int? typeId = null,
         [FromForm] bool storageAuthorized = false)
     {
         if (!await access.CanUploadHealthForAsync(id)) return Forbidden();
+        if (!branding.Current.HealthUploadsEnabled)
+            return Problem400("This unit doesn't collect health form files. Record the form type and the date it was completed instead.");
+        if (await CheckHealthFormTypeAsync(typeId) is { } typeError) return Problem400(typeError);
         if (!storageAuthorized) return Problem400("Confirm that you authorize the electronic storage of this health form.");
         if (completedOn > DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1))) return Problem400("Completion date can't be in the future.");
         var (error, ext, mime) = await UploadCheck.CheckAsync(file);
@@ -652,7 +657,7 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
             UserId = id, UploadedByUserId = Me.Id, StoragePath = path, IsEncrypted = enc,
             FileName = Path.GetFileName(file.FileName), ContentType = mime, Extension = ext, FileSizeBytes = file.Length,
             Visibility = DocumentVisibility.Private, DocumentType = DocumentType.Health, Title = "Health form",
-            CompletedOn = completedOn, HealthDocumentType = type, ReplacesDocumentId = u.HealthDocumentId
+            CompletedOn = completedOn, HealthFormTypeId = typeId, ReplacesDocumentId = u.HealthDocumentId
         };
         db.Documents.Add(doc);
         await db.SaveChangesAsync();
@@ -661,14 +666,24 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
             var prev = await db.Documents.FindAsync(old);
             if (prev != null) prev.ReplacedByDocumentId = doc.Id;
         }
-        u.HealthDocumentId = doc.Id; u.HealthDocumentDate = completedOn; u.HealthDocumentType = type;
+        u.HealthDocumentId = doc.Id; u.HealthDocumentDate = completedOn; u.HealthFormTypeId = typeId;
         await db.SaveChangesAsync();
         await audit.LogAsync("HealthDocumentUploaded", "User", id,
             $"document={doc.Id}; electronic storage authorized by {Me.User!.DisplayName} (user {Me.Id})");
-        return Ok(new { documentId = doc.Id, u.HealthDocumentDate, u.HealthDocumentType });
+        return Ok(new { documentId = doc.Id, u.HealthDocumentDate, u.HealthFormTypeId });
     }
 
-    public record HealthDateRequest(DateOnly CompletedOn, HealthDocumentType? Type = null);
+    /// <summary>
+    /// Null when the health form type is fine: one of the unit's current types, or none when the unit has no types.
+    /// </summary>
+    private async Task<string?> CheckHealthFormTypeAsync(int? typeId)
+    {
+        if (typeId is int t) return await db.HealthFormTypes.AnyAsync(h => h.Id == t && h.OrgType == UnitType) ? null : "Choose the form type.";
+        return await db.HealthFormTypes.AnyAsync(h => h.OrgType == UnitType) ? "Choose the form type." : null;
+    }
+
+    /// <summary>The date the form was completed and, optionally, which of the unit's health forms it is (TypeId).</summary>
+    public record HealthDateRequest(DateOnly CompletedOn, int? TypeId = null);
 
     /// <summary>
     /// Sets the health form's type and the date it was completed, without uploading a new form (for example when the form
@@ -681,18 +696,18 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         if (req.CompletedOn > DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1))) return Problem400("Completion date can't be in the future.");
         var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
         if (u == null) return NotFound();
-        if (req.Type is { } t && !Enum.IsDefined(t)) return Problem400("Choose the form type.");
-        var before = $"{u.HealthDocumentType?.ToString() ?? "none"} {u.HealthDocumentDate?.ToString("yyyy-MM-dd") ?? "none"}";
+        if (req.TypeId is int t && await CheckHealthFormTypeAsync(t) is { } typeError) return Problem400(typeError);
+        var before = $"{u.HealthFormTypeId?.ToString() ?? "none"} {u.HealthDocumentDate?.ToString("yyyy-MM-dd") ?? "none"}";
         u.HealthDocumentDate = req.CompletedOn;
-        if (req.Type is { } type) u.HealthDocumentType = type;
+        if (req.TypeId is int type) u.HealthFormTypeId = type;
         if (u.HealthDocumentId is int docId && await db.Documents.FindAsync(docId) is { } doc)
         {
             doc.CompletedOn = req.CompletedOn;
-            if (req.Type is { } dt) doc.HealthDocumentType = dt;
+            if (req.TypeId is int dt) doc.HealthFormTypeId = dt;
         }
         await db.SaveChangesAsync();
-        await audit.LogAsync("HealthDateUpdated", "User", id, $"{before} -> {u.HealthDocumentType?.ToString() ?? "none"} {req.CompletedOn:yyyy-MM-dd}");
-        return Ok(new { u.HealthDocumentDate, u.HealthDocumentType });
+        await audit.LogAsync("HealthDateUpdated", "User", id, $"type {before} -> {u.HealthFormTypeId?.ToString() ?? "none"} {req.CompletedOn:yyyy-MM-dd}");
+        return Ok(new { u.HealthDocumentDate, u.HealthFormTypeId });
     }
 
     /// <summary>
@@ -724,9 +739,12 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         return NoContent();
     }
 
-    /// <summary>Downloads a health form under the HIPAA rules. Every view and denial is audited.</summary>
+    /// <summary>
+    /// Downloads a health form under the HIPAA rules. Every view and denial is audited. Needs a current identity
+    /// confirmation (X-Reauth header from POST /api/auth/reauth); never while emulating.
+    /// </summary>
     [HttpGet("{id:int}/health-document")]
-    public async Task<IActionResult> DownloadHealth(int id)
+    public async Task<IActionResult> DownloadHealth(int id, [FromServices] Reauth reauth)
     {
         var docId = await db.Users.Where(u => u.Id == id).Select(u => u.HealthDocumentId).FirstOrDefaultAsync();
         if (docId == null) return NotFound();
@@ -735,6 +753,7 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
             await audit.LogAsync("HealthDocumentDenied", "User", id);
             return Forbidden();
         }
+        if (reauth.Check(Request) is { } refused) return refused;
         var doc = await db.Documents.FirstAsync(d => d.Id == docId);
         await audit.LogAsync("HealthDocumentViewed", "User", id, $"document={doc.Id}");
         Response.Headers.CacheControl = "no-store";

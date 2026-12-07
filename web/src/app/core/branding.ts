@@ -9,7 +9,7 @@ export interface Branding {
   colors: Record<string, string>;
   logoUrl: string | null;
   /** Turned on/off on the Appearance page (both on by default). */
-  features?: { messaging: boolean; equipment: boolean; messagingUserTypes?: number };
+  features?: { messaging: boolean; equipment: boolean; messagingUserTypes?: number; healthUploads?: boolean };
 }
 
 /** Brandable colors: key stored by the API, CSS variable in styles.scss, default value and label. */
@@ -64,6 +64,8 @@ export class BrandingService {
   readonly shown = computed(() => this.preview() ?? this.branding());
   readonly messagingEnabled = computed(() => this.branding().features?.messaging !== false);
   readonly equipmentEnabled = computed(() => this.branding().features?.equipment !== false);
+  /** The unit collects health form files (off: members only record the form type and date). */
+  readonly healthUploadsEnabled = computed(() => this.branding().features?.healthUploads !== false);
   /** Messaging is on and turned on for this member type (members without a type always have it). */
   messagingFor(userType: number | undefined) {
     const types = this.branding().features?.messagingUserTypes ?? 31;
@@ -88,6 +90,17 @@ export class BrandingService {
     let icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (!icon) { icon = document.createElement('link'); icon.rel = 'icon'; document.head.appendChild(icon); }
     icon.removeAttribute('type');
-    icon.href = logoUrl ?? 'favicon.ico';
+    icon.href = logoUrl ?? defaultFavicon(colors['headerBackground'] || '#2f5d3a', colors['headerText'] || '#ffffff');
   }
+}
+
+/**
+ * Without an uploaded logo the header shows ⚜ (the default logo), so the tab icon is the same: ⚜ in the header text
+ * color on the header background. U+FE0E asks for the plain glyph rather than a color emoji, so the fill applies.
+ */
+export function defaultFavicon(background: string, foreground: string) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="${background}"/>`
+    + `<text x="32" y="34" font-size="48" text-anchor="middle" dominant-baseline="central" fill="${foreground}"`
+    + ` font-family="'Segoe UI Symbol','Apple Symbols','Noto Sans Symbols 2','DejaVu Sans',sans-serif">⚜︎</text></svg>`;
+  return 'data:image/svg+xml,' + encodeURIComponent(svg);
 }

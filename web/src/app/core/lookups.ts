@@ -13,7 +13,11 @@ export interface Lookups {
   eventPositions: { id: number; title: string; builtin: number | null; canRemove: boolean }[];
   roles: { id: number; title: string; userTypes: number }[];
   awards: { id: number; title: string; description?: string; iconUrl?: string | null }[];
+  /** The health forms the unit collects (for its type), in order, with an optional link to the blank form. */
+  healthFormTypes: HealthFormType[];
 }
+
+export interface HealthFormType { id: number; title: string; shortTitle?: string | null; url?: string | null; ordinal: number }
 
 type PositionItem = Lookups['positions'][number];
 
@@ -29,7 +33,7 @@ export function groupPositions(positions: PositionItem[], firstType?: number) {
 @Injectable({ providedIn: 'root' })
 export class LookupService {
   private api = inject(Api);
-  readonly data = signal<Lookups>({ unitType: 1, ranks: [], swimClassifications: [], units: [], positions: [], eventPositions: [], roles: [], awards: [] });
+  readonly data = signal<Lookups>({ unitType: 1, ranks: [], swimClassifications: [], units: [], positions: [], eventPositions: [], roles: [], awards: [], healthFormTypes: [] });
   /** Den, Patrol or Group (by the unit's type). */
   readonly groupWord = computed(() => groupWord(this.data().unitType));
   readonly directory = signal<{ id: number; displayName: string; userType: number; unit?: string }[]>([]);

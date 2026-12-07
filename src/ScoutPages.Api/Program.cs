@@ -159,6 +159,7 @@ builder.Services.AddScoped<MfaService>();
 builder.Services.AddSingleton<UnitSetup>();
 builder.Services.AddScoped<CurrentUser>();
 builder.Services.AddScoped<AccessService>();
+builder.Services.AddScoped<Reauth>();
 builder.Services.AddScoped<Audit>();
 builder.Services.AddScoped<Notifier>();
 builder.Services.AddSingleton<EmailTemplates>();

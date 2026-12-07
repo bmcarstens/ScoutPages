@@ -22,6 +22,8 @@ public class LookupsController(AppDbContext db, Audit audit, SiteAssets assets, 
             unitType = org,
             ranks = (await db.Ranks.AsNoTracking().Where(r => r.OrgType == org).OrderBy(r => r.Ordinal).Select(r => new { r.Id, r.Title, r.OrgType, r.Ordinal, r.IconVersion }).ToListAsync())
                 .Select(r => new { r.Id, r.Title, r.OrgType, r.Ordinal, iconUrl = ImageSniffer.IconUrl("ranks", r.Id, r.IconVersion) }),
+            healthFormTypes = await db.HealthFormTypes.AsNoTracking().Where(h => h.OrgType == org).OrderBy(h => h.Ordinal).ThenBy(h => h.Title)
+                .Select(h => new { h.Id, h.Title, h.ShortTitle, h.Url, h.Ordinal }).ToListAsync(),
             swimClassifications = await db.SwimClassifications.AsNoTracking().OrderBy(r => r.Ordinal).Select(r => new { r.Id, r.Title, r.Ordinal }).ToListAsync(),
             units = (await db.Units.AsNoTracking().Where(u => u.OrgType == org).OrderBy(u => u.Name).Select(u => new { u.Id, u.Name, u.OrgType, u.IconVersion }).ToListAsync())
                 .Select(u => new { u.Id, u.Name, u.OrgType, iconUrl = ImageSniffer.IconUrl("units", u.Id, u.IconVersion) }),
@@ -231,6 +233,102 @@ public class LookupsController(AppDbContext db, Audit audit, SiteAssets assets, 
         var r = await catalog.AddAwardsAsync(UnitType);
         await audit.LogAsync("DefaultAwardsAdded", detail: $"added={r.Added} restored={r.Restored} icons={r.Icons}");
         return Ok(new { added = r.Added, restored = r.Restored, icons = r.Icons });
+    }
+
+    // ───────────── Health forms ─────────────
+
+    /// <summary>A health form: its title, an optional short title for rosters (such as "A/B") and an optional download link.</summary>
+    public record HealthFormRequest(string Title, string? ShortTitle, string? Url);
+
+    private bool CanManageHealthForms => Me.Has(SystemRoles.UserManager);
+
+    /// <summary>Null when the request is fine; otherwise the reason.</summary>
+    private static string? CheckHealthForm(HealthFormRequest req, out string title, out string? shortTitle, out string? url)
+    {
+        title = req.Title?.Trim() ?? "";
+        shortTitle = string.IsNullOrWhiteSpace(req.ShortTitle) ? null : req.ShortTitle.Trim();
+        url = string.IsNullOrWhiteSpace(req.Url) ? null : req.Url.Trim();
+        if (title.Length is < 1 or > 150) return "Give the health form a name (up to 150 characters).";
+        if (shortTitle?.Length > 30) return "The short name can be at most 30 characters.";
+        if (url != null && (url.Length > 500 || !Uri.TryCreate(url, UriKind.Absolute, out var u) || (u.Scheme != Uri.UriSchemeHttps && u.Scheme != Uri.UriSchemeHttp)))
+            return "The download link must be a web address starting with https:// (up to 500 characters).";
+        return null;
+    }
+
+    /// <summary>
+    /// User Manager: adds a health form for the unit's type (after its existing ones). A removed form
+    /// with the same name comes back instead, so members who recorded it get it back.
+    /// </summary>
+    [Authorize, HttpPost("health-forms")]
+    public async Task<IActionResult> AddHealthForm([FromBody] HealthFormRequest req)
+    {
+        if (!CanManageHealthForms) return Forbidden();
+        if (CheckHealthForm(req, out var title, out var shortTitle, out var url) is { } error) return Problem400(error);
+        if (await db.HealthFormTypes.AnyAsync(h => h.OrgType == UnitType && h.Title == title)) return Problem400($"There's already a health form called {title}.");
+        var form = await db.HealthFormTypes.IgnoreQueryFilters(QueryFilters.AllButTenant).FirstOrDefaultAsync(h => h.OrgType == UnitType && h.Title == title && h.IsDeleted);
+        var next = (await db.HealthFormTypes.Where(h => h.OrgType == UnitType).MaxAsync(h => (int?)h.Ordinal) ?? -1) + 1;
+        if (form != null) { form.IsDeleted = false; form.DeletedAt = null; }
+        else db.HealthFormTypes.Add(form = new HealthFormType { Title = title, OrgType = UnitType });
+        form.ShortTitle = shortTitle; form.Url = url; form.Ordinal = next;
+        await db.SaveChangesAsync();
+        await audit.LogAsync("HealthFormTypeAdded", "HealthFormType", form.Id, title);
+        return Ok(new { form.Id });
+    }
+
+    /// <summary>User Manager: renames a health form or changes its short name or download link.</summary>
+    [Authorize, HttpPut("health-forms/{id:int}")]
+    public async Task<IActionResult> UpdateHealthForm(int id, [FromBody] HealthFormRequest req)
+    {
+        if (!CanManageHealthForms) return Forbidden();
+        if (CheckHealthForm(req, out var title, out var shortTitle, out var url) is { } error) return Problem400(error);
+        var form = await db.HealthFormTypes.FirstOrDefaultAsync(h => h.Id == id && h.OrgType == UnitType);
+        if (form == null) return NotFound();
+        if (await db.HealthFormTypes.AnyAsync(h => h.Id != id && h.OrgType == UnitType && h.Title == title)) return Problem400($"There's already a health form called {title}.");
+        var before = $"{form.Title} | {form.ShortTitle} | {form.Url}";
+        form.Title = title; form.ShortTitle = shortTitle; form.Url = url;
+        await db.SaveChangesAsync();
+        await audit.LogAsync("HealthFormTypeChanged", "HealthFormType", id, $"{before} -> {title} | {shortTitle} | {url}");
+        return NoContent();
+    }
+
+    /// <summary>User Manager: removes a health form (hidden; members keep the link and get it back if it's added again).</summary>
+    [Authorize, HttpDelete("health-forms/{id:int}")]
+    public async Task<IActionResult> RemoveHealthForm(int id)
+    {
+        if (!CanManageHealthForms) return Forbidden();
+        var form = await db.HealthFormTypes.FirstOrDefaultAsync(h => h.Id == id && h.OrgType == UnitType);
+        if (form == null) return NotFound();
+        db.HealthFormTypes.Remove(form); // soft delete
+        await db.SaveChangesAsync();
+        await audit.LogAsync("HealthFormTypeRemoved", "HealthFormType", id, form.Title);
+        return NoContent();
+    }
+
+    /// <summary>User Manager: removes every health form for the unit's type.</summary>
+    [Authorize, HttpDelete("health-forms")]
+    public async Task<IActionResult> RemoveAllHealthForms()
+    {
+        if (!CanManageHealthForms) return Forbidden();
+        var forms = await db.HealthFormTypes.Where(h => h.OrgType == UnitType).ToListAsync();
+        db.HealthFormTypes.RemoveRange(forms); // soft delete
+        await db.SaveChangesAsync();
+        await audit.LogAsync("HealthFormTypesRemoved", detail: $"{UnitType}: {forms.Count}");
+        return Ok(new { removed = forms.Count });
+    }
+
+    /// <summary>
+    /// User Manager: adds the Scouting America health forms for a pack or troop (the Annual Health and
+    /// Medical Record, A/B and A/B/C, with the link to download it). A form with the same name is reused.
+    /// </summary>
+    [Authorize, HttpPost("health-forms/defaults")]
+    public async Task<IActionResult> AddDefaultHealthForms()
+    {
+        if (!CanManageHealthForms) return Forbidden();
+        if (UnitCatalog.HealthForms(UnitType) == null)
+            return Problem400($"A {UnitType.ToString().ToLowerInvariant()} unit has no standard health forms; add its own instead.");
+        var r = await catalog.AddHealthFormsAsync(UnitType);
+        await audit.LogAsync("DefaultHealthFormTypesAdded", detail: $"added={r.Added} restored={r.Restored}");
+        return Ok(new { added = r.Added, restored = r.Restored });
     }
 
     public record RankRequest(string Title);

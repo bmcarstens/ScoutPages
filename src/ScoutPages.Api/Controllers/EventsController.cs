@@ -26,7 +26,8 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
     /// Unpublished events, and published ones before their show-on date, are visible only to Content Writers and Event
     /// Managers (who edit and publish them).
     /// </summary>
-    private bool SeesDrafts => IsManager || Me.Has(SystemRoles.ContentWriter);
+    /// <summary>Unpublished events too: Event Managers, Content Writers and Health Officers (who look after every event's health forms).</summary>
+    private bool SeesDrafts => IsManager || Me.Has(SystemRoles.ContentWriter) || Me.Has(SystemRoles.HealthOfficer);
     private bool CanSee(Event ev) => AccessService.IsShown(ev, DateTime.UtcNow) || SeesDrafts;
 
     private Task<Event?> LoadEvent(int id) => db.Events
@@ -604,7 +605,8 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             {
                 r.Id, r.UserId, r.User.DisplayName, r.User.Email, r.User.Phone, r.User.UserType, r.User.Allergies,
                 rank = r.User.Rank!.Title, swim = r.User.SwimClassification!.Title, r.User.SwimClassificationDate,
-                r.User.HealthDocumentType, r.User.HealthDocumentDate, hasHealth = r.User.HealthDocumentId != null,
+                healthFormType = r.User.HealthFormType == null ? null : (r.User.HealthFormType.ShortTitle ?? r.User.HealthFormType.Title),
+                r.User.HealthDocumentDate, hasHealth = r.User.HealthDocumentId != null,
                 ecId = r.EmergencyContactUserId, primary = r.User.PrimaryContactUserId,
                 needsConfirmation = r.RequiresGuardianConfirmation && r.GuardianConfirmedAt == null
             }).OrderBy(r => r.UserType).ThenBy(r => r.DisplayName).ToListAsync();
@@ -641,7 +643,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             return new
             {
                 r.UserId, name = r.DisplayName, r.Email, r.Phone, r.UserType, r.rank, r.Allergies,
-                swimClassification = r.swim, r.SwimClassificationDate, healthFormType = r.HealthDocumentType, healthFormDate = r.HealthDocumentDate,
+                swimClassification = r.swim, r.SwimClassificationDate, r.healthFormType, healthFormDate = r.HealthDocumentDate,
                 emergencyContactName = c?.DisplayName, emergencyContactPhone = c?.Phone, emergencyContactEmail = c?.Email,
                 positions = positions.Where(p => p.UserId == r.UserId).Select(p => titles[p.PositionTypeId]).ToList(),
                 answers = AnswersFor(r.Id),
@@ -657,7 +659,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
                 .Concat(questions.Select(q => q.Text)).Select(Csv)) + "\n");
             foreach (var r in rows)
                 sb.AppendLine(string.Join(",", new[] { r.name, UserTypes.Label(r.UserType), r.rank, r.Email, r.Phone, r.swimClassification,
-                    r.SwimClassificationDate?.ToString("yyyy-MM-dd"), r.healthFormType?.ToString(), r.healthFormDate?.ToString("yyyy-MM-dd"),
+                    r.SwimClassificationDate?.ToString("yyyy-MM-dd"), r.healthFormType, r.healthFormDate?.ToString("yyyy-MM-dd"),
                     r.Allergies, r.emergencyContactName, r.emergencyContactPhone, r.emergencyContactEmail, string.Join(" / ", r.positions) }
                     .Concat(r.answers).Select(Csv)));
             return File(Encoding.UTF8.GetBytes(sb.ToString()), "text/csv", $"roster-{id}.csv");
@@ -668,15 +670,19 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
 
     private static string Csv(string? v) => v == null ? "" : v.Contains(',') || v.Contains('"') || v.Contains('\n') ? $"\"{v.Replace("\"", "\"\"")}\"" : v;
 
-    /// <summary>All attendee health forms in one zip: Health Officer role or the event's assigned Health Officer only.</summary>
+    /// <summary>
+    /// All attendee health forms in one zip: Health Officer role (any event) or the event's assigned Health Officer only.
+    /// Needs a current identity confirmation (X-Reauth header); never while emulating.
+    /// </summary>
     [HttpGet("{id:int}/health-forms")]
-    public async Task<IActionResult> HealthForms(int id)
+    public async Task<IActionResult> HealthForms(int id, [FromServices] Reauth reauth)
     {
         if (!Me.Has(SystemRoles.HealthOfficer) && !await access.HasEventPositionAsync(id, EventPosition.HealthOfficer))
         {
             await audit.LogAsync("HealthFormsBundleDenied", "Event", id);
             return Forbidden();
         }
+        if (reauth.Check(Request) is { } refused) return refused;
         var attendees = await db.EventRsvps.Where(r => r.EventId == id && r.IsCurrent && r.Status == RsvpStatus.Yes && r.User.HealthDocumentId != null)
             .Select(r => new { r.UserId, r.User.DisplayName, docId = r.User.HealthDocumentId!.Value }).ToListAsync();
         var tmp = new FileStream(Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose);

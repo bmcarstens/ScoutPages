@@ -95,6 +95,48 @@ import { Roles, flip, hasFlag, orgTypeLabels, userTypeLabels, userTypeOptions } 
           keeping any icon you've uploaded. Removing ranks hides them; members get theirs back if the rank is added again.</p>
       }
     </details>
+    <details class="card admin-panel" [open]="isOpen('health')" (toggle)="remember('health', $event)">
+      <summary><h2>Health forms <span class="muted small">({{ lookups.data().healthFormTypes.length }})</span></h2></summary>
+      <p class="muted small">The health forms members record on their profile (Health &amp; safety tab), for this {{ org[lookups.data().unitType] | lowercase }}.
+        A download link lets members get the blank form. Whether members upload the completed file is set on the Appearance page.</p>
+      @for (f of lookups.data().healthFormTypes; track f.id) {
+        @if (editing?.id === f.id) {
+          <div class="admin-row">
+            <div class="row">
+              <label>Name <input [(ngModel)]="editing!.title" maxlength="150"></label>
+              <label style="flex:0 1 9rem">Short name <input [(ngModel)]="editing!.shortTitle" maxlength="30" placeholder="For rosters"></label>
+            </div>
+            <label>Download link <input type="url" [(ngModel)]="editing!.url" maxlength="500" placeholder="https://…"></label>
+            <div class="actions"><button class="small" (click)="saveHealthForm()" [disabled]="!editing!.title.trim()">Save</button>
+              <button class="small secondary" (click)="editing = null">Cancel</button></div>
+          </div>
+        } @else {
+          <div class="between admin-row">
+            <span>{{ f.title }} @if (f.shortTitle) { <span class="muted small">({{ f.shortTitle }})</span> }
+              @if (f.url) { <div class="small"><a [href]="f.url" target="_blank" rel="noopener">Blank form</a></div> }</span>
+            <span class="actions"><button class="small secondary" (click)="editing = { id: f.id, title: f.title, shortTitle: f.shortTitle ?? '', url: f.url ?? '' }">Edit</button>
+              <button class="small secondary" (click)="removeHealthForm(f)" [attr.aria-label]="'Remove ' + f.title">Remove</button></span>
+          </div>
+        }
+      } @empty { <p class="muted small">No health forms. Members can still record the date they completed one.</p> }
+      <div class="row" style="align-items:flex-end;margin-top:.6rem">
+        <label>New health form <input [(ngModel)]="newForm.title" maxlength="150" placeholder="Name"></label>
+        <label style="flex:0 1 9rem">Short name <input [(ngModel)]="newForm.shortTitle" maxlength="30" placeholder="Optional"></label>
+      </div>
+      <div class="row" style="align-items:flex-end">
+        <label>Download link <input type="url" [(ngModel)]="newForm.url" maxlength="500" placeholder="https://… (optional)"></label>
+        <button style="flex:0 0 auto" (click)="addHealthForm()" [disabled]="!newForm.title.trim()">Add</button>
+      </div>
+      <div class="actions" style="margin-top:.6rem">
+        @if (lookups.data().unitType === 1 || lookups.data().unitType === 2) {
+          <button class="small secondary" (click)="addHealthForms()">Add Scouting America forms</button> }
+        <button class="small danger" (click)="removeAllHealthForms()" [disabled]="!lookups.data().healthFormTypes.length">Remove all health forms</button>
+      </div>
+      @if (lookups.data().unitType === 1 || lookups.data().unitType === 2) {
+        <p class="small muted">Scouting America forms: the Annual Health and Medical Record (680-001), parts A/B and A/B/C, with a link to download it.
+          Removing a form hides it; members who recorded it get it back if it's added again.</p>
+      }
+    </details>
     <details class="card admin-panel" [open]="isOpen('awards')" (toggle)="remember('awards', $event)">
       <summary><h2>Awards <span class="muted small">({{ lookups.data().awards.length }})</span></h2></summary>
       <div style="max-height:320px;overflow:auto">
@@ -190,6 +232,28 @@ export class AdminPage {
     const n = kind === 'positions' ? this.lookups.data().positions.length : this.lookups.data().awards.length;
     if (!confirm(`Remove all ${n} ${kind}? Members' ${kind} are hidden until they're added again.`)) return;
     this.run(async () => { const r = await this.api.delete(`/api/lookups/${kind}`); this.msg.set(`Removed ${r.removed} ${kind}.`); });
+  }
+  newForm = { title: '', shortTitle: '', url: '' };
+  editing: { id: number; title: string; shortTitle: string; url: string } | null = null;
+  addHealthForm() {
+    const f = this.newForm;
+    this.run(async () => { await this.api.post('/api/lookups/health-forms', f); this.newForm = { title: '', shortTitle: '', url: '' }; }, `${f.title.trim()} added.`);
+  }
+  saveHealthForm() {
+    const f = this.editing!;
+    this.run(async () => { await this.api.put(`/api/lookups/health-forms/${f.id}`, f); this.editing = null; }, `${f.title.trim()} saved.`);
+  }
+  removeHealthForm(f: { id: number; title: string }) {
+    if (!confirm(`Remove ${f.title}? Members who recorded it no longer show a form until it's added again.`)) return;
+    this.run(() => this.api.delete(`/api/lookups/health-forms/${f.id}`), `${f.title} removed.`);
+  }
+  removeAllHealthForms() {
+    const n = this.lookups.data().healthFormTypes.length;
+    if (!confirm(`Remove all ${n} health forms?`)) return;
+    this.run(async () => { const r = await this.api.delete('/api/lookups/health-forms'); this.msg.set(`Removed ${r.removed} health forms.`); });
+  }
+  addHealthForms() {
+    this.run(async () => { const r = await this.api.post('/api/lookups/health-forms/defaults'); this.msg.set(`Health forms: ${r.added} added, ${r.restored} restored.`); });
   }
   addRanks(set: 'cub' | 'scouts') {
     this.run(async () => {

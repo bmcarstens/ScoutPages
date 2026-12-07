@@ -24,6 +24,8 @@ export interface HelpReader {
   guardian: boolean;
   messaging: boolean;
   equipment: boolean;
+  /** The unit collects health form files (otherwise members only record the form and date). */
+  healthUploads: boolean;
   /** Has accounts in other units (Switch unit). */
   otherUnits: boolean;
   unitType: number | undefined;
@@ -96,13 +98,14 @@ own profile. You get an email when you're approved. People invited by a User Man
     slug: 'your-profile', topic: 'Getting started', title: 'Updating your profile',
     summary: 'Your photo, contact details, allergies and how you sign in.',
     body: r => `
-Open **[Profile](/profile)** from the menu under your name.
+Open **[Profile](/profile)** from the menu under your name. It has tabs:
 
-- **Details**: your name, phone, address and (optionally) your Scouting America member ID.
-- **Photo**: shown on your profile card, in messages and on event attendee lists.
-- **Allergies**: shown to leaders${isYouth(r) ? ' and your parents and guardians' : ''} and on event rosters so they can plan meals and activities.
-- **Signing in**: connect a Google, Microsoft or Facebook account, change your password, or turn on two-step
-  verification for extra security.
+- **Profile**: your name, phone, address, (optionally) your Scouting America member ID, family and emergency
+  contacts, awards and which emails you get. Change your **photo** at the top; it's shown on your profile card, in
+  messages and on event attendee lists.
+- **Health & safety**: your health form, swim classification and **allergies**. Allergies are shown to
+  leaders${isYouth(r) ? ' and your parents and guardians' : ''} and on event rosters so they can plan meals and activities.
+- **Security**: connect a Google, Microsoft or Facebook account, or turn on two-step verification for extra security.
 
 Other members only see your **profile card**: your name, photo, rank and positions. Contact details stay with leaders.`,
   },
@@ -284,14 +287,18 @@ On an event, you see a row of RSVP buttons for yourself and each ${r.words.youth
 - If the event has a cost, it's shown as you answer.`,
   },
   {
-    slug: 'health-form', topic: 'Your family', title: 'Uploading a health form',
-    summary: 'Store the Annual Health and Medical Record safely.',
+    slug: 'health-form', topic: 'Your family', title: 'Your health form',
+    summary: 'Record the health form you completed and when.',
     body: r => `
-Most outings need a current **Annual Health and Medical Record**. Download it from [Documents](/documents), fill it in,
-then upload it on ${isYouth(r) || r.guardian ? 'the member\'s' : 'your'} profile under **Health form** with the date it was completed.
+Most outings need a current health form${r.unitType === 1 || r.unitType === 2 ? ', the **Annual Health and Medical Record**' : ''}.
+Open the **Health & safety** tab of ${isYouth(r) || r.guardian ? 'the member\'s' : 'your'} [profile](/profile) and use the
+**Blank form** link to download it. Fill it in, then choose which form it is and enter the date it was completed.
 
-Health forms are private. Only the member${r.guardian || isYouth(r) ? ', their parents and guardians' : ''}, the unit's
-Health Officer and the Health Officer of an event they attend can open them. Every view is recorded.`,
+` + (r.healthUploads ? `Then upload the completed form. Health forms are private. Only the
+member${r.guardian || isYouth(r) ? ', their parents and guardians' : ''}, the unit's Health Officer and the Health Officer of
+an event they attend can open them. Every view is recorded.`
+      : `Give the completed form to the unit's leaders: this unit doesn't keep health form files on the site. The date
+shows on event rosters, so leaders can see the form is current.`),
   },
   {
     slug: 'emergency-contacts', topic: 'Your family', title: 'Emergency contacts',
@@ -434,11 +441,18 @@ attendees can check it out for themselves. Members get an email receipt each tim
     summary: 'Review health forms and record swim classifications.',
     roles: [Roles.HealthOfficer],
     body: () => `
-As Health Officer you can open any member's health form from their page under **[Members](/members)**, and upload one
-for them. Every view and download is recorded in the audit log. Record **swim classifications** and test dates on the
+As Health Officer you can open any member's health form from the **Health & safety** tab of their page under
+**[Members](/members)**, and record or upload one for them. Every view and download is recorded in the audit log. Record **swim classifications** and test dates on the
 member's page; events can require a swim level.
 
-The Health Officer assigned to a particular event can open the forms of its attendees until 7 days after it ends.`,
+You see every event, including ones not yet published, whether or not you're attending. Open an event's
+**Roster** to check that attendees' forms are current, open each one, or **Download all health forms** for the event.
+
+The Health Officer assigned to a particular event can open the forms of its attendees until 7 days after it ends.
+
+Before a health form opens, you confirm it's you by entering your password again (or signing in again with Google,
+Microsoft or Facebook). That lasts 10 minutes. When you're done, delete every downloaded copy and shred printed copies,
+or give them to a leader who can destroy them.`,
   },
 
   // ───────────── User Manager ─────────────

@@ -36,6 +36,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ScoutPages.Cor
     public DbSet<UserRoleAssignment> UserRoleAssignments => Set<UserRoleAssignment>();
     public DbSet<UserRelationship> UserRelationships => Set<UserRelationship>();
     public DbSet<Rank> Ranks => Set<Rank>();
+    public DbSet<HealthFormType> HealthFormTypes => Set<HealthFormType>();
     public DbSet<Award> Awards => Set<Award>();
     public DbSet<Icon> Icons => Set<Icon>();
     public DbSet<UserAward> UserAwards => Set<UserAward>();
@@ -167,6 +168,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ScoutPages.Cor
         b.Entity<Document>(e =>
         {
             e.HasOne(d => d.User).WithMany().HasForeignKey(d => d.UserId);
+            e.HasOne<HealthFormType>().WithMany().HasForeignKey(d => d.HealthFormTypeId);
             e.Property(d => d.StoragePath).HasMaxLength(500);
             e.Property(d => d.FileName).HasMaxLength(255);
             e.Property(d => d.ContentType).HasMaxLength(255);
@@ -235,6 +237,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ScoutPages.Cor
         });
         b.Entity<Unit>(e => { e.Property(x => x.IconVersion).HasMaxLength(20); });
         b.Entity<Rank>(e => { e.Property(x => x.IconVersion).HasMaxLength(20); });
+        b.Entity<HealthFormType>(e =>
+        {
+            e.Property(x => x.Title).HasMaxLength(150);
+            e.Property(x => x.ShortTitle).HasMaxLength(30);
+            e.Property(x => x.Url).HasMaxLength(500);
+            e.Ignore(x => x.Label);
+        });
         b.Entity<Position>(e => { e.Property(x => x.IconVersion).HasMaxLength(20); });
         b.Entity<Award>(e =>
         {

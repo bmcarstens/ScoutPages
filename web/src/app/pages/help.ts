@@ -69,7 +69,7 @@ export class HelpPage {
     const unitType = this.units.unit()?.unitType;
     return {
       userType: me?.userType ?? 0, roles: me?.roles ?? [], guardian: (me?.scouts.length ?? 0) > 0,
-      messaging: this.branding.messagingFor(me?.userType), equipment: this.branding.equipmentEnabled(),
+      messaging: this.branding.messagingFor(me?.userType), equipment: this.branding.equipmentEnabled(), healthUploads: this.branding.healthUploadsEnabled(),
       otherUnits: this.auth.otherUnits().length > 0, unitType, words: helpWords(unitType),
     };
   });

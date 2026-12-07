@@ -3,8 +3,9 @@ import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
+import { HealthAccess } from '../shared/health-access';
 import { Auth } from '../core/auth';
-import { healthTypeLabels, userTypeLabels } from '../core/enums';
+import { userTypeLabels } from '../core/enums';
 
 @Component({
   imports: [RouterLink, DatePipe, FormsModule],
@@ -38,9 +39,9 @@ import { healthTypeLabels, userTypeLabels } from '../core/enums';
           <span class="badges">@if (r.isTestAccount) { <span class="badge amber">Test</span> } @if (!r.isApproved) { <span class="badge amber">Awaiting approval</span> }</span></div><div class="muted small">{{ r.unit }}</div></td>
         <td>{{ types[r.userType] }}</td><td>{{ r.rank }}</td><td>{{ r.scoutAccountId }}</td><td>{{ r.email }}</td>
         <td>{{ r.swimClassification }}</td><td>{{ r.swimClassificationDate | date: 'shortDate' }}</td>
-        <td>{{ health[r.healthDocumentType] }}</td><td>{{ r.healthDocumentDate | date: 'shortDate' }}</td>
+        <td>{{ r.healthFormType }}</td><td>{{ r.healthDocumentDate | date: 'shortDate' }}</td>
         <td class="no-print"><div class="actions">
-          @if (r.canDownloadHealth) { <button class="small secondary" (click)="api.view('/api/users/' + r.id + '/health-document')">Health form</button> }
+          @if (r.canDownloadHealth) { <button class="small secondary" (click)="health.open('/api/users/' + r.id + '/health-document', 'view', r.displayName + ': health form')">Health form</button> }
           @if (canEmulate(r)) { <button class="small secondary" (click)="emulate(r)">Emulate</button> }
         </div></td>
       </tr>
@@ -49,12 +50,13 @@ import { healthTypeLabels, userTypeLabels } from '../core/enums';
 })
 export class MembersPage {
   api = inject(Api);
+  health = inject(HealthAccess);
   private auth = inject(Auth);
   rows = signal<any[]>([]);
   err = signal(''); msg = signal('');
   awaiting = signal<any[]>([]);
   q = ''; inactive = false;
-  types = userTypeLabels; health = healthTypeLabels as Record<number, string>;
+  types = userTypeLabels;
   filtered = () => this.rows().filter(r => !this.q || (r.displayName + ' ' + r.email + ' ' + (r.unit ?? '')).toLowerCase().includes(this.q.toLowerCase()));
   canEmulate = (r: any) => r.isActive && r.id !== this.auth.me()?.id && this.auth.has(this.auth.roles.SystemManager) && !this.auth.me()?.emulatedBy;
   ngOnInit() { this.load(); this.loadAwaiting(); }

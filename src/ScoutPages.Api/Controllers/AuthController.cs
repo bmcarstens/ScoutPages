@@ -23,11 +23,13 @@ public static class ExternalAuth
 public class AuthController(
     UserManager<User> users, SignInManager<User> signIn, AppDbContext db, TokenService tokens,
     IMemoryCache cache, IDataProtectionProvider dp, AppSettings settings, IAuthenticationSchemeProvider schemes, BrandingStore branding, Notifier notifier,
-    OrgDirectory orgs, Audit audit, MfaService mfa, LocalLogin localLogin, LinkedAccounts linked, WelcomeMessages welcome) : ApiControllerBase
+    OrgDirectory orgs, Audit audit, MfaService mfa, LocalLogin localLogin, LinkedAccounts linked, WelcomeMessages welcome, Reauth reauth) : ApiControllerBase
 {
     private ITimeLimitedDataProtector Tickets => dp.CreateProtector("registration-ticket").ToTimeLimitedDataProtector();
     /// <summary>Linking a social login to a signed-in account: "userId:orgId", valid for a few minutes.</summary>
     private ITimeLimitedDataProtector LinkTickets => dp.CreateProtector("link-ticket").ToTimeLimitedDataProtector();
+    /// <summary>Confirming identity with a social login: "userId:orgId:returnPath", valid for a few minutes.</summary>
+    private ITimeLimitedDataProtector ReauthStarts => dp.CreateProtector("reauth-start").ToTimeLimitedDataProtector();
     private static readonly string[] Social = LocalLogin.SocialProviders;
 
     /// <summary>Public: which sign-in methods are enabled, the site name, and whether nobody has registered yet.</summary>
@@ -54,7 +56,7 @@ public class AuthController(
     /// </summary>
     /// <param name="link">A ticket from POST /api/auth/link-ticket: add this login to that account instead of signing in.</param>
     [HttpGet("external/{provider}")]
-    public async Task<IActionResult> External(string provider, [FromQuery] string? link = null)
+    public async Task<IActionResult> External(string provider, [FromQuery] string? link = null, [FromQuery] string? reauth = null)
     {
         if (!Social.Contains(provider) || await schemes.GetSchemeAsync(provider) == null) return NotFound();
         if (Tenant.Org is not { } org) return Redirect("/");
@@ -65,6 +67,16 @@ public class AuthController(
         {
             if (ReadLinkTicket(link) is not { } who || who.OrgId != org.Id) return Redirect(UnitPath(org, "/profile?linkError=expired"));
             props.Items["link"] = who.UserId.ToString();
+        }
+        if (reauth != null)
+        {
+            string[] parts;
+            try { parts = ReauthStarts.Unprotect(reauth).Split(':', 3); } catch { return Redirect(UnitPath(org, "/")); }
+            if (parts.Length != 3 || parts[1] != org.Id.ToString()) return Redirect(UnitPath(org, "/"));
+            props.Items["reauth"] = parts[0];
+            props.Items["return"] = parts[2];
+            // Ask the provider to sign in again rather than reuse its session where it supports that.
+            props.Parameters["prompt"] = "login";
         }
         return Challenge(props, provider);
     }
@@ -140,6 +152,21 @@ public class AuthController(
         result.Properties?.Items.TryGetValue("link", out linkId);
         if (linkId != null) return Redirect(UnitPath(org, "/profile?" + await LinkAsync(linkId, provider, LoginKey(org, key), user)));
 
+        // Confirming identity before opening health forms: the login must be the member's own.
+        string? reauthId = null, returnPath = null;
+        result.Properties?.Items.TryGetValue("reauth", out reauthId);
+        result.Properties?.Items.TryGetValue("return", out returnPath);
+        if (reauthId != null)
+        {
+            var back = LocalPath(returnPath);
+            var sep = back.Contains('?') ? '&' : '?';
+            if (user == null || user.Id.ToString() != reauthId || !user.IsActive || user.IsDeleted)
+                return Redirect(UnitPath(org, back + sep + "reauthError=1"));
+            var code = Guid.NewGuid().ToString("N");
+            cache.Set("reauth:" + code, user.Id, TimeSpan.FromMinutes(2));
+            return Redirect(UnitPath(org, back + sep + "reauth=" + code));
+        }
+
         if (user != null)
         {
             if (!user.IsActive || user.IsDeleted) return Redirect(UnitPath(org, "/login?error=inactive"));
@@ -155,6 +182,116 @@ public class AuthController(
             return Redirect(UnitPath(org, "/login?link=" + Uri.EscapeDataString(protectedTicket)));
         // Otherwise: registration.
         return Redirect(UnitPath(org, "/register?ticket=" + Uri.EscapeDataString(protectedTicket)));
+    }
+
+    /// <summary>A path in this site to come back to: starts with one slash, else the home page.</summary>
+    private static string LocalPath(string? path) =>
+        !string.IsNullOrEmpty(path) && path.StartsWith('/') && !path.StartsWith("//") && !path.StartsWith("/\\") && path.Length <= 500 ? path : "/";
+
+    // ───────────── Confirming identity (before opening health forms) ─────────────
+
+    /// <summary>Signed in: how you can confirm who you are: your password (and two-step code), or a linked social login.</summary>
+    [Authorize, HttpGet("reauth/options")]
+    public async Task<IActionResult> ReauthOptions()
+    {
+        var u = await users.FindByIdAsync(Me.Id.ToString());
+        if (u == null) return NotFound();
+        var enabled = new List<string>();
+        foreach (var p in Social) if (await schemes.GetSchemeAsync(p) != null) enabled.Add(p);
+        var logins = (await users.GetLoginsAsync(u)).Select(l => l.LoginProvider).Distinct(StringComparer.OrdinalIgnoreCase);
+        return Ok(new
+        {
+            password = await localLogin.AllowedAsync() && await users.HasPasswordAsync(u),
+            mfaMethod = MfaService.Required(u) ? u.MfaMethod : null,
+            providers = enabled.Where(p => logins.Contains(p, StringComparer.OrdinalIgnoreCase)),
+            emulating = Me.EmulatedBy != null,
+        });
+    }
+
+    public record ReauthRequest(string? Password, string? Code, bool Recovery = false);
+
+    /// <summary>
+    /// Signed in: confirms who you are with your password (and, with two-step verification on, the code: the first call
+    /// answers { mfaRequired, method, sentTo }). Returns { ticket, expiresAt } for the X-Reauth header. Wrong passwords
+    /// and codes count toward the account's lockout. Not while emulating.
+    /// </summary>
+    [Authorize, HttpPost("reauth")]
+    public async Task<IActionResult> ConfirmIdentity([FromBody] ReauthRequest req)
+    {
+        if (Me.EmulatedBy != null) return Forbidden("Health forms can't be opened while emulating someone.");
+        var u = await users.FindByIdAsync(Me.Id.ToString());
+        if (u == null) return NotFound();
+        if (!await localLogin.AllowedAsync() || !await users.HasPasswordAsync(u))
+            return Problem400("Confirm with the Google, Microsoft or Facebook account you sign in with.");
+        // Bad answers are 400s, not 401s: a 401 would sign the member out of the web app.
+        var check = await signIn.CheckPasswordSignInAsync(u, req.Password ?? "", lockoutOnFailure: true);
+        if (check.IsLockedOut) return Problem400("Account temporarily locked. Try again later.");
+        if (!check.Succeeded)
+        {
+            await audit.LogAsync("IdentityConfirmFailed", "User", u.Id, "password");
+            return Problem400("That password isn't right.");
+        }
+        if (MfaService.Required(u))
+        {
+            if (string.IsNullOrWhiteSpace(req.Code))
+            {
+                if (u.MfaMethod == MfaService.Email) await mfa.SendEmailCodeAsync(u, "confirm it's you");
+                return Ok(new { mfaRequired = true, method = u.MfaMethod, sentTo = MfaService.Mask(u.Email) });
+            }
+            if (!await mfa.VerifyAsync(u, req.Code, req.Recovery))
+            {
+                await users.AccessFailedAsync(u);
+                await audit.LogAsync("IdentityConfirmFailed", "User", u.Id, "two-step code");
+                return Problem400(req.Recovery ? "That recovery code isn't right, or it was already used." : "That code isn't right.");
+            }
+            await users.ResetAccessFailedCountAsync(u);
+        }
+        return await Confirmed("password" + (MfaService.Required(u) ? " and two-step code" : ""));
+    }
+
+    /// <summary>Signed in, two-step by email: sends a new code for confirming identity (at most one every 30 seconds).</summary>
+    [Authorize, HttpPost("reauth/email-code")]
+    public async Task<IActionResult> ReauthEmailCode()
+    {
+        var u = await users.FindByIdAsync(Me.Id.ToString());
+        if (u == null || u.MfaMethod != MfaService.Email) return Problem400("Use the code from your authenticator app.");
+        if (!await mfa.SendEmailCodeAsync(u, "confirm it's you")) return Problem400("A code was just sent. Wait a moment before asking for another.");
+        return Ok(new { sentTo = MfaService.Mask(u.Email) });
+    }
+
+    public record ReauthSocialRequest(string Provider, string? ReturnPath);
+
+    /// <summary>
+    /// Signed in: starts confirming identity with a linked social login. The web app opens the returned url; the provider
+    /// comes back to ReturnPath (in this unit) with ?reauth={code} for POST reauth/exchange, or ?reauthError=1.
+    /// </summary>
+    [Authorize, HttpPost("reauth/social")]
+    public async Task<IActionResult> ReauthSocial([FromBody] ReauthSocialRequest req)
+    {
+        if (Me.EmulatedBy != null) return Forbidden("Health forms can't be opened while emulating someone.");
+        var provider = Social.FirstOrDefault(p => string.Equals(p, req.Provider, StringComparison.OrdinalIgnoreCase));
+        if (provider == null || await schemes.GetSchemeAsync(provider) == null) return Problem400("That sign-in method isn't available.");
+        var ticket = ReauthStarts.Protect($"{Me.Id}:{Tenant.Require.Id}:{LocalPath(req.ReturnPath)}", TimeSpan.FromMinutes(10));
+        var org = Tenant.Require;
+        var url = $"/api/auth/external/{provider}?reauth={Uri.EscapeDataString(ticket)}" + (settings.MultiUnit ? $"&org={Uri.EscapeDataString(org.Slug)}" : "");
+        return Ok(new { url });
+    }
+
+    /// <summary>Signed in: swaps the one-time code from a social confirmation for { ticket, expiresAt }.</summary>
+    [Authorize, HttpPost("reauth/exchange")]
+    public async Task<IActionResult> ReauthExchange([FromBody] CodeRequest req)
+    {
+        if (!cache.TryGetValue("reauth:" + req.Code, out int userId) || userId != Me.Id || Me.EmulatedBy != null)
+            return Problem400("That confirmation expired. Try again.");
+        cache.Remove("reauth:" + req.Code);
+        return await Confirmed("social sign-in");
+    }
+
+    private async Task<IActionResult> Confirmed(string how)
+    {
+        var (ticket, expiresAt) = reauth.Issue();
+        await audit.LogAsync("IdentityConfirmed", "User", Me.Id, how);
+        return Ok(new { ticket, expiresAt });
     }
 
     /// <summary>Swaps the one-time code from a social sign-in for an API token.</summary>

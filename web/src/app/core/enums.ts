@@ -29,7 +29,6 @@ export const needsGender = (userType: number) => userType === UserType.Scout || 
 export const questionTypeLabels: Record<number, string> = { 1: 'Yes / No', 2: 'Select one', 3: 'Select many', 4: 'Rank choice' };
 export const docTypeLabels: Record<number, string> = { 1: 'General', 2: 'Form', 4: 'Flyer', 8: 'Health' };
 export const visibilityLabels: Record<number, string> = { 1: 'Public', 2: 'Registered Leaders', 4: 'Adults', 8: 'Youth' };
-export const healthTypeLabels: Record<number, string> = { 1: 'A/B', 2: 'A/B/C' };
 export const conditionLabels: Record<number, string> = { 1: 'New', 2: 'Good', 3: 'Fair', 4: 'Poor', 5: 'Damaged', 6: 'Lost' };
 export const relationshipLabels: Record<number, string> = { 1: 'Guardian', 2: 'Emergency contact' };
 export const Roles = {

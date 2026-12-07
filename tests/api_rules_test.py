@@ -2,8 +2,8 @@
 # Usage: BASE_URL=http://localhost:5080 STORAGE_DIR=./data/storage python3 tests/api_rules_test.py
 import json, urllib.request, sys, os, glob, uuid, re, base64
 B = os.environ.get("BASE_URL", "http://localhost:5080")
-def req(method, path, body=None, token=None, files=None, raw=False):
-    headers = {}
+def req(method, path, body=None, token=None, files=None, raw=False, headers=None):
+    headers = dict(headers or {})
     data = None
     if files:
         bnd = uuid.uuid4().hex; parts = []
@@ -219,21 +219,34 @@ check("allergies on the profile", prof(ids['S'], S)["allergies"] == "Peanuts (Ep
 check("leaders see allergies", prof(ids['S'], Bt)["allergies"] == "Peanuts (EpiPen)")
 
 pdf = b"%PDF-1.4 secret health info"
+HF = {h["shortTitle"]: h["id"] for h in req("GET", "/api/lookups")[1]["healthFormTypes"]}
+check("a troop starts with the Annual Health and Medical Record A/B and A/B/C", {"A/B", "A/B/C"} <= set(HF), HF)
+check("a health form needs its type", req("POST", f"/api/users/{ids['S']}/health-document", token=G,
+      files={"file": ("health.pdf", pdf, "application/pdf"), "completedOn": "2026-01-15", "storageAuthorized": "true"})[0] == 400)
 check("a health form needs the uploader's authorization to store it", req("POST", f"/api/users/{ids['S']}/health-document", token=G,
-      files={"file": ("health.pdf", pdf, "application/pdf"), "completedOn": "2026-01-15", "type": "2"})[0] == 400)
-s, b = req("POST", f"/api/users/{ids['S']}/health-document", token=G, files={"file": ("health.pdf", pdf, "application/pdf"), "completedOn": "2026-01-15", "type": "2", "storageAuthorized": "true"})
+      files={"file": ("health.pdf", pdf, "application/pdf"), "completedOn": "2026-01-15", "typeId": str(HF["A/B/C"])})[0] == 400)
+s, b = req("POST", f"/api/users/{ids['S']}/health-document", token=G, files={"file": ("health.pdf", pdf, "application/pdf"), "completedOn": "2026-01-15", "typeId": str(HF["A/B/C"]), "storageAuthorized": "true"})
 check("guardian uploads scout health form", s == 200, b)
 files = [f for f in glob.glob(os.environ.get("STORAGE_DIR", "./data/storage") + "/**/*", recursive=True) if os.path.isfile(f)]
 check("health form encrypted at rest", all(b"secret health" not in open(f, "rb").read() for f in files) and len(files) > 0)
 root = os.path.abspath(os.environ.get("STORAGE_DIR", "./data/storage"))
 check("files are in the unit's folder (its organization id)", all(os.path.relpath(f, root).split(os.sep)[0] == "1" for f in files), [os.path.relpath(f, root) for f in files][:5])
-check("guardian can download", req("GET", f"/api/users/{ids['S']}/health-document", token=G, raw=True) == (200, pdf))
-check("scout (owner) can download", req("GET", f"/api/users/{ids['S']}/health-document", token=S, raw=True)[0] == 200)
-check("other leader denied", req("GET", f"/api/users/{ids['S']}/health-document", token=Bt)[0] == 403)
-check("HO role can download", req("GET", f"/api/users/{ids['S']}/health-document", token=A, raw=True)[0] == 200)
-s, hd = req("PUT", f"/api/users/{ids['S']}/health-date", {"completedOn": "2026-03-01", "type": 1}, G)
+def confirm(token, password="Password1234"):
+    """Confirms identity (re-login) and returns the X-Reauth header for opening health forms."""
+    s, b = req("POST", "/api/auth/reauth", {"password": password}, token)
+    return {"X-Reauth": b["ticket"]} if s == 200 and b.get("ticket") else {}
+s2, b2 = req("GET", f"/api/users/{ids['S']}/health-document", token=G)
+check("opening a health form needs the identity confirmed", s2 == 403 and b2.get("reauthRequired"), b2)
+check("a wrong password doesn't confirm it (and doesn't sign out)", req("POST", "/api/auth/reauth", {"password": "nope"}, G)[0] == 400)
+check("a forged confirmation is refused", req("GET", f"/api/users/{ids['S']}/health-document", token=G, headers={"X-Reauth": "forged"})[0] == 403)
+check("someone else's confirmation is refused", req("GET", f"/api/users/{ids['S']}/health-document", token=G, headers=confirm(A))[0] == 403)
+check("guardian can download", req("GET", f"/api/users/{ids['S']}/health-document", token=G, raw=True, headers=confirm(G)) == (200, pdf))
+check("scout (owner) can download", req("GET", f"/api/users/{ids['S']}/health-document", token=S, raw=True, headers=confirm(S))[0] == 200)
+check("other leader denied", req("GET", f"/api/users/{ids['S']}/health-document", token=Bt)[0] == 403 and not req("GET", f"/api/users/{ids['S']}/health-document", token=Bt)[1].get("reauthRequired"))
+check("HO role can download", req("GET", f"/api/users/{ids['S']}/health-document", token=A, raw=True, headers=confirm(A))[0] == 200)
+s, hd = req("PUT", f"/api/users/{ids['S']}/health-date", {"completedOn": "2026-03-01", "typeId": HF["A/B"]}, G)
 check("a guardian saves the form type and date completed without a file", s == 200 and hd["healthDocumentDate"] == "2026-03-01"
-      and (lambda u: u["healthDocumentDate"] == "2026-03-01" and u["healthDocumentType"] == 1)(req("GET", f"/api/users/{ids['S']}", token=G)[1]), hd)
+      and (lambda u: u["healthDocumentDate"] == "2026-03-01" and u["healthFormTypeId"] == HF["A/B"] and u["healthFormType"] == "A/B")(req("GET", f"/api/users/{ids['S']}", token=G)[1]), hd)
 check("...not someone else", req("PUT", f"/api/users/{ids['S']}/health-date", {"completedOn": "2026-03-01"}, Bt)[0] == 403)
 check("...and not a future date", req("PUT", f"/api/users/{ids['S']}/health-date", {"completedOn": "2099-01-01"}, G)[0] == 400)
 s, al = req("PUT", f"/api/users/{ids['S']}/allergies", {"allergies": "  Peanuts (EpiPen)  "}, G)
@@ -337,8 +350,10 @@ check("roster download has a column per question", s == 200 and rcsv.decode("utf
 check("Event Master still blocked from health doc", req("GET", f"/api/users/{ids['S']}/health-document", token=Bt)[0] == 403)
 req("POST", f"/api/events/{eid}/assignments", {"userId": ids['D'], "position": HO}, A)
 check("roster lists position titles", any(x["positions"] == ["Health Officer"] for x in req("GET", f"/api/events/{eid}/roster", token=A)[1]["rows"]))
-check("event Health Officer can download attendee form", req("GET", f"/api/users/{ids['S']}/health-document", token=D, raw=True)[0] == 200)
-check("event HO bundle", req("GET", f"/api/events/{eid}/health-forms", token=D, raw=True)[0] == 200)
+check("event Health Officer can download attendee form", req("GET", f"/api/users/{ids['S']}/health-document", token=D, raw=True, headers=confirm(D))[0] == 200)
+check("event HO bundle needs the identity confirmed", req("GET", f"/api/events/{eid}/health-forms", token=D)[0] == 403)
+check("event HO bundle", req("GET", f"/api/events/{eid}/health-forms", token=D, raw=True, headers=confirm(D))[0] == 200)
+check("Health Officer role: any event's bundle", req("GET", f"/api/events/{eid}/health-forms", token=A, raw=True, headers=confirm(A))[0] == 200)
 check("non-attending leader can't post event message", req("POST", f"/api/events/{eid}/messages", {"message": "hi", "expires": True}, A)[0] == 403)
 check("attending leader posts event message", req("POST", f"/api/events/{eid}/messages", {"message": "Bus leaves 5pm", "expires": True}, Bt)[0] == 200)
 opts = req("GET", f"/api/events/{eid}", token=S)[1]["people"][0]["contactOptions"]
@@ -657,7 +672,7 @@ a_roles = [r["id"] for t, r in roles.items() if t != "System Manager"]
 check("last System Manager can't drop the role", req("PUT", f"/api/users/{ids['A']}/roles", a_roles, A)[0] == 400)
 check("SM grants System Manager", req("PUT", f"/api/users/{ids['D']}/roles", [UM, SM], A)[0] == 204)
 check("D is now System Manager", "System Manager" in me(D)["roles"])
-s, b = req("POST", f"/api/users/{ids['C']}/health-document", token=D, files={"file": ("c.pdf", b"%PDF-1.4 c", "application/pdf"), "completedOn": "2026-02-01", "type": "1", "storageAuthorized": "true"})
+s, b = req("POST", f"/api/users/{ids['C']}/health-document", token=D, files={"file": ("c.pdf", b"%PDF-1.4 c", "application/pdf"), "completedOn": "2026-02-01", "typeId": str(HF["A/B"]), "storageAuthorized": "true"})
 check("User Manager uploads anyone's health form", s == 200, b)
 check("...but still can't open it", req("GET", f"/api/users/{ids['C']}/health-document", token=D)[0] == 403)
 stored = lambda: [f for f in glob.glob(os.environ.get("STORAGE_DIR", "./data/storage") + "/**/*", recursive=True) if os.path.isfile(f)]
@@ -708,7 +723,7 @@ check("Event Manager still can't publish a flyer", req("POST", "/api/documents",
 ho = req("POST", "/api/auth/login", {"email": "a+HealthOfficer@x.org", "password": pw})[1]["token"]
 check("Health Officer opens member pages", req("GET", f"/api/users/{ids['G']}", token=ho)[0] == 200)
 check("Health Officer records a swim test", req("PUT", f"/api/users/{ids['G']}/swim", {"swimClassificationId": lk["swimClassifications"][0]["id"], "swimClassificationDate": "2026-05-01"}, ho)[0] == 204)
-check("Health Officer uploads a health form", req("POST", f"/api/users/{ids['G']}/health-document", token=ho, files={"file": ("g.pdf", b"%PDF-1.4 g", "application/pdf"), "completedOn": "2026-02-01", "type": "1", "storageAuthorized": "true"})[0] == 200)
+check("Health Officer uploads a health form", req("POST", f"/api/users/{ids['G']}/health-document", token=ho, files={"file": ("g.pdf", b"%PDF-1.4 g", "application/pdf"), "completedOn": "2026-02-01", "typeId": str(HF["A/B"]), "storageAuthorized": "true"})[0] == 200)
 # Who sees drafts: Content Writers (posts and events), Event Managers (events); nobody else.
 cw = req("POST", "/api/auth/login", {"email": "a+ContentWriter@x.org", "password": pw})[1]["token"]
 dpost = req("POST", "/api/posts", {"title": "CW draft", "description": "x", "audience": 0, "isPublic": False, "readRsvpRequired": False,
@@ -716,7 +731,9 @@ dpost = req("POST", "/api/posts", {"title": "CW draft", "description": "x", "aud
 devent = req("POST", "/api/events", {**ev, "title": "EM draft", "questions": [], "costs": [], "isPublished": False}, A)[1]["id"]
 check("Content Writer sees draft posts and events", req("GET", f"/api/posts/{dpost}", token=cw)[0] == 200 and req("GET", f"/api/events/{devent}", token=cw)[0] == 200)
 check("Event Manager sees draft events but not draft posts", req("GET", f"/api/events/{devent}", token=em)[0] == 200 and req("GET", f"/api/posts/{dpost}", token=em)[0] == 404)
-check("other roles see no drafts", req("GET", f"/api/events/{devent}", token=ho)[0] == 404 and req("GET", f"/api/posts/{dpost}", token=ho)[0] == 404)
+check("a Health Officer sees draft events (to look after health forms) but not draft posts",
+      req("GET", f"/api/events/{devent}", token=ho)[0] == 200 and req("GET", f"/api/posts/{dpost}", token=ho)[0] == 404)
+check("other members see no drafts", req("GET", f"/api/events/{devent}", token=S)[0] == 404 and req("GET", f"/api/posts/{dpost}", token=S)[0] == 404)
 check("all test accounts share it", req("POST", "/api/auth/login", {"email": "a+Youth2Guardian2@x.org", "password": pw})[0] == 200)
 s, t2 = req("POST", "/api/system/test-accounts", token=A)
 check("second run reuses accounts and password", s == 200 and t2["created"] == 0 and t2["updated"] == 38 and t2["password"] == pw, t2)
@@ -729,7 +746,8 @@ s, b = req("POST", f"/api/system/emulate/{ids['G']}", token=A)
 check("SM emulates a member", s == 200, b); E = b["token"]
 m = me(E)
 check("emulated session is the member, flagged with the SM", m["id"] == ids["G"] and m["emulatedBy"]["id"] == ids["A"], m)
-check("emulated member's own access applies", req("GET", f"/api/users/{ids['S']}/health-document", token=E, raw=True)[0] == 200)
+check("health forms can't be opened while emulating", req("GET", f"/api/users/{ids['S']}/health-document", token=E, headers=confirm(E))[0] == 403
+      and req("POST", "/api/auth/reauth", {"password": "Password1234"}, E)[0] == 403)
 check("emulated session can't use system pages", req("GET", "/api/system", token=E)[0] == 403)
 check("emulation can't be chained", req("POST", f"/api/system/emulate/{ids['S']}", token=E)[0] == 403)
 # Two-step verification (email-and-password sign-in only) with an authenticator app
@@ -800,7 +818,7 @@ check("logo is kept in the storage location", any(open(f, "rb").read() == png fo
 b = req("GET", "/api/branding")[1]
 check("logo served publicly", b["logoUrl"] and req("GET", b["logoUrl"], raw=True) == (200, png), b)
 fb = req("GET", "/api/branding")[1]["features"]
-check("messaging and equipment are on by default, messaging for every member type", fb == {"messaging": True, "equipment": True, "messagingUserTypes": 31}, fb)
+check("messaging and equipment are on by default, messaging for every member type", fb == {"messaging": True, "equipment": True, "messagingUserTypes": 31, "healthUploads": True}, fb)
 check("SM turns messaging off for scouts", req("PUT", "/api/branding", {"siteName": "Troop 42", "colors": {"button": "#123456"}, "features": {"messaging": True, "equipment": True, "messagingUserTypes": 30}}, A)[0] == 204
       and req("GET", "/api/branding")[1]["features"]["messagingUserTypes"] == 30)
 s, b = req("GET", "/api/channels", token=S)

@@ -8,7 +8,8 @@ namespace ScoutPages.Api.Services;
 
 /// <summary>Site title, colors and logo chosen by a System Manager. Stored in SiteSettings, so a site reset keeps them.</summary>
 public record Branding(string SiteName, string? CustomSiteName, IReadOnlyDictionary<string, string> Colors, string? LogoVersion, string? LogoContentType,
-    bool MessagingEnabled = true, bool EquipmentEnabled = true, UserType MessagingUserTypes = BrandingStore.AllMemberTypes)
+    bool MessagingEnabled = true, bool EquipmentEnabled = true, UserType MessagingUserTypes = BrandingStore.AllMemberTypes,
+    bool HealthUploadsEnabled = true)
 {
     /// <summary>Whether a member of this type can use Messaging (members without a type always can).</summary>
     public bool MessagingFor(UserType type) => MessagingEnabled && (type == UserType.None || (MessagingUserTypes & type) != 0);
@@ -25,6 +26,8 @@ public class BrandingStore(IServiceScopeFactory scopes, IHttpContextAccessor htt
     /// <summary>"false" turns the feature off; missing means on.</summary>
     public const string MessagingKey = "Features.Messaging";
     public const string EquipmentKey = "Features.Equipment";
+    /// <summary>"false": the unit doesn't collect health form files (members still record the form type and date).</summary>
+    public const string HealthUploadsKey = "Features.HealthUploads";
     /// <summary>
     /// The member types that can use Messaging (UserType flags). Missing means the default for the unit's type: everyone
     /// in a troop; everyone but Scouts in a pack (Cub Scouts are young for chat).
@@ -84,7 +87,7 @@ public class BrandingStore(IServiceScopeFactory scopes, IHttpContextAccessor htt
         using var scope = scopes.CreateScope();
         scope.ServiceProvider.GetRequiredService<TenantContext>().Set(org);
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var keys = new[] { SiteNameKey, ColorsKey, LogoTypeKey, LogoVersionKey, MessagingKey, EquipmentKey, MessagingTypesKey };
+        var keys = new[] { SiteNameKey, ColorsKey, LogoTypeKey, LogoVersionKey, MessagingKey, EquipmentKey, MessagingTypesKey, HealthUploadsKey };
         var rows = await db.SiteSettings.AsNoTracking().Where(s => keys.Contains(s.Key)).ToDictionaryAsync(s => s.Key, s => s.Value, ct);
         var custom = rows.GetValueOrDefault(SiteNameKey);
         Dictionary<string, string> colors;
@@ -95,7 +98,8 @@ public class BrandingStore(IServiceScopeFactory scopes, IHttpContextAccessor htt
             MessagingEnabled: rows.GetValueOrDefault(MessagingKey) != "false",
             EquipmentEnabled: rows.GetValueOrDefault(EquipmentKey) != "false",
             MessagingUserTypes: int.TryParse(rows.GetValueOrDefault(MessagingTypesKey), out var types)
-                ? (UserType)types & AllMemberTypes : DefaultMessagingTypes(org.UnitType));
+                ? (UserType)types & AllMemberTypes : DefaultMessagingTypes(org.UnitType),
+            HealthUploadsEnabled: rows.GetValueOrDefault(HealthUploadsKey) != "false");
         cache[id] = branding;
         return branding;
     }

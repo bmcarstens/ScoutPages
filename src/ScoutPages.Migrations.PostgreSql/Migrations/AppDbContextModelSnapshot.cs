@@ -441,6 +441,9 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.Property<int?>("HealthDocumentType")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("HealthFormTypeId")
+                        .HasColumnType("integer");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
@@ -480,6 +483,8 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("HealthFormTypeId");
 
                     b.HasIndex("OrganizationId");
 
@@ -1426,6 +1431,55 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.HasIndex("UnitId");
 
                     b.ToTable("EventUnits");
+                });
+
+            modelBuilder.Entity("ScoutPages.Core.Entities.HealthFormType", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("Ordinal")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("OrgType")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("OrganizationId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ShortTitle")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Url")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId");
+
+                    b.ToTable("HealthFormTypes");
                 });
 
             modelBuilder.Entity("ScoutPages.Core.Entities.Icon", b =>
@@ -2401,6 +2455,9 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.Property<int?>("HealthDocumentType")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("HealthFormTypeId")
+                        .HasColumnType("integer");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
@@ -2493,6 +2550,8 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                         .IsUnique();
 
                     b.HasIndex("HealthDocumentId");
+
+                    b.HasIndex("HealthFormTypeId");
 
                     b.HasIndex("NormalizedEmail")
                         .HasDatabaseName("EmailIndex");
@@ -2854,6 +2913,11 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
 
             modelBuilder.Entity("ScoutPages.Core.Entities.Document", b =>
                 {
+                    b.HasOne("ScoutPages.Core.Entities.HealthFormType", null)
+                        .WithMany()
+                        .HasForeignKey("HealthFormTypeId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("ScoutPages.Core.Entities.Organization", null)
                         .WithMany()
                         .HasForeignKey("OrganizationId")
@@ -3300,6 +3364,15 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.Navigation("Unit");
                 });
 
+            modelBuilder.Entity("ScoutPages.Core.Entities.HealthFormType", b =>
+                {
+                    b.HasOne("ScoutPages.Core.Entities.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("ScoutPages.Core.Entities.Icon", b =>
                 {
                     b.HasOne("ScoutPages.Core.Entities.Organization", null)
@@ -3594,6 +3667,11 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                         .HasForeignKey("HealthDocumentId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("ScoutPages.Core.Entities.HealthFormType", "HealthFormType")
+                        .WithMany()
+                        .HasForeignKey("HealthFormTypeId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("ScoutPages.Core.Entities.Organization", null)
                         .WithMany()
                         .HasForeignKey("OrganizationId")
@@ -3626,6 +3704,8 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("HealthDocument");
+
+                    b.Navigation("HealthFormType");
 
                     b.Navigation("PhotoDocument");
 

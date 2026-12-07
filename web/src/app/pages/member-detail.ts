@@ -7,10 +7,12 @@ import { Api, errorText } from '../core/api';
 import { UnitService } from '../core/unit';
 import { Auth } from '../core/auth';
 import { LookupService, groupPositions } from '../core/lookups';
+import { BrandingService } from '../core/branding';
+import { HealthAccess } from '../shared/health-access';
 import { IconSelect, iconOptions } from '../shared/icon-select';
 import { MfaSettings } from '../shared/mfa-settings';
 import { EmailPreferences } from '../shared/email-preferences';
-import { Roles, UserType, entries, genderOptions, healthTypeLabels, needsGender, relationshipLabels, userTypeLabels, userTypeOptions } from '../core/enums';
+import { Roles, UserType, entries, genderOptions, needsGender, relationshipLabels, userTypeLabels, userTypeOptions } from '../core/enums';
 
 @Component({
   imports: [FormsModule, DatePipe, RouterLink, IconSelect, MfaSettings, EmailPreferences],
@@ -35,250 +37,291 @@ import { Roles, UserType, entries, genderOptions, healthTypeLabels, needsGender,
           }
         </div>
       </div>
-      @if (isUm() && !isSelf()) {
-        @if (u.isActive) { <button class="small secondary" (click)="setActive(false)">Deactivate</button> }
-        @else { <button class="small" (click)="setActive(true)">Reactivate</button> }
-      }
       @if (canEmulate()) { <button class="small secondary" (click)="emulate()">Emulate</button> }
       @if (u.canEdit) { <label class="btn secondary small">Change photo<input type="file" accept=".jpg,.jpeg,.png,.gif,.webp" hidden (change)="uploadPhoto($any($event.target).files[0])"></label> }
     </div>
 
-    <div class="grid" style="margin-top:1rem">
-      <div class="card">
-        <h2 style="margin-top:0">Profile</h2>
-        @if (u.canEdit) {
-          <label>Display name <input [(ngModel)]="p.displayName"></label>
-          <div class="row"><label>Phone <input [(ngModel)]="p.phone"></label><label>Time zone <input [(ngModel)]="p.timeZone"></label></div>
-          <div class="row"><label>Date of birth <input type="date" [(ngModel)]="p.dateOfBirth"></label>
-            <label>Gender {{ needsGender(u.userType) ? '*' : '' }} <select [(ngModel)]="p.gender"><option value="">—</option>@for (g of genders; track g) { <option [value]="g">{{ g }}</option> }</select></label></div>
-          <label>{{ lookups.groupWord() }} <app-icon-select [(ngModel)]="p.unitId" [options]="unitOptions()" [ariaLabel]="lookups.groupWord()" /></label>
-          <label>Address <textarea [(ngModel)]="p.address" style="min-height:60px"></textarea></label>
-          <label>Scout Account ID (optional) <input [(ngModel)]="p.scoutAccountId" maxlength="50"></label>
-          <button (click)="saveProfile()">Save profile</button>
-        } @else {
-          <div>Email: {{ u.email }}</div><div>Phone: {{ u.phone }}</div>
-          @if (u.address) { <div>Address: {{ u.address }}</div> }
-          @if (u.scoutAccountId) { <div>Scout Account ID: {{ u.scoutAccountId }}</div> }
-          @if (u.dateOfBirth) { <div>DOB: {{ u.dateOfBirth | date: 'mediumDate' }}</div> }
-        }
-        <div style="margin-top:.6rem" class="small muted">Email: {{ u.email }} · Swim: {{ u.swimClassification || '—' }} {{ u.swimClassificationDate ? '(' + (u.swimClassificationDate | date: 'shortDate') + ')' : '' }}</div>
-        @if (u.roles.length) { <div class="small">Roles: {{ names(u.roles) }}</div> }
-      </div>
+    <div class="tabs" role="tablist" style="margin-top:1rem">
+      @for (t of tabs(); track t.key) {
+        <button type="button" role="tab" [class.active]="tab() === t.key" [attr.aria-selected]="tab() === t.key" (click)="setTab(t.key)">{{ t.label }}</button>
+      }
+    </div>
 
-      <div class="card">
-        <h2 style="margin-top:0">Health form</h2>
-        <p class="small muted">Protected health information. Only Health Officers, {{ isSelf() ? 'you' : 'this member' }}{{ u.userType === 1 ? ' and their guardians' : '' }} can open it.</p>
-        <div>Type: {{ u.healthDocumentType ? health[u.healthDocumentType] : 'none on file' }}</div>
-        <div>Completed: {{ (u.healthDocumentDate | date: 'mediumDate') || '—' }}</div>
-        <div>File: {{ u.hasHealthForm ? 'on file' : 'none uploaded' }}</div>
-        <div class="actions" style="margin-top:.4rem">
-          @if (u.canViewHealth) { <button class="small secondary" (click)="api.view('/api/users/' + u.id + '/health-document')">Download health form</button> }
-          @if (u.hasHealthForm && u.canUploadHealth) { <button class="small danger" (click)="removeDlg.showModal()">Remove health form</button> }
-        </div>
-        <dialog #removeDlg class="card" style="max-width:520px;width:95vw;padding:1rem">
-          <h2 style="margin-top:0">Remove health form?</h2>
-          <p>This deletes the health form stored for <strong>{{ u.displayName }}</strong>, including earlier versions it replaced. It can't be undone.</p>
-          <p class="warn small">Without a form on file, a physical (paper) copy may need to be given to the unit's leadership before taking part in
-            some activities, such as campouts and high-adventure trips.</p>
-          <p class="small muted">The form type and date completed stay on the profile; change or clear them above.</p>
-          <div class="actions">
-            <button type="button" class="danger" (click)="removeDlg.close(); removeHealth()">Remove health form</button>
-            <button type="button" class="secondary" (click)="removeDlg.close()">Cancel</button>
-          </div>
-        </dialog>
-        @if (u.canUploadHealth) {
-          <label style="margin-top:.6rem">Form type <select [(ngModel)]="h.type"><option [ngValue]="1">A/B</option><option [ngValue]="2">A/B/C</option></select></label>
-          <label>Date completed <input type="date" [(ngModel)]="h.completedOn"></label>
-          <button class="secondary" (click)="saveHealthDate()" [disabled]="!h.completedOn" title="Saves the form type and date without uploading a file">Save</button>
-          <label style="margin-top:.8rem">File <input type="file" accept=".pdf,.jpg,.jpeg,.png,.gif,.webp" (change)="h.file = $any($event.target).files[0]"></label>
-          <button (click)="healthAuthorized = false; healthDlg.showModal()" [disabled]="!h.file || !h.completedOn">Upload health form</button>
-          <!-- Before a health form is stored, the uploader authorizes keeping it electronically (the server requires it too). -->
-          <dialog #healthDlg class="card" style="max-width:560px;width:95vw;padding:1rem">
-            <h2 style="margin-top:0">Authorize electronic storage</h2>
-            <p>You're uploading a health and medical form for <strong>{{ u.displayName }}</strong>. It contains private medical information.</p>
-            <p>By continuing, you confirm that you are this member, their parent or legal guardian, or a leader the member or their family has asked to
-              upload it, and you <strong>authorize this website to store the form electronically</strong>.</p>
-            <ul class="small">
-              <li>Only the member, their guardians, the unit's Health Officer and the Health Officer of an event they attend can open it. Every opening
-                is recorded.</li>
-              <li>It replaces the form on file, and it can be replaced at any time. To have it removed, ask the unit's leaders.</li>
-              <li>Your authorization, with your name and the time, is recorded in the unit's audit log.</li>
-            </ul>
-            <p class="small"><a routerLink="/privacy" target="_blank">Privacy policy</a></p>
-            <label class="check"><input type="checkbox" [(ngModel)]="healthAuthorized">I authorize the electronic storage of this health form.</label>
-            <div class="actions" style="margin-top:.8rem">
-              <button type="button" [disabled]="!healthAuthorized" (click)="healthDlg.close(); uploadHealth()">Authorize and upload</button>
-              <button type="button" class="secondary" (click)="healthDlg.close()">Cancel</button>
+    @switch (tab()) {
+      @case ('health') {
+        <div class="grid">
+          <div class="card">
+            <h2 style="margin-top:0">Health form</h2>
+            <p class="small muted">Protected health information. Only Health Officers, {{ isSelf() ? 'you' : 'this member' }}{{ u.userType === 1 ? ' and their guardians' : '' }} can open it.</p>
+            <div>Form: {{ u.healthFormTitle || 'none on file' }}</div>
+            <div>Completed: {{ (u.healthDocumentDate | date: 'mediumDate') || '—' }}</div>
+            @if (brand.healthUploadsEnabled() || u.hasHealthForm) { <div>File: {{ u.hasHealthForm ? 'on file' : 'none uploaded' }}</div> }
+            @if (blankForms().length) {
+              <div class="small" style="margin-top:.4rem">Blank {{ blankForms().length === 1 ? 'form' : 'forms' }}:
+                @for (f of blankForms(); track f.id; let last = $last) { <a [href]="f.url" target="_blank" rel="noopener">{{ f.title }}</a>{{ last ? '' : ' · ' }} }</div>
+            }
+            <div class="actions" style="margin-top:.4rem">
+              @if (u.canViewHealth) { <button class="small secondary" (click)="health.open('/api/users/' + u.id + '/health-document', 'view', u.displayName + ': health form')">Open health form</button> }
+              @if (u.hasHealthForm && u.canUploadHealth) { <button class="small danger" (click)="removeDlg.showModal()">Remove health form</button> }
             </div>
-          </dialog>
-        }
-        @if (u.canEdit || u.allergies) { <h3 style="margin:1.2rem 0 .4rem">Allergies</h3> }
-        @if (u.canEdit) {
-          <label>Allergies (optional) <textarea [(ngModel)]="allergies" maxlength="1000" style="min-height:60px" placeholder="Food, medication, insect stings… and the reaction"></textarea></label>
-          <button class="secondary" (click)="saveAllergies()" [disabled]="allergies.trim() === (u.allergies ?? '')">Save allergies</button>
-        } @else if (u.allergies) { <div style="white-space:pre-wrap">{{ u.allergies }}</div> }
-      </div>
-
-      @if (isSelf() && (providers().length || auth.me()?.logins?.length)) {
-        <div class="card">
-          <h2 style="margin-top:0">Sign-in methods</h2>
-          <p class="small muted">Link Google, Microsoft or Facebook to sign in to this account with it, as well as
-            {{ auth.me()?.hasPassword ? 'your email and password' : 'the methods below' }}.</p>
-          <div class="between admin-row"><span>Email and password</span>
-            <span class="badge" [class.green]="auth.me()?.hasPassword">{{ auth.me()?.hasPassword ? 'Set' : 'Not set' }}</span></div>
-          @for (pr of signInProviders(); track pr) {
-            <div class="between admin-row"><span>{{ pr }}</span>
-              @if (isLinked(pr)) {
-                <span class="actions"><span class="badge green">Linked</span>
-                  <button class="small secondary" [disabled]="!!auth.me()?.emulatedBy" (click)="unlink(pr)">Unlink</button></span>
+            <dialog #removeDlg class="card" style="max-width:520px;width:95vw;padding:1rem">
+              <h2 style="margin-top:0">Remove health form?</h2>
+              <p>This deletes the health form stored for <strong>{{ u.displayName }}</strong>, including earlier versions it replaced. It can't be undone.</p>
+              <p class="warn small">Without a form on file, a physical (paper) copy may need to be given to the unit's leadership before taking part in
+                some activities, such as campouts and high-adventure trips.</p>
+              <p class="small muted">The form type and date completed stay on the profile; change or clear them above.</p>
+              <div class="actions">
+                <button type="button" class="danger" (click)="removeDlg.close(); removeHealth()">Remove health form</button>
+                <button type="button" class="secondary" (click)="removeDlg.close()">Cancel</button>
+              </div>
+            </dialog>
+            @if (u.canUploadHealth) {
+              @if (healthForms().length) {
+                <label style="margin-top:.6rem">Form <select [(ngModel)]="h.typeId"><option [ngValue]="null">Choose…</option>
+                  @for (f of healthForms(); track f.id) { <option [ngValue]="f.id">{{ f.title }}</option> }</select></label>
+              }
+              <label>Date completed <input type="date" [(ngModel)]="h.completedOn"></label>
+              <button class="secondary" (click)="saveHealthDate()" [disabled]="!healthReady()" title="Saves the form and date without uploading a file">Save</button>
+              @if (brand.healthUploadsEnabled()) {
+                <label style="margin-top:.8rem">File <input type="file" accept=".pdf,.jpg,.jpeg,.png,.gif,.webp" (change)="h.file = $any($event.target).files[0]"></label>
+                <button (click)="healthAuthorized = false; healthDlg.showModal()" [disabled]="!h.file || !healthReady()">Upload health form</button>
+                <!-- Before a health form is stored, the uploader authorizes keeping it electronically (the server requires it too). -->
+                <dialog #healthDlg class="card" style="max-width:560px;width:95vw;padding:1rem">
+                  <h2 style="margin-top:0">Authorize electronic storage</h2>
+                  <p>You're uploading a health and medical form for <strong>{{ u.displayName }}</strong>. It contains private medical information.</p>
+                  <p>By continuing, you confirm that you are this member, their parent or legal guardian, or a leader the member or their family has asked to
+                    upload it, and you <strong>authorize this website to store the form electronically</strong>.</p>
+                  <ul class="small">
+                    <li>Only the member, their guardians, the unit's Health Officer and the Health Officer of an event they attend can open it. Every opening
+                      is recorded.</li>
+                    <li>It replaces the form on file, and it can be replaced at any time. To have it removed, ask the unit's leaders.</li>
+                    <li>Your authorization, with your name and the time, is recorded in the unit's audit log.</li>
+                  </ul>
+                  <p class="small"><a routerLink="/privacy" target="_blank">Privacy policy</a></p>
+                  <label class="check"><input type="checkbox" [(ngModel)]="healthAuthorized">I authorize the electronic storage of this health form.</label>
+                  <div class="actions" style="margin-top:.8rem">
+                    <button type="button" [disabled]="!healthAuthorized" (click)="healthDlg.close(); uploadHealth()">Authorize and upload</button>
+                    <button type="button" class="secondary" (click)="healthDlg.close()">Cancel</button>
+                  </div>
+                </dialog>
               } @else {
-                <button class="small" [disabled]="!!auth.me()?.emulatedBy || !providers().includes(pr)" (click)="link(pr)">Link {{ pr }}</button>
+                <p class="small muted" style="margin-top:.6rem">This unit doesn't collect health form files. Give the completed form to the unit's leaders.</p>
+              }
+            }
+          </div>
+
+          <div class="card">
+            <h2 style="margin-top:0">Allergies</h2>
+            @if (u.canEdit) {
+              <label>Allergies (optional) <textarea [(ngModel)]="allergies" maxlength="1000" style="min-height:60px" placeholder="Food, medication, insect stings… and the reaction"></textarea></label>
+              <button class="secondary" (click)="saveAllergies()" [disabled]="allergies.trim() === (u.allergies ?? '')">Save allergies</button>
+            } @else { <div style="white-space:pre-wrap">{{ u.allergies || 'None recorded.' }}</div> }
+            <p class="small muted">Shown to leaders on event rosters.</p>
+          </div>
+          <div class="card">
+            <h2 style="margin-top:0">Swim classification</h2>
+            @if (u.canEditSwim) {
+              <div class="row">
+                <label>Classification <select [(ngModel)]="sw.swimClassificationId"><option [ngValue]="null">None</option>
+                  @for (r of lookups.data().swimClassifications; track r.id) { <option [ngValue]="r.id">{{ r.title }}</option> }</select></label>
+                <label>Test date <input type="date" [(ngModel)]="sw.swimClassificationDate" [disabled]="!sw.swimClassificationId"></label>
+              </div>
+              <button (click)="saveSwim()" [disabled]="!!sw.swimClassificationId && !sw.swimClassificationDate">Save swim test</button>
+            } @else {
+              <div>{{ u.swimClassification || 'Not tested' }} @if (u.swimClassificationDate) { <span class="muted small">· tested {{ u.swimClassificationDate | date: 'mediumDate' }}</span> }</div>
+              <p class="small muted">Recorded by the unit's Health Officer or a User Manager.</p>
+            }
+          </div>
+        </div>
+      }
+      @case ('security') {
+        <div class="grid">
+          @if (isSelf() && (providers().length || auth.me()?.logins?.length)) {
+            <div class="card">
+              <h2 style="margin-top:0">Sign-in methods</h2>
+              <p class="small muted">Link Google, Microsoft or Facebook to sign in to this account with it, as well as
+                {{ auth.me()?.hasPassword ? 'your email and password' : 'the methods below' }}.</p>
+              <div class="between admin-row"><span>Email and password</span>
+                <span class="badge" [class.green]="auth.me()?.hasPassword">{{ auth.me()?.hasPassword ? 'Set' : 'Not set' }}</span></div>
+              @for (pr of signInProviders(); track pr) {
+                <div class="between admin-row"><span>{{ pr }}</span>
+                  @if (isLinked(pr)) {
+                    <span class="actions"><span class="badge green">Linked</span>
+                      <button class="small secondary" [disabled]="!!auth.me()?.emulatedBy" (click)="unlink(pr)">Unlink</button></span>
+                  } @else {
+                    <button class="small" [disabled]="!!auth.me()?.emulatedBy || !providers().includes(pr)" (click)="link(pr)">Link {{ pr }}</button>
+                  }
+                </div>
+              }
+              @if (auth.me()?.emulatedBy) { <p class="small muted">Sign-in methods can't be changed while emulating.</p> }
+            </div>
+          }
+          @if (isSelf()) { <app-mfa-settings /> }
+          @if (isUm() && !isSelf() && u.mfaEnabled) {
+            <div class="card">
+              <h2 style="margin-top:0">Two-step verification</h2>
+              <p class="small">On for this member. If they lost their phone and recovery codes, turn it off so they can sign in with their password and
+                set it up again. They'll be emailed.</p>
+              <button class="small danger" (click)="resetMfa()">Turn off two-step verification</button>
+            </div>
+          }
+        </div>
+      }
+      @case ('permissions') {
+        <div class="grid">
+          @if (isUm()) {
+              <div class="card">
+                <h2 style="margin-top:0">Member type</h2>
+                <div class="row">
+                  <label>Member type <select [(ngModel)]="a.userType">@for (o of typeOpts; track o.value) { <option [ngValue]="o.value">{{ o.label }}</option> }</select></label>
+                  <label>Email <input [(ngModel)]="a.email"></label>
+                </div>
+                @if (a.userType === UT.Scout) {
+                  <div class="row">
+                    <label>Rank <app-icon-select [(ngModel)]="a.rankId" [options]="rankOptions()" ariaLabel="Rank" /></label>
+                  </div>
+                } @else { <p class="small muted">Rank only applies to youth.</p> }
+                <button (click)="saveAdmin()">Save</button>
+              </div>
+              <div class="card">
+                <h2 style="margin-top:0">Account status</h2>
+                <p class="small">@if (u.isActive) { Active. } @else { Deactivated: they can't sign in and are left out of lists and channels. }
+                  @if (!u.isApproved) { Waiting for approval. }</p>
+                <div class="actions">
+                  @if (!isSelf()) {
+                    @if (u.isActive) { <button class="small secondary" (click)="setActive(false)">Deactivate</button> }
+                    @else { <button class="small" (click)="setActive(true)">Reactivate</button> }
+                    <button class="danger small" (click)="deleteUser()">Remove member</button>
+                  }
+                </div>
+              </div>
+          }
+          @if (isUm() || isSm()) {
+            <div class="card">
+              <h2 style="margin-top:0">Roles</h2>
+              @for (r of roleOptions(); track r.id) {
+                <label class="check"><input type="checkbox" [checked]="roleIds.includes(r.id)" [disabled]="!canChangeRole(r)" (change)="toggle(roleIds, r.id)">{{ r.title }}
+                  @if (!appliesTo(r, u.userType)) { <span class="muted small">(not for {{ types[u.userType] }}s)</span> }</label>
+              }
+              <p class="small muted">Only roles for {{ types[u.userType] }}s are listed.{{ isSm() ? '' : ' Only a System Manager can grant or remove System Manager.' }}</p>
+              <button class="small" (click)="saveRoles()">Save roles</button>
+            </div>
+          }
+          @if (isUm()) {
+              <div class="card">
+                <h2 style="margin-top:0">Positions</h2>
+                @for (g of positionGroups(u.userType); track g.userType) {
+                  <h3 class="group-heading">{{ g.label }}</h3>
+                  @for (x of g.items; track x.id) {
+                    <label class="check"><input type="checkbox" [checked]="positionIds.includes(x.id)" (change)="toggle(positionIds, x.id)">@if (x.iconUrl) { <img class="patch" [src]="x.iconUrl" alt=""> }{{ x.title }}</label>
+                  }
+                } @empty { <p class="muted small">No positions set up yet (Admin page).</p> }
+                <button class="small" (click)="savePositions()">Save positions</button>
+              </div>
+          }
+        </div>
+      }
+      @default {
+        <div class="grid">
+          <div class="card">
+            <h2 style="margin-top:0">Profile</h2>
+            @if (u.canEdit) {
+              <label>Display name <input [(ngModel)]="p.displayName"></label>
+              <div class="row"><label>Phone <input [(ngModel)]="p.phone"></label><label>Time zone <input [(ngModel)]="p.timeZone"></label></div>
+              <div class="row"><label>Date of birth <input type="date" [(ngModel)]="p.dateOfBirth"></label>
+                <label>Gender {{ needsGender(u.userType) ? '*' : '' }} <select [(ngModel)]="p.gender"><option value="">—</option>@for (g of genders; track g) { <option [value]="g">{{ g }}</option> }</select></label></div>
+              <label>{{ lookups.groupWord() }} <app-icon-select [(ngModel)]="p.unitId" [options]="unitOptions()" [ariaLabel]="lookups.groupWord()" /></label>
+              <label>Address <textarea [(ngModel)]="p.address" style="min-height:60px"></textarea></label>
+              <label>Scout Account ID (optional) <input [(ngModel)]="p.scoutAccountId" maxlength="50"></label>
+              <button (click)="saveProfile()">Save profile</button>
+            } @else {
+              <div>Email: {{ u.email }}</div><div>Phone: {{ u.phone }}</div>
+              @if (u.address) { <div>Address: {{ u.address }}</div> }
+              @if (u.scoutAccountId) { <div>Scout Account ID: {{ u.scoutAccountId }}</div> }
+              @if (u.dateOfBirth) { <div>DOB: {{ u.dateOfBirth | date: 'mediumDate' }}</div> }
+            }
+            <div style="margin-top:.6rem" class="small muted">Email: {{ u.email }} · Swim: {{ u.swimClassification || '—' }} {{ u.swimClassificationDate ? '(' + (u.swimClassificationDate | date: 'shortDate') + ')' : '' }}</div>
+            @if (u.roles.length) { <div class="small">Roles: {{ names(u.roles) }}</div> }
+            @if (u.positions.length) { <div class="small">Positions: {{ names(u.positions) }}</div> }
+          </div>
+          <div class="card">
+            <h2 style="margin-top:0">Family & contacts</h2>
+            @if (guardianView()) { <div class="ok small">You're updating {{ u.displayName }}'s profile as their guardian.</div> }
+            @if (u.guardians.length) { <div class="title-row"><strong>Guardians:</strong> <span class="badges">@for (g of u.guardians; track g.id) { <span class="badge" [class.green]="g.userId === u.primaryContactUserId">@if (g.userId === u.primaryContactUserId) { <span title="Primary emergency contact">★</span> }<a [routerLink]="['/members', g.userId]">{{ g.name }}</a> @if (isUm()) { <a href="" (click)="$event.preventDefault(); removeRel(g.id)">×</a> }</span> }</span></div> }
+            @if (u.scouts.length) { <div class="title-row"><strong>Youth:</strong> <span class="badges">@for (s of u.scouts; track s.id) { <span class="badge"><a [routerLink]="['/members', s.userId]">{{ s.name }}</a></span> }</span></div> }
+            <div><strong>Emergency contacts:</strong>
+              @for (c of u.emergencyContacts; track c.id) { <div>@if (c.userId === u.primaryContactUserId) { <span class="badge green">★ Primary</span> }{{ c.name }} · {{ c.phone }} · {{ c.email }} @if (u.canEdit) { <a href="" (click)="$event.preventDefault(); removeRel(c.id)">remove</a> }</div> }
+              @empty { <span class="muted">none</span> }
+            </div>
+            @if (u.canEdit && (u.guardians.length || u.emergencyContacts.length)) {
+              <label style="margin-top:.5rem">Primary emergency contact
+                <select [ngModel]="u.primaryContactUserId ?? null" (ngModelChange)="setPrimary($event)">
+                  <option [ngValue]="null">Not chosen (first emergency contact, else a guardian)</option>
+                  @for (x of contactChoices(u); track x.userId) { <option [ngValue]="x.userId">{{ x.name }} ({{ x.kind }})</option> }
+                </select></label>
+              <p class="small muted" style="margin-top:0">Used by default on RSVPs and listed first on event rosters.</p>
+            }
+            @if (isSelf() && u.scouts.length) {
+              <div style="margin-top:.5rem"><strong>Your youth:</strong> you can update their profiles.
+                <div class="actions" style="margin-top:.3rem">@for (s of u.scouts; track s.id) {
+                  <a class="btn secondary small" [routerLink]="['/members', s.userId]">Update {{ s.name }}'s profile</a> }</div></div>
+            }
+            @if (u.emergencyContactFor.length) {
+              <div class="title-row"><strong>Emergency contact for:</strong>
+                <span class="badges">@for (x of u.emergencyContactFor; track x.id) {
+                  <span class="badge"><a [routerLink]="['/members', x.userId]">{{ x.name }}</a>
+                    @if (isSelf()) { <a href="" title="Stop being their emergency contact" (click)="$event.preventDefault(); stopBeingContact(x)">×</a> }</span>
+                }</span>
+              </div>
+            }
+            @for (r of u.pendingOutgoing; track r.id) {
+              <div class="small muted">Waiting for {{ r.name }} to confirm being {{ r.type === 1 ? 'a guardian' : 'an emergency contact' }}.
+                <a href="" (click)="$event.preventDefault(); removeRel(r.id)">withdraw</a></div>
+            }
+            @for (r of u.pendingIncoming; track r.id) {
+              <div class="warn small between">
+                <span>{{ r.name }} would like {{ isSelf() ? 'you' : u.displayName }} as {{ r.type === 1 ? 'their guardian' : 'their emergency contact' }}.</span>
+                @if (r.canRespond) { <span class="actions"><button class="small" (click)="answer(r.id, true)">Confirm</button><button class="small secondary" (click)="answer(r.id, false)">Decline</button></span> }
+              </div>
+            }
+            @if ((u.canEdit || isUm()) && auth.approved()) {
+              <div class="row" style="margin-top:.6rem">
+                <label>Person <select [(ngModel)]="rel.relatedUserId"><option [ngValue]="null">—</option>
+                  @for (x of lookups.directory(); track x.id) { @if (x.id !== u.id) { <option [ngValue]="x.id">{{ x.displayName }}</option> } }</select></label>
+                <label>As <select [(ngModel)]="rel.type">
+                  <option [ngValue]="2">Emergency contact</option>
+                  @if (isUm() && u.userType === 1) { <option [ngValue]="1">Guardian</option> }
+                </select></label>
+                <button style="flex:0 0 auto" (click)="addRel()" [disabled]="!rel.relatedUserId">Add</button>
+              </div>
+              <p class="small muted">{{ isUm() ? 'Links you add as a User Manager count straight away; the person named is told by email.'
+                : 'The person you add gets a request and must confirm it before the link counts. Guardian links are added by a User Manager.' }}</p>
+            }
+          </div>
+          @if (isUm() || u.awards?.length) {
+            <div class="card">
+              <h2 style="margin-top:0">Awards</h2>
+              @for (w of u.awards ?? []; track w.id) {
+                <div class="between" style="border-bottom:1px solid var(--line);padding:.25rem 0">
+                  <span>@if (w.iconUrl) { <img class="patch lg" [src]="w.iconUrl" alt=""> } @else { 🏅 } <strong>{{ w.title }}</strong> @if (w.dateEarned) { <span class="muted small">{{ w.dateEarned | date: 'mediumDate' }}</span> }
+                    @if (w.notes) { <div class="small muted">{{ w.notes }}</div> }</span>
+                  @if (isUm()) { <button class="small secondary" (click)="removeAward(w)">Remove</button> }
+                </div>
+              } @empty { <p class="muted small">No awards yet.</p> }
+              @if (isUm()) {
+                <div class="row" style="margin-top:.6rem">
+                  <label>Award <app-icon-select [(ngModel)]="aw.awardId" [options]="awardOptions()" ariaLabel="Award" /></label>
+                  <label>Date earned <input type="date" [(ngModel)]="aw.dateEarned"></label>
+                </div>
+                <label>Note (optional) <input [(ngModel)]="aw.notes" maxlength="500"></label>
+                <button class="small" (click)="addAward()" [disabled]="!aw.awardId">Add award</button>
               }
             </div>
           }
-          @if (auth.me()?.emulatedBy) { <p class="small muted">Sign-in methods can't be changed while emulating.</p> }
+          @if (isSelf()) { <app-email-preferences /> }
         </div>
       }
-
-      @if (isSelf()) { <app-email-preferences /> }
-      @if (isSelf()) { <app-mfa-settings /> }
-      @if (isUm() && !isSelf() && u.mfaEnabled) {
-        <div class="card">
-          <h2 style="margin-top:0">Two-step verification</h2>
-          <p class="small">On for this member. If they lost their phone and recovery codes, turn it off so they can sign in with their password and
-            set it up again. They'll be emailed.</p>
-          <button class="small danger" (click)="resetMfa()">Turn off two-step verification</button>
-        </div>
-      }
-
-      <div class="card">
-        <h2 style="margin-top:0">Family & contacts</h2>
-        @if (guardianView()) { <div class="ok small">You're updating {{ u.displayName }}'s profile as their guardian.</div> }
-        @if (u.guardians.length) { <div class="title-row"><strong>Guardians:</strong> <span class="badges">@for (g of u.guardians; track g.id) { <span class="badge" [class.green]="g.userId === u.primaryContactUserId">@if (g.userId === u.primaryContactUserId) { <span title="Primary emergency contact">★</span> }<a [routerLink]="['/members', g.userId]">{{ g.name }}</a> @if (isUm()) { <a href="" (click)="$event.preventDefault(); removeRel(g.id)">×</a> }</span> }</span></div> }
-        @if (u.scouts.length) { <div class="title-row"><strong>Youth:</strong> <span class="badges">@for (s of u.scouts; track s.id) { <span class="badge"><a [routerLink]="['/members', s.userId]">{{ s.name }}</a></span> }</span></div> }
-        <div><strong>Emergency contacts:</strong>
-          @for (c of u.emergencyContacts; track c.id) { <div>@if (c.userId === u.primaryContactUserId) { <span class="badge green">★ Primary</span> }{{ c.name }} · {{ c.phone }} · {{ c.email }} @if (u.canEdit) { <a href="" (click)="$event.preventDefault(); removeRel(c.id)">remove</a> }</div> }
-          @empty { <span class="muted">none</span> }
-        </div>
-        @if (u.canEdit && (u.guardians.length || u.emergencyContacts.length)) {
-          <label style="margin-top:.5rem">Primary emergency contact
-            <select [ngModel]="u.primaryContactUserId ?? null" (ngModelChange)="setPrimary($event)">
-              <option [ngValue]="null">Not chosen (first emergency contact, else a guardian)</option>
-              @for (x of contactChoices(u); track x.userId) { <option [ngValue]="x.userId">{{ x.name }} ({{ x.kind }})</option> }
-            </select></label>
-          <p class="small muted" style="margin-top:0">Used by default on RSVPs and listed first on event rosters.</p>
-        }
-        @if (isSelf() && u.scouts.length) {
-          <div style="margin-top:.5rem"><strong>Your youth:</strong> you can update their profiles.
-            <div class="actions" style="margin-top:.3rem">@for (s of u.scouts; track s.id) {
-              <a class="btn secondary small" [routerLink]="['/members', s.userId]">Update {{ s.name }}'s profile</a> }</div></div>
-        }
-        @if (u.emergencyContactFor.length) {
-          <div class="title-row"><strong>Emergency contact for:</strong>
-            <span class="badges">@for (x of u.emergencyContactFor; track x.id) {
-              <span class="badge"><a [routerLink]="['/members', x.userId]">{{ x.name }}</a>
-                @if (isSelf()) { <a href="" title="Stop being their emergency contact" (click)="$event.preventDefault(); stopBeingContact(x)">×</a> }</span>
-            }</span>
-          </div>
-        }
-        @for (r of u.pendingOutgoing; track r.id) {
-          <div class="small muted">Waiting for {{ r.name }} to confirm being {{ r.type === 1 ? 'a guardian' : 'an emergency contact' }}.
-            <a href="" (click)="$event.preventDefault(); removeRel(r.id)">withdraw</a></div>
-        }
-        @for (r of u.pendingIncoming; track r.id) {
-          <div class="warn small between">
-            <span>{{ r.name }} would like {{ isSelf() ? 'you' : u.displayName }} as {{ r.type === 1 ? 'their guardian' : 'their emergency contact' }}.</span>
-            @if (r.canRespond) { <span class="actions"><button class="small" (click)="answer(r.id, true)">Confirm</button><button class="small secondary" (click)="answer(r.id, false)">Decline</button></span> }
-          </div>
-        }
-        @if ((u.canEdit || isUm()) && auth.approved()) {
-          <div class="row" style="margin-top:.6rem">
-            <label>Person <select [(ngModel)]="rel.relatedUserId"><option [ngValue]="null">—</option>
-              @for (x of lookups.directory(); track x.id) { @if (x.id !== u.id) { <option [ngValue]="x.id">{{ x.displayName }}</option> } }</select></label>
-            <label>As <select [(ngModel)]="rel.type">
-              <option [ngValue]="2">Emergency contact</option>
-              @if (isUm() && u.userType === 1) { <option [ngValue]="1">Guardian</option> }
-            </select></label>
-            <button style="flex:0 0 auto" (click)="addRel()" [disabled]="!rel.relatedUserId">Add</button>
-          </div>
-          <p class="small muted">{{ isUm() ? 'Links you add as a User Manager count straight away; the person named is told by email.'
-            : 'The person you add gets a request and must confirm it before the link counts. Guardian links are added by a User Manager.' }}</p>
-        }
-      </div>
-
-      @if (u.canEditSwim) {
-        <div class="card">
-          <h2 style="margin-top:0">Swim classification</h2>
-          <div class="row">
-            <label>Classification <select [(ngModel)]="sw.swimClassificationId"><option [ngValue]="null">None</option>
-              @for (r of lookups.data().swimClassifications; track r.id) { <option [ngValue]="r.id">{{ r.title }}</option> }</select></label>
-            <label>Test date <input type="date" [(ngModel)]="sw.swimClassificationDate" [disabled]="!sw.swimClassificationId"></label>
-          </div>
-          <button (click)="saveSwim()" [disabled]="!!sw.swimClassificationId && !sw.swimClassificationDate">Save swim test</button>
-        </div>
-      }
-
-      @if (isUm()) {
-        <div class="card">
-          <h2 style="margin-top:0">User Manager</h2>
-          <div class="row">
-            <label>Member type <select [(ngModel)]="a.userType">@for (o of typeOpts; track o.value) { <option [ngValue]="o.value">{{ o.label }}</option> }</select></label>
-            <label>Email <input [(ngModel)]="a.email"></label>
-          </div>
-          @if (a.userType === UT.Scout) {
-            <div class="row">
-              <label>Rank <app-icon-select [(ngModel)]="a.rankId" [options]="rankOptions()" ariaLabel="Rank" /></label>
-            </div>
-          } @else { <p class="small muted">Rank only applies to youth.</p> }
-          <button (click)="saveAdmin()">Save</button>
-          @if (!isSelf()) { <div style="margin-top:1rem"><button class="danger small" (click)="deleteUser()">Remove member</button></div> }
-        </div>
-
-        <div class="card">
-          <h2 style="margin-top:0">Positions</h2>
-          @for (g of positionGroups(u.userType); track g.userType) {
-            <h3 class="group-heading">{{ g.label }}</h3>
-            @for (x of g.items; track x.id) {
-              <label class="check"><input type="checkbox" [checked]="positionIds.includes(x.id)" (change)="toggle(positionIds, x.id)">@if (x.iconUrl) { <img class="patch" [src]="x.iconUrl" alt=""> }{{ x.title }}</label>
-            }
-          } @empty { <p class="muted small">No positions set up yet (Admin page).</p> }
-          <button class="small" (click)="savePositions()">Save positions</button>
-        </div>
-      }
-
-      @if (isUm() || u.awards?.length) {
-        <div class="card">
-          <h2 style="margin-top:0">Awards</h2>
-          @for (w of u.awards ?? []; track w.id) {
-            <div class="between" style="border-bottom:1px solid var(--line);padding:.25rem 0">
-              <span>@if (w.iconUrl) { <img class="patch lg" [src]="w.iconUrl" alt=""> } @else { 🏅 } <strong>{{ w.title }}</strong> @if (w.dateEarned) { <span class="muted small">{{ w.dateEarned | date: 'mediumDate' }}</span> }
-                @if (w.notes) { <div class="small muted">{{ w.notes }}</div> }</span>
-              @if (isUm()) { <button class="small secondary" (click)="removeAward(w)">Remove</button> }
-            </div>
-          } @empty { <p class="muted small">No awards yet.</p> }
-          @if (isUm()) {
-            <div class="row" style="margin-top:.6rem">
-              <label>Award <app-icon-select [(ngModel)]="aw.awardId" [options]="awardOptions()" ariaLabel="Award" /></label>
-              <label>Date earned <input type="date" [(ngModel)]="aw.dateEarned"></label>
-            </div>
-            <label>Note (optional) <input [(ngModel)]="aw.notes" maxlength="500"></label>
-            <button class="small" (click)="addAward()" [disabled]="!aw.awardId">Add award</button>
-          }
-        </div>
-      }
-
-      @if (isUm() || isSm()) {
-        <div class="card">
-          <h2 style="margin-top:0">Roles</h2>
-          @for (r of roleOptions(); track r.id) {
-            <label class="check"><input type="checkbox" [checked]="roleIds.includes(r.id)" [disabled]="!canChangeRole(r)" (change)="toggle(roleIds, r.id)">{{ r.title }}
-              @if (!appliesTo(r, u.userType)) { <span class="muted small">(not for {{ types[u.userType] }}s)</span> }</label>
-          }
-          <p class="small muted">Only roles for {{ types[u.userType] }}s are listed.{{ isSm() ? '' : ' Only a System Manager can grant or remove System Manager.' }}</p>
-          <button class="small" (click)="saveRoles()">Save roles</button>
-        </div>
-      }
-    </div>
+    }
   }`,
 })
 export class MemberDetailPage {
@@ -289,16 +332,38 @@ export class MemberDetailPage {
   /** After linking a social login (the sign-in comes back to /profile?linked=Google or ?linkError=…). */
   linked = input<string>();
   linkError = input<string>();
+  /** The tab to open (?tab=health, security or permissions); the profile tab otherwise. */
+  tabParam = input<string>(undefined, { alias: 'tab' });
+  brand = inject(BrandingService);
+  health = inject(HealthAccess);
+  readonly tab = signal('profile');
+  /** Profile for everyone; Security on your own page (or a User Manager's when two-step verification can be reset); Permissions for managers. */
+  tabs = computed(() => {
+    const u = this.u();
+    const list = [{ key: 'profile', label: 'Profile' }, { key: 'health', label: 'Health & safety' }];
+    if (u && (this.isSelf() || (this.isUm() && u.mfaEnabled))) list.push({ key: 'security', label: 'Security' });
+    if (u && (this.isUm() || this.isSm())) list.push({ key: 'permissions', label: 'Permissions' });
+    return list;
+  });
+  setTab(key: string) {
+    this.tab.set(key);
+    this.router.navigate([], { queryParams: { tab: key === 'profile' ? null : key, linked: null, linkError: null }, queryParamsHandling: 'merge', replaceUrl: true });
+  }
+  /** The unit's health forms (Admin page), and the ones with a blank form to download. */
+  healthForms = computed(() => this.lookups.data().healthFormTypes);
+  blankForms = computed(() => this.healthForms().filter(f => !!f.url));
+  /** A date, and the form when the unit has any. */
+  healthReady = () => !!this.h.completedOn && (!this.healthForms().length || !!this.h.typeId);
   /** Social sign-in providers this site has turned on. */
   providers = signal<string[]>([]);
   private units = inject(UnitService);
   u = signal<any>(null);
   photo = signal<string | null>(null);
   err = signal(''); msg = signal('');
-  p: any = {}; a: any = {}; sw: any = {}; h: any = { type: 1, completedOn: '', file: undefined };
+  p: any = {}; a: any = {}; sw: any = {}; h: any = { typeId: null, completedOn: '', file: undefined };
   aw: any = { awardId: null, dateEarned: '', notes: '' }; UT = UserType; rel: any = { relatedUserId: null, type: 2 };
   roleIds: number[] = []; positionIds: number[] = [];
-  types = userTypeLabels; health = healthTypeLabels as Record<number, string>; typeOpts = userTypeOptions; rels = entries(relationshipLabels);
+  types = userTypeLabels; typeOpts = userTypeOptions; rels = entries(relationshipLabels);
   genders = genderOptions; needsGender = needsGender;
   names = (l: any[]) => l.map(x => x.title).join(', ');
   isUm = () => this.auth.has(this.auth.roles.UserManager);
@@ -344,6 +409,8 @@ export class MemberDetailPage {
       taken: 'That account is already linked to another member here.', already: 'A different account of that kind is already linked. Unlink it first.',
       expired: 'The link request expired. Try again.', account: "Your account couldn't be found.", failed: "That account couldn't be linked.",
     };
+    if (this.tabParam()) this.tab.set(this.tabParam()!);
+    if (this.linked() || this.linkError()) this.tab.set('security');
     if (this.linked()) this.msg.set(`${this.linked()} is linked. You can now sign in with it.`);
     if (this.linkError()) this.err.set(errors[this.linkError()!] ?? "That account couldn't be linked.");
     this.lookups.load();
@@ -365,7 +432,9 @@ export class MemberDetailPage {
       this.a = { userType: u.userType, email: u.email, rankId: u.rankId, isActive: u.isActive };
       this.allergies = u.allergies ?? '';
       this.sw = { swimClassificationId: u.swimClassificationId ?? null, swimClassificationDate: u.swimClassificationDate ?? '' };
-      this.h = { ...this.h, completedOn: u.healthDocumentDate ?? '', type: u.healthDocumentType ?? this.h.type };
+      this.h = { ...this.h, completedOn: u.healthDocumentDate ?? '', typeId: u.healthFormTypeId ?? this.h.typeId };
+      // A tab this viewer doesn't have (an old link, or someone else's page) falls back to the profile.
+      if (!this.tabs().some(t => t.key === this.tab())) this.tab.set('profile');
       this.roleIds = u.roles.map((r: any) => r.roleId);
       this.positionIds = u.positions.map((p: any) => p.positionId);
       if (u.photoDocumentId) this.api.imageUrl(u.photoDocumentId).then(x => this.photo.set(x)).catch(() => {});
@@ -379,10 +448,10 @@ export class MemberDetailPage {
     try { await f(); this.msg.set(ok); await this.load(); if (this.isSelf()) this.auth.load(); } catch (e) { this.err.set(errorText(e)); }
   }
   saveProfile() {
-    // Allergies are saved on their own (Health form); the profile keeps what's saved.
+    // Allergies are saved on their own (Health & safety tab); the profile keeps what's saved.
     this.run(() => this.api.put(`/api/users/${this.u().id}/profile`, { ...this.p, allergies: this.u().allergies ?? null, dateOfBirth: this.p.dateOfBirth || null }), 'Profile saved.');
   }
-  /** The allergies box (under the health form). */
+  /** The allergies box (Health & safety tab). */
   allergies = '';
   saveAllergies() { this.run(() => this.api.put(`/api/users/${this.u().id}/allergies`, { allergies: this.allergies }), 'Allergies saved.'); }
   saveAdmin() { this.run(() => this.api.put(`/api/users/${this.u().id}/admin`, this.a), 'Saved.'); }
@@ -442,7 +511,7 @@ export class MemberDetailPage {
   removeHealth() { this.run(() => this.api.delete(`/api/users/${this.u().id}/health-document`), 'Health form removed.'); }
   /** The form type and date completed, without uploading a file (e.g. a renewed form already on file). */
   saveHealthDate() {
-    this.run(() => this.api.put(`/api/users/${this.u().id}/health-date`, { completedOn: this.h.completedOn, type: this.h.type }),
+    this.run(() => this.api.put(`/api/users/${this.u().id}/health-date`, { completedOn: this.h.completedOn, typeId: this.h.typeId }),
       'Form type and date completed saved.');
   }
   /** Ticked in the health form dialog: the uploader authorizes storing the form electronically. */
@@ -450,7 +519,7 @@ export class MemberDetailPage {
   uploadHealth() {
     if (!this.healthAuthorized) return;
     this.run(() => this.api.upload(`/api/users/${this.u().id}/health-document`, this.h.file,
-      { completedOn: this.h.completedOn, type: this.h.type, storageAuthorized: 'true' }), 'Health form uploaded.');
+      { completedOn: this.h.completedOn, ...(this.h.typeId ? { typeId: this.h.typeId } : {}), storageAuthorized: 'true' }), 'Health form uploaded.');
   }
   setActive(active: boolean) {
     const name = this.u().displayName;

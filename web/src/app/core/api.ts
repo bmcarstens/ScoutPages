@@ -17,8 +17,8 @@ export class Api {
     return firstValueFrom(this.http.request<T>(method, url, { body: fd }));
   }
   /** Downloads an authenticated file (the API needs the bearer token, so plain links won't work). */
-  async download(url: string, open = false) {
-    const resp = await firstValueFrom(this.http.get(url, { responseType: 'blob', observe: 'response' }));
+  async download(url: string, open = false, headers?: Record<string, string>) {
+    const resp = await firstValueFrom(this.http.get(url, { responseType: 'blob', observe: 'response', headers }));
     const blob = resp.body!;
     const name = /filename\*?=(?:UTF-8'')?"?([^";]+)/i.exec(resp.headers.get('content-disposition') ?? '')?.[1] ?? 'download';
     const href = URL.createObjectURL(blob);
@@ -36,14 +36,14 @@ export class Api {
    * Shows an authenticated file in a popup when it's an image or PDF, otherwise downloads it. The popup is opened
    * before the request so browsers count it as a user action and don't block it.
    */
-  async view(url: string) {
+  async view(url: string, headers?: Record<string, string>) {
     // Centered over this window, and no bigger than the screen.
     const w = Math.min(960, screen.availWidth - 40), h = Math.min(800, screen.availHeight - 60);
     const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - w) / 2));
     const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - h) / 2));
     const popup = window.open('', '_blank', `popup,width=${w},height=${h},left=${left},top=${top}`);
     try {
-      const resp = await firstValueFrom(this.http.get(url, { responseType: 'blob', observe: 'response' }));
+      const resp = await firstValueFrom(this.http.get(url, { responseType: 'blob', observe: 'response', headers }));
       const blob = resp.body!;
       if (!isPreviewable(blob.type)) {
         popup?.close();

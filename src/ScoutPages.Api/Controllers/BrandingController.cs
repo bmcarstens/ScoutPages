@@ -28,7 +28,8 @@ public partial class BrandingController(AppDbContext db, BrandingStore store, Ap
         return Ok(new
         {
             b.SiteName, b.CustomSiteName, defaultSiteName = Tenant.Require.Name, b.Colors,
-            features = new { messaging = b.MessagingEnabled, equipment = b.EquipmentEnabled, messagingUserTypes = (int)b.MessagingUserTypes },
+            features = new { messaging = b.MessagingEnabled, equipment = b.EquipmentEnabled, messagingUserTypes = (int)b.MessagingUserTypes,
+                healthUploads = b.HealthUploadsEnabled },
             logoUrl = b.LogoVersion == null ? null : $"/api/branding/logo?v={b.LogoVersion}&org={Tenant.Require.Slug}",
         });
     }
@@ -47,8 +48,11 @@ public partial class BrandingController(AppDbContext db, BrandingStore store, Ap
         return File(await assets.OpenAsync(path.Value), type.Value);
     }
 
-    /// <param name="MessagingUserTypes">Member types (UserType flags) that can use Messaging; null leaves it as is.</param>
-    public record FeaturesRequest(bool Messaging, bool Equipment, int? MessagingUserTypes = null);
+    /// <summary>
+    /// Features to turn on or off. MessagingUserTypes: member types (UserType flags) that can use Messaging; null leaves it
+    /// as is. HealthUploads: whether members upload health form files; null leaves it as is.
+    /// </summary>
+    public record FeaturesRequest(bool Messaging, bool Equipment, int? MessagingUserTypes = null, bool? HealthUploads = null);
     public record BrandingRequest(string? SiteName, Dictionary<string, string>? Colors, FeaturesRequest? Features = null);
 
     /// <summary>
@@ -75,6 +79,7 @@ public partial class BrandingController(AppDbContext db, BrandingStore store, Ap
         {
             await BrandingStore.SetAsync(db, BrandingStore.MessagingKey, f.Messaging ? null : "false");
             await BrandingStore.SetAsync(db, BrandingStore.EquipmentKey, f.Equipment ? null : "false");
+            if (f.HealthUploads is bool hu) await BrandingStore.SetAsync(db, BrandingStore.HealthUploadsKey, hu ? null : "false");
             if (f.MessagingUserTypes is int t)
             {
                 // Stored only when it differs from the unit type's default (so a troop that becomes a pack gets the pack default).
@@ -86,7 +91,8 @@ public partial class BrandingController(AppDbContext db, BrandingStore store, Ap
         await db.SaveChangesAsync();
         await audit.LogAsync("BrandingChanged", detail: $"title={(string.IsNullOrEmpty(name) ? "(default)" : name)} colors={colors.Count}"
             + (req.Features is { } ff ? $" messaging={ff.Messaging} equipment={ff.Equipment}"
-               + (ff.MessagingUserTypes is int mt ? $" messagingUserTypes={(UserType)mt & BrandingStore.AllMemberTypes}" : "") : ""));
+               + (ff.MessagingUserTypes is int mt ? $" messagingUserTypes={(UserType)mt & BrandingStore.AllMemberTypes}" : "")
+               + (ff.HealthUploads is bool h ? $" healthUploads={h}" : "") : ""));
         await store.ReloadAsync();
         return NoContent();
     }

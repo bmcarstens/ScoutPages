@@ -85,7 +85,7 @@ public class AccessService(AppDbContext db, CurrentUser cu)
         // Profile photos and event attachments/photos: any signed-in member.
         if (await db.Users.AnyAsync(u => u.PhotoDocumentId == docId)) return true;
         // Event attachments: anyone signed in, but a draft's only for Event Managers and its creator.
-        var seesDraftEvents = cu.Has(SystemRoles.EventManager) || cu.Has(SystemRoles.ContentWriter);
+        var seesDraftEvents = cu.Has(SystemRoles.EventManager) || cu.Has(SystemRoles.ContentWriter) || cu.Has(SystemRoles.HealthOfficer);
         var now = DateTime.UtcNow;
         if (await db.EventDocuments.AnyAsync(d => d.DocumentId == docId
                 && ((d.Event.IsPublished && (d.Event.ShowOn == null || d.Event.ShowOn <= now)) || seesDraftEvents))) return true;

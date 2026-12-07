@@ -109,6 +109,9 @@ public class UnitsController(AppDbContext db, AppSettings settings, OrgDirectory
         await db.SaveChangesAsync();
         await Seeder.EnsureNoRankAsync(db, unitType); // a new type with no ranks yet: scouts can still sign up
         await orgs.ReloadAsync();
+        // A type that never had health forms gets its standard ones (the Annual Health and Medical Record for packs and troops).
+        if (!await db.HealthFormTypes.IgnoreQueryFilters(QueryFilters.AllButTenant).AnyAsync(h => h.OrgType == unitType))
+            await HttpContext.RequestServices.GetRequiredService<UnitCatalog>().AddHealthFormsAsync(unitType);
         await branding.ReloadAsync(org.Id); // the default title is the unit's name
         await audit.LogAsync("UnitSettingsChanged", "Organization", org.Id, $"{before} -> {org.Name} ({org.Slug}, {org.UnitType}{(org.CustomDomain != null ? ", " + org.CustomDomain : "")})");
         return Ok(Dto(orgs.ById(org.Id)!));
