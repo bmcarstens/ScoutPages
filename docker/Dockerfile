@@ -19,12 +19,12 @@ FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS api
 ARG TARGETARCH
 WORKDIR /src
 COPY src/ ./src/
-RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
-    set -e && \
-    arch=$(case "$TARGETARCH" in amd64|"") echo x64 ;; *) echo "$TARGETARCH" ;; esac) && \
-    echo "Building for architecture: $arch" && \
-    dotnet restore src/ScoutPages.Api/ScoutPages.Api.csproj -a "$arch" && \
-    dotnet publish src/ScoutPages.Api/ScoutPages.Api.csproj -c Release -a "$arch" --self-contained false --no-restore -o /app -p:UseAppHost=false
+# sharing=locked: the amd64 and arm64 builds run in parallel and would otherwise corrupt each other's package extraction.
+RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages,sharing=locked \
+    arch=$(case "$TARGETARCH" in amd64|"") echo x64 ;; *) echo "$TARGETARCH" ;; esac) \
+ && dotnet restore src/ScoutPages.Api/ScoutPages.Api.csproj -a "$arch" \
+ && dotnet publish src/ScoutPages.Api/ScoutPages.Api.csproj -c Release -a "$arch" --self-contained false --no-restore \
+      -o /app -p:UseAppHost=false
 
 # ─── Runtime ──────────────────────────────────────────────────────────────────
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
