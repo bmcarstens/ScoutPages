@@ -56,11 +56,6 @@ import { BrandingService } from '../core/branding';
         <label>Username (optional) <input name="un" [(ngModel)]="m.userName" (ngModelChange)="userNameChanged($event)" maxlength="256"
           autocapitalize="none" spellcheck="false" placeholder="Leave blank to make one from your email"></label>
       }
-      @if (!ticketInfo()?.email) {
-        <label>Email {{ emailRequired() ? '*' : '(optional for youth)' }}
-          <input name="email" type="email" [(ngModel)]="m.email" [required]="emailRequired()" [readonly]="!!inviteInfo()" autocomplete="email"></label>
-        <p class="small muted" style="margin-top:0">For the unit's email. We'll send a link to confirm it; you get no email notifications until you open it.</p>
-      }
       <div class="row">
         <label>Display name * <input name="dn" [(ngModel)]="m.displayName" required></label>
         <label>I am a… * (can't be changed later)
@@ -92,6 +87,11 @@ import { BrandingService } from '../core/branding';
             <app-icon-select name="unit" [(ngModel)]="m.unitId" [options]="unitOptions()" [ariaLabel]="lookups.groupWord()" />
           </label>
         </div>
+      }
+      @if (!ticketInfo()?.email) {
+        <label>Email {{ emailRequired() ? '*' : '(optional for youth)' }}
+          <input name="email" type="email" [(ngModel)]="m.email" [required]="emailRequired()" [readonly]="!!inviteInfo()" autocomplete="email"></label>
+        <p class="small muted" style="margin-top:0">For the unit's email. We'll send a link to confirm it; you get no email notifications until you open it.</p>
       }
       <div class="row">
         <label>Phone (optional) <input name="ph" [(ngModel)]="m.phone"></label>
