@@ -23,7 +23,14 @@ public class Ical
         Line("X-PUBLISHED-TTL:PT1H");
     }
 
-    public record Item(string Uid, DateTime Start, DateTime End, string Title, string? Location, string? Description, string? Url, DateTime Modified);
+    /// <param name="Description">Plain text.</param>
+    /// <param name="HtmlDescription">The same as HTML: X-ALT-DESC (Outlook) and, when the feed asks for it, DESCRIPTION itself
+    /// (Google Calendar shows HTML there; Apple Calendar shows it as text with the tags, so it gets the plain text).</param>
+    public record Item(string Uid, DateTime Start, DateTime End, string Title, string? Location, string? Description, string? Url, DateTime Modified,
+        string? HtmlDescription = null);
+
+    /// <summary>DESCRIPTION holds the HTML version when there is one.</summary>
+    public bool HtmlInDescription { get; init; }
 
     public Ical Add(Item e)
     {
@@ -35,7 +42,10 @@ public class Ical
         Line("LAST-MODIFIED:" + Utc(e.Modified));
         Line("SUMMARY:" + Escape(e.Title));
         if (!string.IsNullOrWhiteSpace(e.Location)) Line("LOCATION:" + Escape(e.Location));
-        if (!string.IsNullOrWhiteSpace(e.Description)) Line("DESCRIPTION:" + Escape(e.Description));
+        var description = HtmlInDescription && !string.IsNullOrWhiteSpace(e.HtmlDescription) ? e.HtmlDescription : e.Description;
+        if (!string.IsNullOrWhiteSpace(description)) Line("DESCRIPTION:" + Escape(description));
+        if (!string.IsNullOrWhiteSpace(e.HtmlDescription))
+            Line("X-ALT-DESC;FMTTYPE=text/html:" + Escape($"<html><body>{e.HtmlDescription}</body></html>"));
         if (!string.IsNullOrWhiteSpace(e.Url)) Line("URL:" + e.Url);
         Line("STATUS:CONFIRMED");
         Line("END:VEVENT");

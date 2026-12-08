@@ -22,6 +22,7 @@ import { Attachments } from '../shared/attachments';
       <div class="actions">
         @if (c.isMember) { <button class="small secondary" (click)="favorite()">{{ c.isFavorite ? '★ Favorite' : '☆ Add to favorites' }}</button> }
         <button class="small secondary" (click)="showMembers.set(!showMembers())">Members ({{ c.members.length }})</button>
+        @if (c.canDelete) { <button class="small danger" (click)="deleteChannel()">Delete</button> }
       </div>
     </div>
     @if (c.isDisabled) { <div class="error">This channel is disabled until another adult leader (Unit or External Registered Leader) is added. Any member or the Youth Protection Officer can add one.</div> }
@@ -100,7 +101,7 @@ export class ChannelDetailPage {
     }));
     this.subs.push(this.messaging.events$.subscribe(e => {
       if (e.data?.channelId !== cid || e.type === 'notify') return;
-      if (e.type === 'channelRemoved' && !this.isYpo()) { this.router.navigate(['/channels']); return; }
+      if (e.type === 'channelRemoved' && (e.data?.deleted || !this.isYpo())) { this.router.navigate(['/channels']); return; }
       this.loadChannel();
     }));
     // Coming back to a hidden tab counts as seeing the channel.
@@ -152,6 +153,13 @@ export class ChannelDetailPage {
   async add() {
     this.err.set('');
     try { await this.api.post(`/api/channels/${this.id()}/members`, [this.addId]); this.addId = null; await this.loadChannel(); }
+    catch (e) { this.err.set(errorText(e)); }
+  }
+
+  async deleteChannel() {
+    if (!confirm(`Delete "${this.c()?.name}" for everyone? It disappears from every member's list. (Its messages are kept for youth protection records.)`)) return;
+    this.err.set('');
+    try { await this.api.delete(`/api/channels/${this.id()}`); this.router.navigate(['/channels']); }
     catch (e) { this.err.set(errorText(e)); }
   }
 

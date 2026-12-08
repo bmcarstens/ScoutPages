@@ -101,6 +101,7 @@ public class ChannelsController(AppDbContext db, AccessService access, Audit aud
             }),
             canAddMembers = isMember || IsYpo,
             canRemoveMembers = isMember || IsYpo,
+            canDelete = c.CreatedByUserId == Me.Id || IsYpo,
             canPost = isMember && !c.IsDisabled
         });
     }
@@ -218,6 +219,30 @@ public class ChannelsController(AppDbContext db, AccessService access, Audit aud
         await hub.Clients.Group(MessagingHub.ChannelGroup(id)).SendAsync("membersChanged", new { channelId = id });
         if (userId != Me.Id)
             await hub.Clients.Group(MessagingHub.UserGroup(userId)).SendAsync("channelRemoved", new { channelId = id, channel.Name, by = Me.User!.DisplayName });
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Deletes a channel for everyone: whoever started it, or the Youth Protection Officer. Its members are told and it
+    /// disappears from their lists. Youth protection: the channel and its messages are only marked deleted (kept in the
+    /// database, like every deleted record), never erased, and the deletion is in the activity log.
+    /// </summary>
+    [HttpDelete("{id:int}")]
+    public async Task<IActionResult> Delete(int id)
+    {
+        var channel = await db.Channels.FirstOrDefaultAsync(c => c.Id == id);
+        if (channel == null) return NotFound();
+        if (channel.CreatedByUserId != Me.Id && !IsYpo) return Forbidden("Only whoever started this channel, or the Youth Protection Officer, can delete it.");
+        var members = await db.ChannelMembers.Where(m => m.ChannelId == id).ToListAsync();
+        db.ChannelMembers.RemoveRange(members); // soft delete: no unread counts or reminders for it any more
+        db.Channels.Remove(channel); // soft delete
+        await db.SaveChangesAsync();
+        await audit.LogAsync("ChannelDeleted", "Channel", id, $"{channel.Name}; members {string.Join(",", members.Select(m => m.UserId))}");
+        foreach (var m in members.Where(m => m.UserId != Me.Id))
+            await hub.Clients.Group(MessagingHub.UserGroup(m.UserId))
+                .SendAsync("channelRemoved", new { channelId = id, channel.Name, by = Me.User!.DisplayName, deleted = true });
+        await hub.Clients.Group(MessagingHub.ChannelGroup(id)).SendAsync("channelRemoved", new { channelId = id, channel.Name, by = Me.User!.DisplayName, deleted = true });
+        foreach (var m in members) await MessagingHub.RemoveUserFromChannelAsync(hub, m.UserId, id);
         return NoContent();
     }
 

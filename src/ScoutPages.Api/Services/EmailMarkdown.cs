@@ -52,6 +52,39 @@ public static class EmailMarkdown
         return Markdig.Markdown.ToHtml(doc, Pipeline);
     }
 
+    /// <summary>
+    /// Plain HTML with no styles (calendar apps drop them), with the same rules: raw HTML shown as text, only safe links.
+    /// Images are left out (calendar apps don't show them).
+    /// </summary>
+    public static string ToBasicHtml(string markdown)
+    {
+        var doc = Markdig.Markdown.Parse(markdown.Replace("\r\n", "\n"), Pipeline);
+        foreach (var node in doc.Descendants().ToList())
+        {
+            if (node is LinkInline { IsImage: true } img) { img.Remove(); continue; }
+            if (node is LinkInline l && !Safe(l.Url, false)) l.Url = "#";
+            else if (node is AutolinkInline a && !Safe(a.IsEmail ? "mailto:" + a.Url : a.Url, false)) a.Url = "#";
+        }
+        // No line breaks between tags: Google Calendar shows each as an extra blank line.
+        return System.Text.RegularExpressions.Regex.Replace(Markdig.Markdown.ToHtml(doc, Pipeline), @">\s*\n\s*<", "><").Trim();
+    }
+
+    /// <summary>Readable text without Markdown marks (links keep their address after the text).</summary>
+    public static string ToPlainText(string markdown)
+    {
+        var doc = Markdig.Markdown.Parse(markdown.Replace("\r\n", "\n"), Pipeline);
+        foreach (var l in doc.Descendants<LinkInline>().ToList())
+            if (!l.IsImage && Safe(l.Url, false) && l.FirstChild is LiteralInline lit && lit.Content.ToString() != l.Url)
+                l.InsertAfter(new LiteralInline($" ({l.Url})"));
+        // What Markdown.ToPlainText does, for a document already parsed: HTML rendering with the tags turned off.
+        var writer = new StringWriter();
+        var renderer = new Markdig.Renderers.HtmlRenderer(writer) { EnableHtmlForBlock = false, EnableHtmlForInline = false, EnableHtmlEscape = false };
+        Pipeline.Setup(renderer);
+        renderer.Render(doc);
+        writer.Flush();
+        return writer.ToString().Trim();
+    }
+
     private static bool Safe(string? url, bool image)
     {
         if (string.IsNullOrWhiteSpace(url)) return false;

@@ -436,6 +436,19 @@ req("POST", f"/api/channels/{cid}/members", [ids['G']], S)
 check("any member can remove another member", req("DELETE", f"/api/channels/{cid}/members/{ids['G']}", token=S)[0] == 204)
 check("removed member can't read the channel", req("GET", f"/api/channels/{cid}/messages", token=G)[0] == 403)
 check("non-member can't remove members", req("DELETE", f"/api/channels/{cid}/members/{ids['S']}", token=G)[0] == 403)
+s, b = req("POST", "/api/channels", {"name": "Short-lived", "memberIds": [ids['S'], ids['C'], ids['D']]}, S); dcid = b.get("id")
+check("a channel to delete", s == 200, (s, b))
+req("POST", f"/api/channels/{dcid}/messages", {"message": "unread for C"}, S)
+check("whoever started a channel can delete it", req("GET", f"/api/channels/{dcid}", token=S)[1]["canDelete"] is True
+      and req("GET", f"/api/channels/{dcid}", token=C)[1]["canDelete"] is False)
+unread_before = req("GET", "/api/channels/unread", token=C)[1]["total"]
+check("other members can't delete it", req("DELETE", f"/api/channels/{dcid}", token=C)[0] == 403)
+check("the creator deletes the channel", req("DELETE", f"/api/channels/{dcid}", token=S)[0] == 204)
+check("...it's gone from everyone's list, unread counts and view", all(c["id"] != dcid for c in req("GET", "/api/channels", token=C)[1])
+      and req("GET", "/api/channels/unread", token=C)[1]["total"] == unread_before - 1
+      and req("GET", f"/api/channels/{dcid}/messages", token=C)[0] == 403
+      and all(c["id"] != dcid for c in req("GET", "/api/channels?all=true", token=A)[1]), unread_before)
+check("...and it's in the activity log", any(l["action"] == "ChannelDeleted" and l["entityId"] == dcid for l in req("GET", "/api/audit?take=50", token=A)[1]["rows"]))
 s, b = req("POST", "/api/lookups/event-positions", {"title": "Chaplain Aide"}, G)
 check("only User/Event Managers add event positions", s == 403)
 s, b = req("POST", "/api/lookups/event-positions", {"title": "Chaplain Aide"}, A)
@@ -1047,6 +1060,12 @@ check("a guardian's event lists their youth member's response",
       "RSVPs:" in gcamp and re.search(r"Scout S: (Yes|No|Want to|Interested|No response)", gcamp), gcamp[:600])
 check("...with no response prefix of their own when the event doesn't ask for them",
       "SUMMARY:Campout\r\n" in gcamp and "Guardian G: " not in gcamp, gcamp[:400])
+check("the feed's descriptions are HTML (and X-ALT-DESC for Outlook)", re.search(r"DESCRIPTION:<p><b>RSVPs:</b><br>", gcamp)
+      and "X-ALT-DESC;FMTTYPE=text/html:<html><body>" in gcamp and "Open the event" in gcamp, gcamp[:800])
+_, aics = req("GET", f"/api/calendar/feed/{g_token}.ics", raw=True, headers={"User-Agent": "iOS/17.5 (21F79) dataaccessd/1.0"})
+acamp = vevent(aics.decode("utf-8"), "Campout")
+check("...but plain text for Apple Calendar, which shows the tags", re.search(r"DESCRIPTION:RSVPs:\\n", acamp)
+      and "DESCRIPTION:<" not in acamp and "X-ALT-DESC" in acamp, acamp[:800])
 s, b = req("GET", f"/api/calendar/token?userId={ids['S']}", token=G)
 s_token = b.get("token", "") if isinstance(b, dict) else ""
 check("a guardian gets their youth member's calendar address", s == 200 and len(s_token) >= 40 and s_token not in (g_token, new_token), b)

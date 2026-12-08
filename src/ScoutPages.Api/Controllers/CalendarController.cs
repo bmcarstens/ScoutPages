@@ -155,15 +155,47 @@ public class CalendarController(AppDbContext db, AppSettings settings, OrgDirect
             .ToList();
     }
 
+    private static string Enc(string s) => System.Net.WebUtility.HtmlEncode(s);
+
+    /// <summary>
+    /// Everything about the event as HTML for the calendar: RSVPs and positions, the description (from its Markdown),
+    /// where (a map link), and a link to the event page.
+    /// </summary>
+    private static string Html(CalendarEvent e, string link)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(e.Yours))
+        {
+            var lines = e.Yours.Split('\n');
+            parts.Add($"<p><b>{Enc(lines[0])}</b><br>{string.Join("<br>", lines.Skip(1).Select(Enc))}</p>");
+        }
+        if (!string.IsNullOrWhiteSpace(e.Description)) parts.Add(EmailMarkdown.ToBasicHtml(e.Description.Trim()));
+        if (!string.IsNullOrWhiteSpace(e.Location))
+        {
+            var map = "https://www.google.com/maps/search/?api=1&query=" + Uri.EscapeDataString(e.Location.Trim());
+            parts.Add($"<p><b>Where:</b> <a href=\"{Enc(map)}\">{Enc(e.Location.Trim())}</a></p>");
+        }
+        parts.Add($"<p><a href=\"{Enc(link)}\">Open the event (RSVP, details, documents)</a></p>");
+        return string.Join("", parts);
+    }
+
     private FileContentResult Calendar(OrgInfo org, string name, List<CalendarEvent> events)
     {
         var host = Uri.TryCreate(settings.PublicUrl, UriKind.Absolute, out var u) ? u.Host : "scoutpages";
-        var cal = new Ical(name);
+        // Apple Calendar shows HTML descriptions with their tags, so its clients get plain text there (Outlook still reads
+        // X-ALT-DESC); everyone else gets the event's content as HTML.
+        var ua = Request.Headers.UserAgent.ToString();
+        var apple = ua.Contains("CalendarAgent", StringComparison.OrdinalIgnoreCase) || ua.Contains("dataaccessd", StringComparison.OrdinalIgnoreCase)
+            || ua.Contains("iOS/", StringComparison.OrdinalIgnoreCase) || ua.Contains("macOS/", StringComparison.OrdinalIgnoreCase)
+            || ua.Contains("Mac OS X/", StringComparison.OrdinalIgnoreCase);
+        var cal = new Ical(name) { HtmlInDescription = !apple };
         foreach (var e in events)
         {
             var link = OrgDirectory.Link(settings, org, $"/events/{e.Id}");
-            var text = string.Join("\n\n", new[] { e.Yours, e.Description?.Trim(), link }.Where(t => !string.IsNullOrWhiteSpace(t)));
-            cal.Add(new Ical.Item($"event-{e.Id}-{org.Id}@{host}", e.Start, e.End, e.Title, e.Location, text, link, e.Modified));
+            var description = string.IsNullOrWhiteSpace(e.Description) ? null : e.Description.Trim();
+            var text = string.Join("\n\n", new[] { e.Yours, description == null ? null : EmailMarkdown.ToPlainText(description), link }
+                .Where(t => !string.IsNullOrWhiteSpace(t)));
+            cal.Add(new Ical.Item($"event-{e.Id}-{org.Id}@{host}", e.Start, e.End, e.Title, e.Location, text, link, e.Modified, Html(e, link)));
         }
         Response.Headers.CacheControl = "no-cache";
         Response.Headers.ContentDisposition = $"inline; filename=\"{org.Slug}.ics\"";

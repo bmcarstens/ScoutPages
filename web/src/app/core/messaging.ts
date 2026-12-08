@@ -43,7 +43,11 @@ export class Messaging {
       this.conn.on(type, data => {
         this.events$.next({ type, data });
         if (type === 'channelAdded') this.toast('Added to channel', data.name, data.channelId);
-        if (type === 'channelRemoved') { this.toast('Removed from channel', `${data.by} removed you from ${data.name}.`); this.refreshUnread(); }
+        if (type === 'channelRemoved') {
+          this.toast(data.deleted ? 'Channel deleted' : 'Removed from channel',
+            data.deleted ? `${data.by} deleted ${data.name}.` : `${data.by} removed you from ${data.name}.`);
+          this.refreshUnread();
+        }
       });
     this.conn.onreconnected(() => { if (this.openChannelId) this.join(this.openChannelId); });
     try { await this.conn.start(); } catch (e) { console.warn('Messaging unavailable', e); }

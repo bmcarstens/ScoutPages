@@ -441,7 +441,7 @@ public class AuthController(
         // An invitation proves the address (the link was emailed to it) and, from a User Manager or System
         // Manager who still holds that role, approves the account. It only works for the invited address.
         Invitation? invite = null;
-        var autoApprove = false;
+        User? claim = null;
         if (!string.IsNullOrWhiteSpace(req.Invite))
         {
             var hash = InvitationsController.Hash(req.Invite);
@@ -450,13 +450,24 @@ public class AuthController(
             if (invite == null) return Problem400("This invitation link is invalid or has expired. Ask for a new one.");
             if (!string.Equals(invite.Email, email, StringComparison.OrdinalIgnoreCase))
                 return Problem400($"This invitation was sent to {invite.Email}. Sign up with that address.");
-            autoApprove = invite.AutoApprove && invite.InvitedBy.IsActive && !invite.InvitedBy.IsDeleted
-                && await db.UserRoleAssignments.AnyAsync(a => a.UserId == invite.InvitedByUserId
-                    && (a.Role.Title == SystemRoles.UserManager || a.Role.Title == SystemRoles.SystemManager));
         }
         // An emergency contact's invitation: their contact-only account becomes theirs.
-        var claim = invite?.ClaimUserId is int claimId
-            ? await db.Users.FirstOrDefaultAsync(u => u.Id == claimId && u.IsContactOnly) : null;
+        if (invite?.ClaimUserId is int claimId)
+            claim = await db.Users.FirstOrDefaultAsync(u => u.Id == claimId && u.IsContactOnly);
+        // An emergency contact signing up with Google, Microsoft or Facebook with the address they were listed with (the
+        // provider proves it): they claim the account made for them, keeping their emergency contact links, as the
+        // invitation would (and it's used up, approving them if it would have).
+        if (claim == null && invite == null && ticket?.Email != null && email != null
+            && await users.FindByEmailAsync(email) is { IsContactOnly: true, IsDeleted: false } social)
+        {
+            claim = social;
+            invite = await db.Invitations.Include(i => i.InvitedBy)
+                .Where(i => i.ClaimUserId == social.Id && i.AcceptedAt == null && i.ExpiresAt > DateTime.UtcNow)
+                .OrderByDescending(i => i.CreatedAt).FirstOrDefaultAsync();
+        }
+        var autoApprove = invite != null && invite.AutoApprove && invite.InvitedBy.IsActive && !invite.InvitedBy.IsDeleted
+            && await db.UserRoleAssignments.AnyAsync(a => a.UserId == invite.InvitedByUserId
+                && (a.Role.Title == SystemRoles.UserManager || a.Role.Title == SystemRoles.SystemManager));
         // An emergency contact signing up without their invitation: the account made for them is waiting to be claimed.
         if (claim == null && email != null && await users.FindByEmailAsync(email) is { IsContactOnly: true } contact)
         {
@@ -532,6 +543,12 @@ public class AuthController(
             { i.AcceptedAt = DateTime.UtcNow; i.AcceptedUserId = user.Id; }
             db.AuditLogs.Add(new AuditLog { UserId = user.Id, Action = claim != null ? "ContactClaimed" : "InvitationAccepted", EntityType = "User", EntityId = user.Id,
                 Detail = $"invitation={invite.Id} invitedBy={invite.InvitedByUserId} approved={autoApprove}" });
+            await db.SaveChangesAsync();
+        }
+        else if (claim != null)
+        {
+            db.AuditLogs.Add(new AuditLog { UserId = user.Id, Action = "ContactClaimed", EntityType = "User", EntityId = user.Id,
+                Detail = $"social={ticket?.Provider} approved={autoApprove}" });
             await db.SaveChangesAsync();
         }
         await tx.CommitAsync();
