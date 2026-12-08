@@ -190,6 +190,7 @@ builder.Services.AddHostedService<EmailWorker>();
 builder.Services.AddHostedService<ScheduledAnnouncements>();
 builder.Services.AddHostedService<ReminderService>();
 builder.Services.AddHostedService<StorageEncryptionService>();
+builder.Services.AddScoped<SignInAttempts>();
 
 // ─── App services ───────────────────────────────────────────────────────────
 builder.Services.AddHttpContextAccessor();
@@ -248,7 +249,15 @@ if (apiDocsEnabled)
     }));
 
 builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(o => o.MultipartBodyLengthLimit = maxUploadMb * 1024L * 1024L);
-builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = maxUploadMb * 1024L * 1024L);
+builder.WebHost.ConfigureKestrel(k =>
+{
+    k.Limits.MaxRequestBodySize = maxUploadMb * 1024L * 1024L;
+    // No "Server: Kestrel" header (it only helps fingerprinting).
+    k.AddServerHeader = false;
+});
+// Strict-Transport-Security on HTTPS responses (behind a proxy, X-Forwarded-Proto says it was HTTPS). Not includeSubDomains:
+// other sites on the same domain may not use HTTPS.
+builder.Services.AddHsts(o => { o.MaxAge = TimeSpan.FromDays(365); o.IncludeSubDomains = false; });
 builder.Services.Configure<ForwardedHeadersOptions>(o =>
 {
     o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
@@ -287,7 +296,24 @@ using (var scope = app.Services.CreateScope())
         log.LogWarning("STORAGE_ENCRYPTION_KEY is blank: documents are encrypted with the key in {KeyFile}. Back it up: without it, stored documents can't be read.", keyFile);
 }
 
+// Errors never show exception details (type, message, stack trace), in any environment, including Development: the
+// response is a plain message and a trace id to find the full error in the server log. A save that lost a race with
+// another request (a concurrency conflict) is a 409 "try again".
+app.UseExceptionHandler(errors => errors.Run(async ctx =>
+{
+    var ex = ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
+    var conflict = ex is Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException;
+    ctx.Response.StatusCode = conflict ? StatusCodes.Status409Conflict : StatusCodes.Status500InternalServerError;
+    ctx.Response.Headers.CacheControl = "no-store";
+    await ctx.Response.WriteAsJsonAsync(new
+    {
+        error = conflict ? "Someone else changed this at the same time. Please try again." : "Something went wrong. Please try again.",
+        traceId = System.Diagnostics.Activity.Current?.Id ?? ctx.TraceIdentifier,
+    });
+}));
 app.UseForwardedHeaders();
+app.UseMiddleware<SecurityHeaders>();
+if (!app.Environment.IsDevelopment()) app.UseHsts();
 if (apiDocsEnabled)
 {
     // /openapi/v1.json (the document) and /swagger (the interactive page).

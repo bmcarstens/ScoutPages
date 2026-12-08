@@ -282,6 +282,13 @@ check("a forged confirmation is refused", req("GET", f"/api/users/{ids['S']}/hea
 check("someone else's confirmation is refused", req("GET", f"/api/users/{ids['S']}/health-document", token=G, headers=confirm(A))[0] == 403)
 check("guardian can download", req("GET", f"/api/users/{ids['S']}/health-document", token=G, raw=True, headers=confirm(G)) == (200, pdf))
 check("scout (owner) can download", req("GET", f"/api/users/{ids['S']}/health-document", token=S, raw=True, headers=confirm(S))[0] == 200)
+# Wrong passwords sent at the same time are each refused cleanly (no 500, no error details) and all counted.
+from concurrent.futures import ThreadPoolExecutor as _Pool
+with _Pool(4) as _p:
+    _par = list(_p.map(lambda _: req("POST", "/api/auth/reauth", {"password": "nope"}, G), range(4)))
+check("parallel wrong confirmations: all refused cleanly", all(r[0] == 400 for r in _par), _par)
+check("...and no error details leak", not any("Exception" in json.dumps(r[1]) for r in _par), _par)
+check("a right password afterwards still works (and the count starts over)", bool(confirm(G)))
 check("other leader denied", req("GET", f"/api/users/{ids['S']}/health-document", token=Bt)[0] == 403 and not req("GET", f"/api/users/{ids['S']}/health-document", token=Bt)[1].get("reauthRequired"))
 check("HO role can download", req("GET", f"/api/users/{ids['S']}/health-document", token=A, raw=True, headers=confirm(A))[0] == 200)
 s, hd = req("PUT", f"/api/users/{ids['S']}/health-date", {"completedOn": "2026-03-01", "typeId": HF["A/B"]}, G)
@@ -743,6 +750,15 @@ x = req("GET", f"/api/users/{xid}", token=D)[1]
 check("UM still sees the inactive member", x["isActive"] is False, x)
 check("UM reactivates the member", req("PUT", f"/api/users/{xid}/active", {"isActive": True}, D)[0] == 204)
 check("reactivated member signs in again", req("POST", "/api/auth/login", {"email": "deact@x.org", "password": "Password1234"})[0] == 200)
+# Signing out revokes the token on the server; signing out everywhere ends every session.
+t1 = req("POST", "/api/auth/login", {"email": "deact@x.org", "password": "Password1234"})[1]["token"]
+t2 = req("POST", "/api/auth/login", {"email": "deact@x.org", "password": "Password1234"})[1]["token"]
+check("signed-in token works", req("GET", "/api/auth/me", token=t1)[0] == 200)
+check("sign out", req("POST", "/api/auth/logout", None, t1)[0] == 204)
+check("a signed-out token is refused", req("GET", "/api/auth/me", token=t1)[0] == 401)
+check("other sessions stay signed in", req("GET", "/api/auth/me", token=t2)[0] == 200)
+check("sign out everywhere", req("POST", "/api/auth/logout-everywhere", None, t2)[0] == 204)
+check("every session ends after signing out everywhere", req("GET", "/api/auth/me", token=t2)[0] == 401)
 check("UM (not SM) can't change System Manager role types", req("PUT", f"/api/lookups/roles/{SM}", {"userTypes": 4}, D)[0] == 403)
 a_roles = [r["id"] for t, r in roles.items() if t != "System Manager"]
 check("last System Manager can't drop the role", req("PUT", f"/api/users/{ids['A']}/roles", a_roles, A)[0] == 400)

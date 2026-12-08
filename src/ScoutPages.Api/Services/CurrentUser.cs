@@ -41,6 +41,8 @@ public class CurrentUser
         // Tokens are revoked when the security stamp changes (deactivation, role edits by User Manager).
         var stamp = principal.FindFirstValue("stamp");
         if (stamp != null && stamp != user.SecurityStamp) return false;
+        // A token that was signed out (POST /api/auth/logout) is refused even before it expires.
+        if (principal.FindFirstValue("jti") is { } jti && await db.RevokedTokens.AnyAsync(t => t.Jti == jti, ct)) return false;
         // Emulation lasts only while the emulator is still an active System Manager: of this unit, or of the System
         // Admin unit (multi-unit deployments), which is the only reason to look outside the current unit here.
         if (principal.FindFirstValue(TokenService.EmulatedByClaim) is { } emu)

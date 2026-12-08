@@ -47,6 +47,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ScoutPages.Cor
     public DbSet<Invitation> Invitations => Set<Invitation>();
 
     public DbSet<Event> Events => Set<Event>();
+    public DbSet<RevokedToken> RevokedTokens => Set<RevokedToken>();
     public DbSet<EventUnit> EventUnits => Set<EventUnit>();
     public DbSet<EventCost> EventCosts => Set<EventCost>();
     public DbSet<EventQuestion> EventQuestions => Set<EventQuestion>();
@@ -151,6 +152,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ScoutPages.Cor
 
         // Was a count of drivers; now yes/no, kept in the same column (any count above 0 is yes).
         b.Entity<Event>().Property(x => x.DriversNeeded).HasConversion(v => v ? 1 : 0, v => v > 0);
+
+        b.Entity<RevokedToken>(e =>
+        {
+            e.Property(t => t.Jti).HasMaxLength(64);
+            e.HasIndex(t => t.Jti).IsUnique();
+            e.HasIndex(t => t.ExpiresAt);
+        });
 
         b.Entity<User>(e =>
         {

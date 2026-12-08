@@ -24,7 +24,7 @@ public class AuthController(
     UserManager<User> users, SignInManager<User> signIn, AppDbContext db, TokenService tokens,
     IMemoryCache cache, IDataProtectionProvider dp, AppSettings settings, IAuthenticationSchemeProvider schemes, BrandingStore branding, Notifier notifier,
     OrgDirectory orgs, Audit audit, MfaService mfa, LocalLogin localLogin, LinkedAccounts linked, WelcomeMessages welcome, Reauth reauth,
-    EmailConfirmation confirmation, ContactInvitations contactInvites) : ApiControllerBase
+    EmailConfirmation confirmation, ContactInvitations contactInvites, SignInAttempts attempts) : ApiControllerBase
 {
     private ITimeLimitedDataProtector Tickets => dp.CreateProtector("registration-ticket").ToTimeLimitedDataProtector();
     /// <summary>Linking a social login to a signed-in account: "userId:orgId", valid for a few minutes.</summary>
@@ -249,7 +249,7 @@ public class AuthController(
         if (!await localLogin.AllowedAsync() || !await users.HasPasswordAsync(u))
             return Problem400("Confirm with the Google, Microsoft, Apple or Facebook account you sign in with.");
         // Bad answers are 400s, not 401s: a 401 would sign the member out of the web app.
-        var check = await signIn.CheckPasswordSignInAsync(u, req.Password ?? "", lockoutOnFailure: true);
+        var check = await attempts.CheckPasswordAsync(u, req.Password);
         if (check.IsLockedOut) return Problem400("Account temporarily locked. Try again later.");
         if (!check.Succeeded)
         {
@@ -265,11 +265,11 @@ public class AuthController(
             }
             if (!await mfa.VerifyAsync(u, req.Code, req.Recovery))
             {
-                await users.AccessFailedAsync(u);
+                await attempts.FailedAsync(u);
                 await audit.LogAsync("IdentityConfirmFailed", "User", u.Id, "two-step code");
                 return Problem400(req.Recovery ? "That recovery code isn't right, or it was already used." : "That code isn't right.");
             }
-            await users.ResetAccessFailedCountAsync(u);
+            await attempts.SucceededAsync(u);
         }
         return await Confirmed("password" + (MfaService.Required(u) ? " and two-step code" : ""));
     }
@@ -418,7 +418,7 @@ public class AuthController(
         if (!user.IsActive) return Unauthorized(new { error = "Your account is inactive. Contact a User Manager." });
         if (!await localLogin.AllowedAsync() || !await users.HasPasswordAsync(user))
             return Problem400($"This account has no password. Sign in the way you did before, then link {t.Provider} on your profile (Sign-in methods).");
-        var check = await signIn.CheckPasswordSignInAsync(user, req.Password ?? "", lockoutOnFailure: true);
+        var check = await attempts.CheckPasswordAsync(user, req.Password);
         if (check.IsLockedOut) return Unauthorized(new { error = "Account temporarily locked. Try again later." });
         if (!check.Succeeded) return Unauthorized(new { error = "That password isn't right." });
         var org = Tenant.Require;
@@ -661,7 +661,7 @@ public class AuthController(
         var name = (req.UserName ?? req.Email)?.Trim();
         var user = string.IsNullOrEmpty(name) ? null : await FindForSignInAsync(name);
         if (user == null) return Unauthorized(new { error = "Invalid username or password." });
-        var result = await signIn.CheckPasswordSignInAsync(user, req.Password ?? "", lockoutOnFailure: true);
+        var result = await attempts.CheckPasswordAsync(user, req.Password);
         if (result.IsLockedOut) return Unauthorized(new { error = "Account temporarily locked. Try again later." });
         if (!result.Succeeded) return Unauthorized(new { error = "Invalid username or password." });
         return await SignedInOrCodeAsync(user);
@@ -689,13 +689,13 @@ public class AuthController(
     {
         var user = await mfa.ReadTicketAsync(req.MfaToken);
         if (user == null) return Unauthorized(new { error = "The sign-in expired. Enter your email and password again.", expired = true });
-        if (await users.IsLockedOutAsync(user)) return Unauthorized(new { error = "Account temporarily locked. Try again later." });
+        if (await attempts.IsLockedOutAsync(user)) return Unauthorized(new { error = "Account temporarily locked. Try again later." });
         if (!await mfa.VerifyAsync(user, req.Code, req.Recovery))
         {
-            await users.AccessFailedAsync(user);
+            await attempts.FailedAsync(user);
             return Unauthorized(new { error = req.Recovery ? "That recovery code isn't right, or it was already used." : "That code isn't right." });
         }
-        await users.ResetAccessFailedCountAsync(user);
+        await attempts.SucceededAsync(user);
         if (req.Recovery)
             await audit.LogAsync("MfaRecoveryCodeUsed", "User", user.Id, $"{await users.CountRecoveryCodesAsync(user)} left");
         return Ok(new { token = tokens.Create(user) });
@@ -712,6 +712,41 @@ public class AuthController(
         if (user.MfaMethod != MfaService.Email) return Problem400("Use the code from your authenticator app.");
         if (!await mfa.SendEmailCodeAsync(user, "sign in")) return Problem400("A code was just sent. Wait a moment before asking for another.");
         return Ok(new { sentTo = MfaService.Mask(user.Email) });
+    }
+
+    /// <summary>
+    /// Signs out this session: the token sent with the request is revoked on the server, so it stops working right away
+    /// (even if a copy was taken), not only when it expires. Other devices stay signed in (see logout-everywhere).
+    /// Works for emulation tokens too (stopping emulation revokes them).
+    /// </summary>
+    [Authorize, HttpPost("logout")]
+    public async Task<IActionResult> Logout()
+    {
+        var jti = User.FindFirstValue("jti");
+        if (string.IsNullOrEmpty(jti)) return NoContent();
+        var exp = long.TryParse(User.FindFirstValue("exp"), out var e) ? DateTimeOffset.FromUnixTimeSeconds(e).UtcDateTime : DateTime.UtcNow.AddDays(1);
+        if (!await db.RevokedTokens.AnyAsync(t => t.Jti == jti))
+            db.RevokedTokens.Add(new RevokedToken { Jti = jti, UserId = Me.Id, ExpiresAt = exp });
+        await db.SaveChangesAsync();
+        // Tokens that have expired anyway don't need to be kept.
+        await db.RevokedTokens.Where(t => t.ExpiresAt < DateTime.UtcNow.AddMinutes(-5)).ExecuteDeleteAsync();
+        await audit.LogAsync(Me.EmulatedBy != null ? "EmulationEnded" : "SignedOut", "User", Me.Id);
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Signs out everywhere: every token for your account (other browsers, phones, any stolen copy) stops working, by
+    /// changing the account's security stamp. You sign in again here too. Not while emulating.
+    /// </summary>
+    [Authorize, HttpPost("logout-everywhere")]
+    public async Task<IActionResult> LogoutEverywhere()
+    {
+        if (Me.EmulatedBy != null) return Forbidden("Not while emulating someone.");
+        var u = await users.FindByIdAsync(Me.Id.ToString());
+        if (u == null) return NotFound();
+        await users.UpdateSecurityStampAsync(u);
+        await audit.LogAsync("SignedOutEverywhere", "User", u.Id);
+        return NoContent();
     }
 
     /// <summary>The signed-in member: roles, scouts, approval and emulation status.</summary>

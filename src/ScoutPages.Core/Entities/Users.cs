@@ -282,3 +282,17 @@ public class AuditLog : IOrgScoped
     public string? Detail { get; set; }
     public string? IpAddress { get; set; }
 }
+
+/// <summary>
+/// A sign-in token that was signed out before it expired (POST /api/auth/logout): refused from then on. Tokens are
+/// identified by their jti claim; rows can go once the token would have expired anyway. Not per unit: jti values are
+/// unique across the server.
+/// </summary>
+public class RevokedToken
+{
+    public int Id { get; set; }
+    public string Jti { get; set; } = string.Empty;
+    public int UserId { get; set; }
+    public DateTime ExpiresAt { get; set; }
+    public DateTime RevokedAt { get; set; } = DateTime.UtcNow;
+}

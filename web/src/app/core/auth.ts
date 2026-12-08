@@ -82,6 +82,8 @@ export class Auth {
     const original = localStorage.getItem(ORIGINAL_KEY);
     localStorage.removeItem(ORIGINAL_KEY);
     if (!original) return this.logout();
+    // The emulation token stops working on the server, not just here.
+    this.revoke(this.token());
     this.setToken(original);
     // Emulating another unit's System Manager: back to your own unit.
     const home = tokenSlug(original);
@@ -117,7 +119,28 @@ export class Auth {
     location.assign(this.units.homeUrl(u, `/auth/callback?code=${encodeURIComponent(r.code)}`));
   }
 
+  /**
+   * Revokes a token on the server (POST /api/auth/logout with that token), so a copy of it can't be used after signing
+   * out. Sent straight (not through the interceptor, which would attach the current token) and kept alive if the page leaves.
+   */
+  private revoke(token: string | null) {
+    if (!token) return;
+    const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+    const unit = this.units.unit();
+    if (unit) headers['X-Org'] = unit.slug;
+    fetch('/api/auth/logout', { method: 'POST', headers, keepalive: true }).catch(() => {});
+  }
+
+  /** Signs out on every device (every token for the account stops working), then here. */
+  async logoutEverywhere() {
+    await this.api.post('/api/auth/logout-everywhere');
+    this.logout();
+  }
+
+  /** Signs out: the token (and, while emulating, your own one too) is revoked on the server, then forgotten here. */
   logout(navigate = true) {
+    // navigate=false: the token was already refused (expired or revoked), so there's nothing to revoke.
+    if (navigate) { this.revoke(this.token()); this.revoke(localStorage.getItem(ORIGINAL_KEY)); }
     localStorage.removeItem(KEY);
     localStorage.removeItem(ORIGINAL_KEY);
     this.token.set(null);

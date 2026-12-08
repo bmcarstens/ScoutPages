@@ -203,6 +203,14 @@ import { ChatButton } from '../shared/chat-button';
             </div>
           }
           @if (isSelf() && auth.me()?.passwordSignIn) { <app-add-password /> }
+          @if (isSelf()) {
+            <div class="card">
+              <h2 style="margin-top:0">Signed-in devices</h2>
+              <p class="small muted">Signed in on a shared or lost device? Sign out everywhere: every browser and phone signed in to your account is
+                signed out, including this one.</p>
+              <button class="secondary" [disabled]="!!auth.me()?.emulatedBy" (click)="logoutEverywhere()">Sign out everywhere</button>
+            </div>
+          }
           @if (isSelf()) { <app-mfa-settings /> }
           @if (isSelf()) { <app-delete-account /> }
           @if (isUm() && !isSelf() && u.lockedUntil) {
@@ -670,6 +678,10 @@ export class MemberDetailPage {
   unlink(provider: string) {
     if (!confirm(`Unlink ${provider}? You won't be able to sign in with it until it's linked again.`)) return;
     this.run(() => this.api.delete(`/api/auth/logins/${provider}`), `${provider} unlinked.`);
+  }
+  logoutEverywhere() {
+    if (!confirm('Sign out on every device, including this one?')) return;
+    this.auth.logoutEverywhere().catch(e => this.err.set(errorText(e)));
   }
   unlock() { this.run(() => this.api.post(`/api/users/${this.u().id}/unlock`), `${this.u().displayName}'s account is unlocked.`); }
   resetMfa() {

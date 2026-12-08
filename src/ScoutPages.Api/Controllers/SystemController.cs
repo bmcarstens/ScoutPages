@@ -118,7 +118,10 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
                 new("Location", Path.GetFullPath(s.LocalPath)),
             },
         };
-        list.Add(new("Encryption at rest", !encrypted ? "Off" : s.GeneratedKeyFile is { } kf ? $"AES-256-GCM (key in {kf}; back it up)" : "AES-256-GCM"));
+        list.Add(new("Encryption at rest", encrypted ? "AES-256-GCM" : "Off"));
+        // Where the key is isn't shown (this list can be public before the first account): only that it needs a backup.
+        if (encrypted && s.GeneratedKeyFile != null)
+            list.Add(new("Encryption key", "Made by this server (storage.key in the data protection key folder): back it up"));
         return list;
     }
 
