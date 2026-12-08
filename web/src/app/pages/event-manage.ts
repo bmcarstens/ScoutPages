@@ -5,13 +5,23 @@ import { RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
 import { LookupService } from '../core/lookups';
 import { canHoldEventPosition, rsvpLabels, rsvpOrder, userTypeLabels } from '../core/enums';
+import { CoverageBadge, CoveragePanel } from '../shared/coverage';
 
 @Component({
-  imports: [RouterLink, FormsModule, CurrencyPipe, DatePipe],
+  imports: [RouterLink, FormsModule, CurrencyPipe, DatePipe, CoverageBadge, CoveragePanel],
   template: `
   <a [routerLink]="['/events', id()]">← Back to event</a>
   <h1>{{ ev()?.title }}: RSVPs & positions</h1>
   @if (err()) { <div class="error">{{ err() }}</div> }
+  @if (ev(); as e) {
+    <div class="card">
+      <h2 style="margin-top:0">Attendance check <app-coverage-badge [coverage]="e.coverage" /></h2>
+      <p class="muted small" style="margin:0">From everyone answering Yes. A female youth attending needs a female registered leader, a male youth a male
+        registered leader; at least two registered leaders attend; and when drivers are needed, the leaders driving have a seat for everyone.
+        Registered leaders count only while their Youth Protection Training is current.</p>
+      <app-coverage-panel [coverage]="e.coverage" />
+    </div>
+  }
   <div class="card">
     <h2 style="margin-top:0">Event positions</h2>
     <p class="muted small">Only youth and registered leaders who are attending (RSVP Yes) can hold a position. Event Master and Health Officer can each be held

@@ -40,10 +40,8 @@ export class MarkdownView {
       <button type="button" title="Bold (Ctrl+B)" (click)="wrap('**', '**', 'bold')"><b>B</b></button>
       <button type="button" title="Italic (Ctrl+I)" (click)="wrap('*', '*', 'italic')"><i>I</i></button>
       <button type="button" title="Link" (click)="link()">🔗</button>
-      @if (!compact()) {
-        <button type="button" title="Heading" (click)="prefix('## ')">H</button>
-        <button type="button" title="Quote" (click)="prefix('> ')">❝</button>
-      }
+      @if (!compact()) { <button type="button" title="Heading" (click)="prefix('## ')">H</button> }
+      <button type="button" title="Quote" (click)="prefix('> ')">❝</button>
       <button type="button" title="Bulleted list" (click)="prefix('- ')">•</button>
       <button type="button" title="Numbered list" (click)="prefix('1. ')">1.</button>
       @if (!compact()) {
@@ -155,6 +153,17 @@ export class MarkdownEditor {
     let n = 0;
     const lines = v.slice(start, end).split('\n').map(l => p === '1. ' ? `${++n}. ${l}` : p + l).join('\n');
     this.update(v.slice(0, start) + lines + v.slice(end), start + lines.length, start + lines.length);
+  }
+
+  /** Puts the cursor at the end of the text (after a reply's quote is filled in). */
+  focusEnd() {
+    setTimeout(() => {
+      const el = this.area()?.nativeElement;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+      this.fit();
+    });
   }
 
   private update(text: string, selStart: number, selEnd: number) {

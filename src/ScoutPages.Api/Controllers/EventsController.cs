@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -18,6 +17,8 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
     AppSettings settings, BrandingStore branding) : ApiControllerBase
 {
     private bool IsManager => Me.Has(SystemRoles.EventManager);
+    /// <summary>Leadership and driver coverage (see EventCoverage): Event Managers, leaders and Youth Protection Officers.</summary>
+    private bool SeesCoverage => IsManager || Me.IsLeader || Me.Has(SystemRoles.YouthProtectionOfficer);
 
     /// <summary>An event stays under "upcoming" until this long after it ends (RSVPs close when it ends).</summary>
     public static readonly TimeSpan UpcomingGrace = TimeSpan.FromHours(6);
@@ -57,7 +58,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         var list = await q.Take(200).Select(e => new
         {
             e.Id, e.Title, e.Location, e.StartDateTime, e.EndDateTime, e.IsPublic, e.RsvpBy, e.RsvpUserTypes, e.FocusDocumentId, e.IsPublished, e.EquipmentRequired,
-            e.ShowOn, isVisible = e.IsPublished && (e.ShowOn == null || e.ShowOn <= now),
+            e.DriversNeeded, e.ShowOn, isVisible = e.IsPublished && (e.ShowOn == null || e.ShowOn <= now),
             canEdit = e.Editors.Any(x => x.UserId == meId),
             hasRequiredQuestions = e.Questions.Any(x => x.IsRequired),
             hasQuestions = e.Questions.Any(),
@@ -76,8 +77,12 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             .Where(a => eventIds.Contains(a.EventId) && family.Contains(a.UserId))
             .Select(a => new { a.EventId, a.UserId, a.User.DisplayName, a.PositionTypeId }).ToListAsync();
         var titles = await PositionTitlesAsync();
+        var coverage = SeesCoverage
+            ? await EventCoverage.ForEventsAsync(db, eventIds, eid => list.First(x => x.Id == eid).DriversNeeded)
+            : new Dictionary<int, EventCoverage.Result>();
         return Ok(list.Select(e => new
         {
+            coverage = coverage.GetValueOrDefault(e.Id),
             e.Id, e.Title, e.Location, e.StartDateTime, e.EndDateTime, e.IsPublic, e.RsvpBy, e.RsvpUserTypes, e.FocusDocumentId, e.IsPublished, e.EquipmentRequired,
             e.ShowOn, e.isVisible, e.units, e.attending, e.myStatus, e.rsvps, e.hasRequiredQuestions, e.hasQuestions,
             canEdit = IsManager || e.canEdit,
@@ -178,7 +183,8 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             ev.AttendanceEnabled, ev.SelfCheckIn, myCheckIn, selfCheckInOpen = ev.SelfCheckIn && AttendanceController.SelfCheckInWindow(ev, DateTime.UtcNow),
             attendedCount = ev.AttendanceEnabled ? await db.EventAttendances.CountAsync(a => a.EventId == id) : 0,
             canTakeAttendance = ev.AttendanceEnabled && (IsManager || await access.HasEventPositionAsync(id, EventPosition.EventMaster)),
-            ev.DriversNeeded, driversConfirmed = drivers, ev.EquipmentRequired, ev.SwimClassificationId, swimClassification = ev.SwimClassification?.Title,
+            ev.DriversNeeded, driversConfirmed = drivers,
+            coverage = SeesCoverage ? (await EventCoverage.ForEventsAsync(db, [id], _ => ev.DriversNeeded)).GetValueOrDefault(id) : null, ev.EquipmentRequired, ev.SwimClassificationId, swimClassification = ev.SwimClassification?.Title,
             units = ev.Units.Select(u => new { u.UnitId, u.Unit.Name }),
             costs = ev.Costs.OrderBy(c => c.AppliesUntil == null).ThenBy(c => c.AppliesUntil).Select(c => new { c.Id, c.Label, c.Amount, c.AppliesUntil, c.AppliesToUserTypes }),
             questions = ev.Questions.OrderBy(q => q.SortOrder).Select(q => new
@@ -226,7 +232,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         UserType ForUserTypes = UserType.None);
     public record EventRequest(
         string Title, string? Description, string? Location, int? MinAge, int? MinRankId, DateTime StartDateTime, DateTime EndDateTime,
-        UserType RsvpUserTypes, bool IsPublic, DateTime? RsvpBy, int DriversNeeded, int? SwimClassificationId,
+        UserType RsvpUserTypes, bool IsPublic, DateTime? RsvpBy, bool DriversNeeded, int? SwimClassificationId,
         List<int>? UnitIds, List<CostDto>? Costs, List<QuestionDto>? Questions, List<int>? DocumentIds, int? FocusDocumentId = null,
         bool IsPublished = true, bool EquipmentRequired = false, DateTime? ShowOn = null, bool AttendanceEnabled = false, bool SelfCheckIn = false);
 
@@ -284,7 +290,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         ev.StartDateTime = DateTime.SpecifyKind(r.StartDateTime.ToUniversalTime(), DateTimeKind.Utc);
         ev.EndDateTime = DateTime.SpecifyKind(r.EndDateTime.ToUniversalTime(), DateTimeKind.Utc);
         ev.RsvpBy = r.RsvpBy?.ToUniversalTime();
-        ev.RsvpUserTypes = r.RsvpUserTypes; ev.IsPublic = r.IsPublic; ev.DriversNeeded = Math.Max(0, r.DriversNeeded);
+        ev.RsvpUserTypes = r.RsvpUserTypes; ev.IsPublic = r.IsPublic; ev.DriversNeeded = r.DriversNeeded;
         ev.SwimClassificationId = r.SwimClassificationId;
         ev.EquipmentRequired = r.EquipmentRequired;
         ev.FocusDocumentId = r.FocusDocumentId;
@@ -482,12 +488,14 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         if (answerErrors.Count > 0) return Problem400(answerErrors.ToArray());
 
         var isLeader = YouthProtection.EffectiveType(user) == UserType.RegisteredLeader;
+        // Leaders are asked whether they can drive only when the event needs drivers.
+        var asksDriving = ev.DriversNeeded && (YouthProtection.EffectiveType(user) & (UserType.RegisteredLeader | UserType.ExternalRegisteredLeader)) != 0;
         var row = new EventRsvp
         {
             EventId = id, UserId = userId, SubmittedByUserId = Me.Id, Status = req.Status, IsCurrent = true,
             IsLocked = current?.IsLocked ?? false,
-            AvailableToDrive = isLeader && req.Status == RsvpStatus.Yes ? req.AvailableToDrive : null,
-            VehicleSeats = isLeader && req.Status == RsvpStatus.Yes && req.AvailableToDrive == true ? req.VehicleSeats : null,
+            AvailableToDrive = asksDriving && req.Status == RsvpStatus.Yes ? req.AvailableToDrive : null,
+            VehicleSeats = asksDriving && req.Status == RsvpStatus.Yes && req.AvailableToDrive == true ? Math.Max(0, req.VehicleSeats ?? 0) : null,
             ContactIfAssistanceRequired = isLeader && req.Status == RsvpStatus.No ? req.ContactIfAssistanceRequired : null,
             EmergencyContactUserId = req.EmergencyContactUserId, Notes = req.Notes,
             RequiresGuardianConfirmation = user.UserType == UserType.Scout,
@@ -700,7 +708,8 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
 
         // Youth Protection: a youth member's email and phone are on screen only for User Managers and Youth Protection
         // Officers, and never in the CSV.
-        var csv = format == "csv";
+        // Downloads (CSV or Excel) never carry a youth member's contact details.
+        var csv = format is "csv" or "xlsx";
         var seesYouth = YouthPrivacy.SeesYouthContact(Me) && !csv;
         string? Contact(UserType type, string? value) => type == UserType.Scout && !seesYouth ? null : value;
         var rows = rsvps.Select(r =>
@@ -725,15 +734,19 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         await audit.LogAsync("EventRosterViewed", "Event", id, format);
         if (csv)
         {
-            var sb = new StringBuilder(string.Join(",", new[] { "Name", "Type", "Rank", "Email", "Phone", "Swim Classification", "Swim Date",
+            var headers = new[] { "Name", "Type", "Rank", "Email", "Phone", "Swim Classification", "Swim Date",
                 "Health Form Type", "Health Form Date", "Allergies", "Emergency Contact", "EC Phone", "EC Email", "Positions" }
-                .Concat(questions.Select(q => q.Text)).Select(Csv)) + "\n");
-            foreach (var r in rows)
-                sb.AppendLine(string.Join(",", new[] { r.name, UserTypes.Label(r.UserType), r.rank, r.Email, r.Phone, r.swimClassification,
+                .Concat(questions.Select(q => q.Text)).ToList();
+            var cells = rows.Select(r => (IReadOnlyList<string?>)new[] { r.name, UserTypes.Label(r.UserType), r.rank, r.Email, r.Phone, r.swimClassification,
                     r.SwimClassificationDate?.ToString("yyyy-MM-dd"), r.healthFormType, r.healthFormDate?.ToString("yyyy-MM-dd"),
                     r.Allergies, r.emergencyContactName, r.emergencyContactPhone, r.emergencyContactEmail, string.Join(" / ", r.positions) }
-                    .Concat(r.answers).Select(Csv)));
-            return File(Encoding.UTF8.GetBytes(sb.ToString()), "text/csv", $"roster-{id}.csv");
+                    .Concat(r.answers).ToList()).ToList();
+            var name = $"{await FileBaseAsync(ev)} roster";
+            if (format == "xlsx")
+                return File(SimpleXlsx.Write("Roster", headers, cells), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"{name}.xlsx");
+            var sb = new StringBuilder(string.Join(",", headers.Select(Csv)) + "\n");
+            foreach (var r in cells) sb.AppendLine(string.Join(",", r.Select(Csv)));
+            return File(Encoding.UTF8.GetBytes(sb.ToString()), "text/csv", $"{name}.csv");
         }
         return Ok(new { ev.Id, ev.Title, ev.StartDateTime, ev.EndDateTime, ev.Location, canDownloadHealth = canHealth,
             questions = questions.Select(q => new { q.Id, q.Text }), rows });
@@ -742,7 +755,8 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
     private static string Csv(string? v) => v == null ? "" : v.Contains(',') || v.Contains('"') || v.Contains('\n') ? $"\"{v.Replace("\"", "\"\"")}\"" : v;
 
     /// <summary>
-    /// All attendee health forms in one zip: Health Officer role (any event) or the event's assigned Health Officer only.
+    /// Every attendee's health form and insurance card in one locked PDF (collated by member, stamped on each page with the
+    /// member, the event, who downloaded it and when): Health Officer role (any event) or the event's assigned Health Officer only.
     /// Needs a current identity confirmation (X-Reauth header); never while emulating.
     /// </summary>
     [HttpGet("{id:int}/health-forms")]
@@ -754,28 +768,51 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             return Forbidden();
         }
         if (reauth.Check(Request) is { } refused) return refused;
-        var attendees = await db.EventRsvps.Where(r => r.EventId == id && r.IsCurrent && r.Status == RsvpStatus.Yes && r.User.HealthDocumentId != null)
-            .Select(r => new { r.UserId, r.User.DisplayName, docId = r.User.HealthDocumentId!.Value }).ToListAsync();
-        var tmp = new FileStream(Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose);
-        using (var zip = new ZipArchive(tmp, ZipArchiveMode.Create, leaveOpen: true))
+        var ev = await db.Events.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id);
+        if (ev == null) return NotFound();
+        var attendees = await db.EventRsvps.Where(r => r.EventId == id && r.IsCurrent && r.Status == RsvpStatus.Yes)
+            .Select(r => new { r.UserId, r.User.DisplayName, r.User.HealthDocumentId, r.User.InsuranceDocumentId })
+            .OrderBy(r => r.DisplayName).ToListAsync();
+        var members = new List<HealthPacket.Member>();
+        var missing = new List<string>();
+        foreach (var a in attendees.DistinctBy(a => a.UserId))
         {
-            foreach (var a in attendees)
-            {
-                if (!await access.CanViewHealthAsync(a.UserId)) continue;
-                var doc = await db.Documents.AsNoTracking().FirstAsync(d => d.Id == a.docId);
-                var entry = zip.CreateEntry($"{Sanitize(a.DisplayName)}-{a.UserId}{Path.GetExtension(doc.FileName)}");
-                await using var es = await entry.OpenAsync();
-                await using var src = await storage.OpenAsync(doc.StoragePath, doc.IsEncrypted);
-                await src.CopyToAsync(es);
-                await audit.LogAsync("HealthDocumentViewed", "Document", doc.Id, $"subject={a.UserId} via event {id} bundle");
-            }
+            var items = new List<HealthPacket.Item>();
+            if ((a.HealthDocumentId != null || a.InsuranceDocumentId != null) && await access.CanViewHealthAsync(a.UserId))
+                foreach (var (docId, label) in new[] { (a.HealthDocumentId, "Health form"), (a.InsuranceDocumentId, "Insurance card") })
+                {
+                    if (docId is not int did) continue;
+                    var doc = await db.Documents.AsNoTracking().FirstOrDefaultAsync(d => d.Id == did);
+                    if (doc == null || doc.StoragePath == "") continue;
+                    items.Add(new(label, doc.ContentType, () => storage.OpenAsync(doc.StoragePath, doc.IsEncrypted)));
+                    await audit.LogAsync("HealthDocumentViewed", "Document", doc.Id, $"subject={a.UserId} via event {id} health packet ({label.ToLowerInvariant()})");
+                }
+            if (items.Count > 0) members.Add(new(a.DisplayName, items));
+            else missing.Add(a.DisplayName);
         }
-        tmp.Position = 0;
+        var zone = (await NotificationSettings.LoadAsync(db)).Zone;
+        var now = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, zone);
+        var zoneName = zone.IsDaylightSavingTime(now) ? zone.DaylightName : zone.StandardName;
+        var stamp = $"Downloaded by {Me.User!.DisplayName} on {now:yyyy-MM-dd HH:mm:ss} ({zoneName})";
+        var log = HttpContext.RequestServices.GetRequiredService<ILogger<EventsController>>();
+        var pdf = await HealthPacket.BuildAsync(ev.Title, members, missing, stamp,
+            (name, label, ex) => log.LogWarning(ex, "Couldn't add {Label} for {Member} to the event {EventId} health packet", label, name, id));
+        await audit.LogAsync("HealthPacketDownloaded", "Event", id, $"members={members.Count} missing={missing.Count}");
         Response.Headers.CacheControl = "no-store";
-        return File(tmp, "application/zip", $"health-forms-event-{id}.zip");
+        return File(pdf, "application/pdf", $"{await FileBaseAsync(ev)} health records.pdf");
     }
 
-    private static string Sanitize(string s) => string.Concat(s.Select(c => char.IsLetterOrDigit(c) ? c : '_'));
+    /// <summary>Download names: the event's title and its start date in the unit's time zone ("Winter Campout 2027-01-15").</summary>
+    private async Task<string> FileBaseAsync(Event ev)
+    {
+        var zone = (await NotificationSettings.LoadAsync(db)).Zone;
+        var start = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(ev.StartDateTime, DateTimeKind.Utc), zone);
+        var invalid = Path.GetInvalidFileNameChars().Concat("\"<>|:*?\\/").ToHashSet();
+        var title = string.Join(" ", new string(ev.Title.Select(c => invalid.Contains(c) || char.IsControl(c) ? ' ' : c).ToArray())
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)).Trim('.', ' ');
+        if (title.Length > 80) title = title[..80].TrimEnd();
+        return $"{(title.Length == 0 ? "Event" : title)} {start:yyyy-MM-dd}";
+    }
 
     // ───────────── Event messages ─────────────
 

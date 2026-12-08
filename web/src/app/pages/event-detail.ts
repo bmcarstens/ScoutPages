@@ -9,17 +9,18 @@ import { LookupService } from '../core/lookups';
 import { acceptDocuments, acceptImages } from '../core/files';
 import { MarkdownEditor, MarkdownView } from '../shared/markdown';
 import { Attachments } from '../shared/attachments';
+import { PhotoTile } from '../shared/photo-tile';
 import { FocusImage } from '../shared/focus-image';
 import { CheckinDialog } from '../shared/checkin-dialog';
 import { CheckoutDialog } from '../shared/checkout-dialog';
 import { QuestionForm, answersToSend, missingRequired } from '../shared/question-form';
 import { BrandingService } from '../core/branding';
-import { conditionLabels, flagLabels, rsvpLabels, rsvpOrder, userTypeLabels, UserType } from '../core/enums';
+import { conditionLabels, flagLabels, isRegisteredLeader, rsvpLabels, rsvpOrder, userTypeLabels, UserType } from '../core/enums';
 import { isScheduled, scheduleLabel } from '../core/schedule';
 import { EventQr } from '../shared/event-qr';
 
 @Component({
-  imports: [RouterLink, DatePipe, CurrencyPipe, FormsModule, MarkdownView, MarkdownEditor, Attachments, FocusImage, CheckinDialog, CheckoutDialog, QuestionForm, EventQr],
+  imports: [RouterLink, DatePipe, CurrencyPipe, FormsModule, MarkdownView, MarkdownEditor, Attachments, PhotoTile, FocusImage, CheckinDialog, CheckoutDialog, QuestionForm, EventQr],
   template: `
   @if (ev(); as e) {
     @if (e.isPublished === false) { <div class="warn">Draft: only Content Writers, Event Managers and the event's editors can see this event. Publish it from Edit.</div> }
@@ -75,7 +76,7 @@ import { EventQr } from '../shared/event-qr';
         @if (e.minRank) { <div><strong>Minimum rank:</strong> {{ e.minRank }}</div> }
         @if (e.swimClassification) { <div><strong>Swim classification:</strong> {{ e.swimClassification }}</div> }
         @if (e.equipmentRequired && brand.equipmentEnabled()) { <div><strong>Equipment:</strong> unit equipment is needed for this outing</div> }
-        @if (e.driversNeeded) { <div><strong>Drivers:</strong> {{ e.driversConfirmed }} of {{ e.driversNeeded }} needed</div> }
+        @if (e.driversNeeded) { <div><strong>Drivers:</strong> needed ({{ e.driversConfirmed }} {{ e.driversConfirmed === 1 ? 'leader is' : 'leaders are' }} driving so far)</div> }
         @if (e.myPositions.length) { <div><strong>Your positions:</strong> {{ e.myPositions.join(', ') }}</div> }
       </div>
       <div class="card">
@@ -148,7 +149,7 @@ import { EventQr } from '../shared/event-qr';
             <div class="warn small" style="margin-top:.4rem">Not saved yet: answer the questions below, then choose <strong>Save RSVP</strong>.</div>
           }
           <div class="small muted" style="margin-top:.4rem">Answering for: <strong>{{ rsvp[p.form.status] || 'choose Yes, Want to or No above' }}</strong></div>
-          @if (p.userType === UT.RegisteredLeader && p.form.status === 1) {
+          @if (e.driversNeeded && isLeader(p.userType) && p.form.status === 1) {
             <div class="row">
               <label class="check"><input type="checkbox" [name]="'d' + p.userId" [(ngModel)]="p.form.availableToDrive">Available to drive</label>
               @if (p.form.availableToDrive) { <label>Vehicle seats (excluding driver) <input type="number" min="0" [name]="'vs' + p.userId" [(ngModel)]="p.form.vehicleSeats"></label> }
@@ -246,7 +247,7 @@ import { EventQr } from '../shared/event-qr';
       <div class="card">
         <div class="small muted">{{ m.displayName }} · {{ m.postedAt | date: 'short' }} @if (m.expires) { · hides {{ m.expiresAt | date: 'short' }} }</div>
         <app-markdown [text]="m.message" />
-        @for (ph of m.photos; track ph) { @if (photoUrls()[ph]) { <img [src]="photoUrls()[ph]" style="max-width:240px;border-radius:8px;margin:.3rem .3rem 0 0"> } }
+        <div style="display:flex;flex-wrap:wrap;gap:.3rem;margin-top:.3rem">@for (ph of m.photos; track ph) { @if (photoUrls()[ph]) { <app-photo [docId]="ph" [src]="photoUrls()[ph]" maxHeight="240px" /> } }</div>
       </div>
     } @empty { <p class="muted">No messages.</p> }
     <app-checkin-dialog #checkinDlg (done)="load()" />
@@ -308,7 +309,7 @@ export class EventDetailPage {
   newMsg = ''; expires = false; msgPhotos?: FileList;
   private checkoutDlg = viewChild.required(CheckoutDialog);
   brand = inject(BrandingService);
-  rsvp = rsvpLabels; types = userTypeLabels; cond = conditionLabels; UT = UserType;
+  rsvp = rsvpLabels; types = userTypeLabels; cond = conditionLabels; UT = UserType; isLeader = isRegisteredLeader;
   flags = (v: number) => flagLabels(v, userTypeLabels);
   unitNames = (e: any) => e.units.map((u: any) => u.name).join(', ');
 

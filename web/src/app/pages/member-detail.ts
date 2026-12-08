@@ -121,6 +121,40 @@ import { ChatButton } from '../shared/chat-button';
             }
           </div>
 
+          @if (brand.healthUploadsEnabled() || u.hasInsuranceCard) {
+            <div class="card">
+              <h2 style="margin-top:0">Insurance card</h2>
+              <p class="small muted">Stored encrypted, under the same rules as the health form: only Health Officers, {{ isSelf() ? 'you' : 'this member' }}{{ u.userType === 1 ? ' and their guardians' : '' }} can open it.</p>
+              <div>File: {{ u.hasInsuranceCard ? 'on file' : 'none uploaded' }}</div>
+              <div class="actions" style="margin-top:.4rem">
+                @if (u.canViewInsurance) { <button class="small secondary" (click)="health.open('/api/users/' + u.id + '/insurance-card', 'view', u.displayName + ': insurance card')">Open insurance card</button> }
+                @if (u.hasInsuranceCard && u.canUploadHealth) { <button class="small danger" (click)="removeInsurance()">Remove insurance card</button> }
+              </div>
+              @if (u.canUploadHealth && brand.healthUploadsEnabled()) {
+                <label style="margin-top:.6rem">File (front and back, as one PDF or photo if you can)
+                  <input type="file" accept=".pdf,.jpg,.jpeg,.png,.gif,.webp" (change)="insFile = $any($event.target).files[0]"></label>
+                <button (click)="insAuthorized = false; insDlg.showModal()" [disabled]="!insFile">{{ u.hasInsuranceCard ? 'Replace' : 'Upload' }} insurance card</button>
+                <dialog #insDlg class="card" style="max-width:560px;width:95vw;padding:1rem">
+                  <h2 style="margin-top:0">Authorize electronic storage</h2>
+                  <p>You're uploading a health insurance card for <strong>{{ u.displayName }}</strong>. It contains private information.</p>
+                  <p>By continuing, you confirm that you are this member, their parent or legal guardian, or a leader the member or their family has asked to
+                    upload it, and you <strong>authorize this website to store the card electronically</strong> (encrypted).</p>
+                  <ul class="small">
+                    <li>Only the member, their guardians, the unit's Health Officer and the Health Officer of an event they attend can open it. Every opening
+                      is recorded.</li>
+                    <li>It replaces the card on file, and it can be replaced or removed at any time.</li>
+                    <li>Your authorization, with your name and the time, is recorded in the unit's audit log.</li>
+                  </ul>
+                  <label class="check"><input type="checkbox" [(ngModel)]="insAuthorized">I authorize the electronic storage of this insurance card.</label>
+                  <div class="actions" style="margin-top:.8rem">
+                    <button type="button" [disabled]="!insAuthorized" (click)="insDlg.close(); uploadInsurance()">Authorize and upload</button>
+                    <button type="button" class="secondary" (click)="insDlg.close()">Cancel</button>
+                  </div>
+                </dialog>
+              }
+            </div>
+          }
+
           <div class="card">
             <h2 style="margin-top:0">Allergies</h2>
             @if (u.canEdit) {
@@ -643,6 +677,19 @@ export class MemberDetailPage {
     if (!this.healthAuthorized) return;
     this.run(() => this.api.upload(`/api/users/${this.u().id}/health-document`, this.h.file,
       { completedOn: this.h.completedOn, ...(this.h.typeId ? { typeId: this.h.typeId } : {}), storageAuthorized: 'true' }), 'Health form uploaded.');
+  }
+  /** The insurance card file chosen, and the storage authorization ticked in its dialog. */
+  insFile?: File;
+  insAuthorized = false;
+  uploadInsurance() {
+    if (!this.insAuthorized || !this.insFile) return;
+    const f = this.insFile;
+    this.insFile = undefined;
+    this.run(() => this.api.upload(`/api/users/${this.u().id}/insurance-card`, f, { storageAuthorized: 'true' }), 'Insurance card uploaded.');
+  }
+  removeInsurance() {
+    if (!confirm(`Remove the insurance card stored for ${this.u().displayName}? It can't be undone.`)) return;
+    this.run(() => this.api.delete(`/api/users/${this.u().id}/insurance-card`), 'Insurance card removed.');
   }
   setActive(active: boolean) {
     const name = this.u().displayName;

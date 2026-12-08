@@ -1,19 +1,21 @@
 import { Component, OnDestroy, computed, effect, inject, input, signal } from '@angular/core';
 import { Api } from '../core/api';
 import { Attachment, attachmentId, fileIcon, isImage } from '../core/files';
+import { PhotoTile } from './photo-tile';
 
 /**
- * Attached documents: images are shown inline (click to open full size in a popup); PDFs open in a popup;
+ * Attached documents: images are shown inline (click to view full size here, or download from the corner); PDFs open in a popup;
  * every other type downloads.
  */
 @Component({
   selector: 'app-attachments',
+  imports: [PhotoTile],
   template: `
   @if (images().length) {
     <div class="attach-images">
       @for (d of images(); track key(d)) {
         @if (urls()[key(d)]; as src) {
-          <img [src]="src" [alt]="d.title || d.fileName || 'image'" [title]="(d.title || d.fileName) + ' (click to open)'" (click)="open(d)">
+          <app-photo [docId]="key(d)" [src]="src" [name]="d.title || d.fileName" />
         } @else { <span class="muted small">Loading image…</span> }
       }
     </div>
@@ -23,7 +25,6 @@ import { Attachment, attachmentId, fileIcon, isImage } from '../core/files';
   }`,
   styles: `
     .attach-images { display: flex; flex-wrap: wrap; gap: .4rem; margin: .4rem 0; }
-    .attach-images img { max-width: 100%; max-height: 260px; border-radius: 8px; cursor: zoom-in; object-fit: contain; }
   `,
 })
 export class Attachments implements OnDestroy {

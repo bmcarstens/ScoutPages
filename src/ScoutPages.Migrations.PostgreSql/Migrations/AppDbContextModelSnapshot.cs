@@ -2662,6 +2662,9 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.Property<int?>("HealthFormTypeId")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("InsuranceDocumentId")
+                        .HasColumnType("integer");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
@@ -2771,6 +2774,8 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.HasIndex("HealthDocumentId");
 
                     b.HasIndex("HealthFormTypeId");
+
+                    b.HasIndex("InsuranceDocumentId");
 
                     b.HasIndex("NormalizedEmail")
                         .HasDatabaseName("EmailIndex");
@@ -3989,6 +3994,11 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                         .HasForeignKey("HealthFormTypeId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("ScoutPages.Core.Entities.Document", "InsuranceDocument")
+                        .WithMany()
+                        .HasForeignKey("InsuranceDocumentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("ScoutPages.Core.Entities.Organization", null)
                         .WithMany()
                         .HasForeignKey("OrganizationId")
@@ -4023,6 +4033,8 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.Navigation("HealthDocument");
 
                     b.Navigation("HealthFormType");
+
+                    b.Navigation("InsuranceDocument");
 
                     b.Navigation("PhotoDocument");
 

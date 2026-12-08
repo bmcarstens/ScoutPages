@@ -80,6 +80,9 @@ public class User : IdentityUser<int>, ISoftDelete, IOrgScoped
     public HealthDocumentType? HealthDocumentType { get; set; }
     public int? HealthDocumentId { get; set; }
     public Document? HealthDocument { get; set; }
+    /// <summary>Health insurance card (PDF or photo): a health document, under the same rules as the health form.</summary>
+    public int? InsuranceDocumentId { get; set; }
+    public Document? InsuranceDocument { get; set; }
 
     /// <summary>Den # or Patrol.</summary>
     public int? UnitId { get; set; }

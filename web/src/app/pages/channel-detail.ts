@@ -11,12 +11,13 @@ import { userTypeLabels, userTypeOptions } from '../core/enums';
 import { acceptDocuments, acceptImages } from '../core/files';
 import { MarkdownEditor, MarkdownView } from '../shared/markdown';
 import { Attachments } from '../shared/attachments';
+import { PhotoTile } from '../shared/photo-tile';
 
 /** Escapes a name for use in a regular expression. */
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 @Component({
-  imports: [RouterLink, FormsModule, DatePipe, MarkdownView, MarkdownEditor, Attachments],
+  imports: [RouterLink, FormsModule, DatePipe, MarkdownView, MarkdownEditor, Attachments, PhotoTile],
   template: `
   <a routerLink="/channels">← Messages</a>
   @if (c(); as c) {
@@ -97,6 +98,7 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
                 @else { · <span [title]="'Edited ' + (m.editedAt | date: 'short')">edited</span> }
               }
               @if (!m.removedAt && editingId() !== m.id) {
+                @if (c.canPost) { · <a href="" style="color:inherit" title="Reply, quoting this message" (click)="$event.preventDefault(); reply(m)">reply</a> }
                 @if (m.userId === auth.me()?.id && c.canPost) { · <a href="" style="color:inherit" (click)="$event.preventDefault(); startEdit(m)">edit</a> }
                 @if (m.userId === auth.me()?.id && c.isMember || c.isYpo) { · <a href="" style="color:inherit" (click)="$event.preventDefault(); removeMessage(m)">delete</a> }
               }</div>
@@ -114,13 +116,13 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
                 @if (c.isYpo && (m.message || m.photos.length || m.documents.length)) {
                   <div class="small muted" style="margin-top:.3rem">Kept for youth protection (only Youth Protection Officers see this):</div>
                   @if (m.message) { <app-markdown [text]="m.message" /> }
-                  @for (p of m.photos; track p) { @if (urls()[p]) { <img [src]="urls()[p]" alt="photo"> } }
+                  @for (p of m.photos; track p) { @if (urls()[p]) { <app-photo [docId]="p" [src]="urls()[p]" /> } }
                   <app-attachments [docs]="m.documents" />
                 }
               </div>
             } @else {
               <div class="bubble">@if (m.message) { <app-markdown [text]="highlight(m.message)" /> }
-                @for (p of m.photos; track p) { @if (urls()[p]) { <img [src]="urls()[p]" alt="photo"> } }
+                @for (p of m.photos; track p) { @if (urls()[p]) { <app-photo [docId]="p" [src]="urls()[p]" /> } }
                 <app-attachments [docs]="m.documents" />
               </div>
             }
@@ -139,9 +141,11 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
               <button type="button" class="small secondary" (click)="mention(u)">&#64;{{ u.displayName }}</button>
             }
           </div>
+        } @else if (noMentionMatch()) {
+          <div class="small muted" style="margin-top:.4rem">Only people in this channel can be &#64;mentioned, and nobody here matches "{{ mentionTyped() }}".</div>
         }
         <div class="row" style="margin-top:.5rem;align-items:end">
-          <app-markdown-editor style="flex:5 1 260px" name="t" [value]="text()" (valueChange)="text.set($event)" [compact]="true" [rows]="2"
+          <app-markdown-editor #composer style="flex:5 1 260px" name="t" [value]="text()" (valueChange)="text.set($event)" [compact]="true" [rows]="2"
             placeholder="Type a message (Enter sends, Shift+Enter for a new line, @ to mention someone)" (send)="send()" />
           <label class="btn secondary small" style="flex:0 0 auto;margin:0" title="Photos">📷<input type="file" [accept]="acceptImgs" hidden multiple (change)="photos = $any($event.target).files"></label>
           <label class="btn secondary small" style="flex:0 0 auto;margin:0" title="Documents">📎<input type="file" [accept]="acceptDocs" hidden multiple (change)="files = $any($event.target).files"></label>
@@ -179,20 +183,30 @@ export class ChannelDetailPage {
   typeOptions = userTypeOptions;
   acceptDocs = acceptDocuments; acceptImgs = acceptImages;
   scroller = viewChild<ElementRef<HTMLDivElement>>('scroller');
+  composer = viewChild<MarkdownEditor>('composer');
   private subs: Subscription[] = [];
   isYpo = () => this.auth.has(this.auth.roles.YouthProtectionOfficer);
   candidates = () => this.lookups.directory().filter(u => !this.c()?.members.some((m: any) => m.userId === u.id));
   groupNames = () => (this.c()?.groups ?? []).map((g: any) => g.label).join(', ');
 
   /** Other members whose name matches what's typed after the last "@" (at the end of the message). */
+  /** Who can be @mentioned: the channel's other active members (not oversight viewers or anyone outside it). */
+  private mentionable = computed(() => (this.c()?.members ?? []).filter((u: any) => u.active && u.userId !== this.auth.me()?.id));
+  /** What's typed after the last "@" at the end of the message, or null when there's none. */
+  mentionTyped = computed(() => /(?:^|\s)@([^@\n]{0,40})$/.exec(this.text())?.[1] ?? null);
   suggestions = computed(() => {
-    const m = /(?:^|\s)@([^@\n]{0,40})$/.exec(this.text());
-    if (!m) return [];
-    const typed = m[1].toLowerCase();
-    return (this.c()?.members ?? [])
-      .filter((u: any) => u.active && u.userId !== this.auth.me()?.id && u.displayName.toLowerCase().startsWith(typed)
-        && !(typed && u.displayName.toLowerCase() === typed))
+    const t = this.mentionTyped();
+    if (t === null) return [];
+    const typed = t.toLowerCase();
+    return this.mentionable()
+      .filter((u: any) => u.displayName.toLowerCase().startsWith(typed) && u.displayName.toLowerCase() !== typed)
       .slice(0, 8);
+  });
+  /** Something's typed after "@" that isn't (the start of) a channel member's name. */
+  noMentionMatch = computed(() => {
+    const t = this.mentionTyped()?.trim().toLowerCase();
+    return !!t && !this.mentionable().some((u: any) => u.displayName.toLowerCase().startsWith(t)
+      || t.startsWith(u.displayName.toLowerCase()));
   });
 
   async ngOnInit() {
@@ -261,8 +275,8 @@ export class ChannelDetailPage {
 
   /** Members @mentioned in a message: "@" followed by their full name. */
   private mentionedIds(text: string): number[] {
-    return (this.c()?.members ?? [])
-      .filter((u: any) => u.userId !== this.auth.me()?.id && new RegExp(`(^|\\s)@${escapeRe(u.displayName)}(?![\\w])`, 'i').test(text))
+    return this.mentionable()
+      .filter((u: any) => new RegExp(`(^|\\s)@${escapeRe(u.displayName)}(?![\\w])`, 'i').test(text))
       .map((u: any) => u.userId);
   }
 
@@ -294,6 +308,19 @@ export class ChannelDetailPage {
       this.text.set(''); this.photos = undefined; this.files = undefined; this.scroll();
     } catch (e) { this.err.set(errorText(e)); }
     finally { this.busy.set(false); }
+  }
+
+  /**
+   * Starts a reply: the message quoted (its own quotes left out, so replies don't nest), with who wrote it, above
+   * whatever is already being typed.
+   */
+  reply(m: any) {
+    let quoted = (m.message as string).split('\n').filter(l => !/^\s*>/.test(l)).join('\n').trim();
+    if (quoted.length > 500) quoted = quoted.slice(0, 500).trimEnd() + '…';
+    const lines = [`**${m.displayName}** wrote:`, ...(quoted ? quoted.split('\n') : ['(an attachment)'])].map(l => '> ' + l);
+    const current = this.text().trim();
+    this.text.set(lines.join('\n') + '\n\n' + (current ? current + ' ' : ''));
+    this.composer()?.focusEnd();
   }
 
   startEdit(m: any) { this.editText = m.message; this.editingId.set(m.id); }

@@ -91,7 +91,7 @@ check("the second account in a unit waits for approval", me(register("troop-12",
 
 # Isolation: one unit's data never shows in another
 ev = {"title": "Troop campout", "startDateTime": "2027-03-01T15:00:00Z", "endDateTime": "2027-03-03T15:00:00Z", "rsvpUserTypes": 5,
-      "isPublic": True, "driversNeeded": 0, "costs": [], "questions": [], "unitIds": [], "documentIds": []}
+      "isPublic": True, "driversNeeded": False, "costs": [], "questions": [], "unitIds": [], "documentIds": []}
 s, b = req("POST", "/api/events", ev, T); eid = b["id"]
 check("the troop creates an event", s == 200, b)
 check("the pack doesn't see it in its list", all(e["id"] != eid for e in req("GET", "/api/events", token=P)[1]))

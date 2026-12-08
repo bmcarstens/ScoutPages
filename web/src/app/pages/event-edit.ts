@@ -62,11 +62,12 @@ import { toIso, toLocal } from '../core/schedule';
             <select name="sc" [(ngModel)]="m.swimClassificationId"><option [ngValue]="null">None</option>
               @for (r of lookups.data().swimClassifications; track r.id) { <option [ngValue]="r.id">{{ r.title }}</option> }
             </select></label>
-          <label>Drivers needed <input type="number" name="dn" [(ngModel)]="m.driversNeeded" min="0"></label>
         </section>
         <section>
           <h3>Options</h3>
           @if (manage()) { <label class="check"><input type="checkbox" name="pub" [(ngModel)]="m.isPublic">Public (shown on the public home page)</label> }
+          <label class="check"><input type="checkbox" name="dn" [(ngModel)]="m.driversNeeded">Drivers needed (attending leaders are asked whether they can
+            drive and how many seats they have; their seats must fit everyone attending)</label>
           <label class="check"><input type="checkbox" name="att" [(ngModel)]="m.attendanceEnabled">Take attendance (Event Managers and the Event Master mark who's there)</label>
           @if (m.attendanceEnabled) {
             <label class="check" style="margin-left:1.6rem"><input type="checkbox" name="sci" [(ngModel)]="m.selfCheckIn">Members can check themselves in
@@ -151,7 +152,7 @@ export class EventEditPage {
     this.lookups.load();
     if (!this.id()) {
       this.m.set({ title: '', description: '', location: '', start: '', end: '', rsvpBy: '', minAge: null, minRankId: null, swimClassificationId: null,
-        driversNeeded: 0, rsvpUserTypes: 5, unitIds: [], isPublic: false, costs: [], questions: [], documentIds: [], focusDocumentId: null, isPublished: false,
+        driversNeeded: false, rsvpUserTypes: 5, unitIds: [], isPublic: false, costs: [], questions: [], documentIds: [], focusDocumentId: null, isPublished: false,
         equipmentRequired: false, showOn: '', attendanceEnabled: false, selfCheckIn: false });
       return;
     }
@@ -160,7 +161,7 @@ export class EventEditPage {
     this.m.set({
       title: e.title, description: e.description, location: e.location, start: toLocal(e.startDateTime), end: toLocal(e.endDateTime),
       rsvpBy: toLocal(e.rsvpBy), showOn: toLocal(e.showOn), minAge: e.minAge, minRankId: e.minRankId, swimClassificationId: e.swimClassificationId,
-      driversNeeded: e.driversNeeded, equipmentRequired: e.equipmentRequired, attendanceEnabled: !!e.attendanceEnabled, selfCheckIn: !!e.selfCheckIn, rsvpUserTypes: e.rsvpUserTypes, unitIds: e.units.map((u: any) => u.unitId), isPublic: e.isPublic,
+      driversNeeded: !!e.driversNeeded, equipmentRequired: e.equipmentRequired, attendanceEnabled: !!e.attendanceEnabled, selfCheckIn: !!e.selfCheckIn, rsvpUserTypes: e.rsvpUserTypes, unitIds: e.units.map((u: any) => u.unitId), isPublic: e.isPublic,
       costs: e.costs.map((c: any) => ({ ...c, appliesUntil: toLocal(c.appliesUntil) })),
       questions: e.questions.map((q: any) => ({ ...q, options: q.options.map((o: any) => ({ ...o })) })),
       documentIds: e.documents.map((d: any) => d.id), focusDocumentId: e.focusDocumentId ?? null, isPublished: e.isPublished !== false
@@ -191,7 +192,7 @@ export class EventEditPage {
     const body = {
       title: m.title, description: m.description, location: m.location, startDateTime: toIso(m.start), endDateTime: toIso(m.end),
       rsvpBy: toIso(m.rsvpBy), showOn: toIso(m.showOn), minAge: m.minAge || null, minRankId: m.minRankId, swimClassificationId: m.swimClassificationId,
-      driversNeeded: m.driversNeeded || 0, equipmentRequired: !!m.equipmentRequired,
+      driversNeeded: !!m.driversNeeded, equipmentRequired: !!m.equipmentRequired,
       attendanceEnabled: !!m.attendanceEnabled, selfCheckIn: !!m.attendanceEnabled && !!m.selfCheckIn, rsvpUserTypes: m.rsvpUserTypes, isPublic: m.isPublic, unitIds: m.unitIds, documentIds: m.documentIds, focusDocumentId: m.focusDocumentId, isPublished: m.isPublished,
       costs: m.costs.map((c: any) => ({ id: c.id ?? null, label: c.label, amount: +c.amount || 0, appliesUntil: toIso(c.appliesUntil), appliesToUserTypes: c.appliesToUserTypes || 0 })),
       questions: m.questions.map((q: any) => ({ id: q.id ?? null, text: q.text, type: q.type, isRequired: q.isRequired, yesCost: +q.yesCost || 0,

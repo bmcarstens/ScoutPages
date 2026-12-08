@@ -2557,6 +2557,9 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.Property<int?>("HealthFormTypeId")
                         .HasColumnType("int");
 
+                    b.Property<int?>("InsuranceDocumentId")
+                        .HasColumnType("int");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("tinyint(1)");
 
@@ -2666,6 +2669,8 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.HasIndex("HealthDocumentId");
 
                     b.HasIndex("HealthFormTypeId");
+
+                    b.HasIndex("InsuranceDocumentId");
 
                     b.HasIndex("NormalizedEmail")
                         .HasDatabaseName("EmailIndex");
@@ -3876,6 +3881,11 @@ namespace ScoutPages.Migrations.MySql.Migrations
                         .HasForeignKey("HealthFormTypeId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("ScoutPages.Core.Entities.Document", "InsuranceDocument")
+                        .WithMany()
+                        .HasForeignKey("InsuranceDocumentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("ScoutPages.Core.Entities.Organization", null)
                         .WithMany()
                         .HasForeignKey("OrganizationId")
@@ -3910,6 +3920,8 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.Navigation("HealthDocument");
 
                     b.Navigation("HealthFormType");
+
+                    b.Navigation("InsuranceDocument");
 
                     b.Navigation("PhotoDocument");
 

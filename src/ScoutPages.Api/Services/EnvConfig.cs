@@ -17,7 +17,7 @@ public static class EnvConfig
         ("DATABASE_CONNECTION_STRING", "Database:ConnectionString", "How to connect to the database (server, database name, user, password, or the SQLite file path)."),
         ("DATABASE_MYSQL_VERSION", "Database:MySqlServerVersion", "MySQL only, optional: the server version (for example 8.0.36), so it isn't detected at start-up."),
         ("STORAGE_PROVIDER", "Storage:Provider", "Where documents, photos and site images are kept: local (a folder), azure, s3 or gcs."),
-        ("STORAGE_ENCRYPTION_KEY", "Storage:EncryptionKey", "Base64 32-byte key that encrypts documents (including health forms) at rest. Blank = not encrypted. Keep a backup; changing or losing it makes stored documents unreadable."),
+        ("STORAGE_ENCRYPTION_KEY", "Storage:EncryptionKey", "Base64 32-byte key that encrypts documents (including health forms) at rest. Blank = a key is made once and kept in the data protection key folder as storage.key (back it up). Keep a backup; changing or losing it makes stored documents unreadable."),
         ("STORAGE_LOCAL_PATH", "Storage:LocalPath", "The folder used when STORAGE_PROVIDER is local."),
         ("AZURE_STORAGE_CONNECTION_STRING", "Storage:AzureConnectionString", "Azure Blob Storage account connection string (STORAGE_PROVIDER=azure)."),
         ("AZURE_STORAGE_CONTAINER", "Storage:AzureContainer", "Azure Blob Storage container the files go in."),

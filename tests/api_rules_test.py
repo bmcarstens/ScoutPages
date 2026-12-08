@@ -299,7 +299,7 @@ check("anonymous denied", req("GET", f"/api/documents/{docid}")[0] in (401, 403)
 
 # Events
 ev = {"title": "Campout", "startDateTime": "2027-03-01T15:00:00Z", "endDateTime": "2027-03-03T15:00:00Z", "rsvpUserTypes": 5,
-      "isPublic": False, "driversNeeded": 2, "minRankId": tender["id"],
+      "isPublic": False, "driversNeeded": True, "minRankId": tender["id"],
       "costs": [{"label": "Early", "amount": 40, "appliesUntil": "2027-12-31T00:00:00Z", "appliesToUserTypes": 0}, {"label": "Late", "amount": 55, "appliesToUserTypes": 0}],
       "questions": [{"text": "T-shirt", "type": 2, "isRequired": True, "yesCost": 0, "choiceCount": 0, "options": [{"text": "S", "additionalCost": 0}, {"text": "XXL", "additionalCost": 3}]},
                     {"text": "250th badge", "type": 1, "isRequired": False, "yesCost": 5, "choiceCount": 0},
@@ -1194,7 +1194,7 @@ s, b = req("DELETE", "/api/system/sample-channels", token=A)
 check("remove sample channels", s == 200 and b == {"channels": 3}
       and not any(c["name"] == "Spring Campout Planning" for c in req("GET", "/api/channels", token=A)[1]), b)
 check("non-SM can't remove sample content", req("DELETE", "/api/system/sample-content", token=S)[0] == 403)
-req("POST", "/api/events", {"title": "Court of Honor", "description": "Our real one", "startDateTime": "2027-05-01T23:00:00Z", "endDateTime": "2027-05-02T01:00:00Z", "rsvpUserTypes": 7, "isPublic": False, "driversNeeded": 0}, A)
+req("POST", "/api/events", {"title": "Court of Honor", "description": "Our real one", "startDateTime": "2027-05-01T23:00:00Z", "endDateTime": "2027-05-02T01:00:00Z", "rsvpUserTypes": 7, "isPublic": False, "driversNeeded": False}, A)
 s, b = req("DELETE", "/api/system/sample-content", token=A)
 check("remove sample events and posts", s == 200 and b == {"events": 3, "posts": 3}, b)
 titles = [e["title"] for e in req("GET", "/api/events", token=A)[1]]

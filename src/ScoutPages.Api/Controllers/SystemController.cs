@@ -118,7 +118,7 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
                 new("Location", Path.GetFullPath(s.LocalPath)),
             },
         };
-        list.Add(new("Encryption at rest", encrypted ? "AES-256-GCM" : "Off (STORAGE_ENCRYPTION_KEY is blank)"));
+        list.Add(new("Encryption at rest", !encrypted ? "Off" : s.GeneratedKeyFile is { } kf ? $"AES-256-GCM (key in {kf}; back it up)" : "AES-256-GCM"));
         return list;
     }
 
@@ -662,7 +662,7 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
             {
                 Title = "Spring Campout at Lorem Lake", Location = "Lorem Lake State Park, Site 12",
                 Description = $"{Lorem1}\n\n{Lorem2}", StartDateTime = At(campout, 18), EndDateTime = At(campout.AddDays(2), 11),
-                RsvpBy = At(campout.AddDays(-5), 21), RsvpUserTypes = UserType.Scout | UserType.RegisteredLeader, DriversNeeded = 3, IsPublic = true, EquipmentRequired = true,
+                RsvpBy = At(campout.AddDays(-5), 21), RsvpUserTypes = UserType.Scout | UserType.RegisteredLeader, DriversNeeded = true, IsPublic = true, EquipmentRequired = true,
                 Costs =
                 {
                     new EventCost { Label = "Early registration", Amount = 40, AppliesUntil = At(campout.AddDays(-12), 23) },
@@ -988,6 +988,7 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
             await db.Users.ExecuteUpdateAsync(s => s
                 .SetProperty(u => u.PhotoDocumentId, (int?)null)
                 .SetProperty(u => u.HealthDocumentId, (int?)null)
+                .SetProperty(u => u.InsuranceDocumentId, (int?)null)
                 .SetProperty(u => u.HealthDocumentDate, (DateOnly?)null)
                 .SetProperty(u => u.HealthDocumentType, (HealthDocumentType?)null)
                 .SetProperty(u => u.HealthFormTypeId, (int?)null));

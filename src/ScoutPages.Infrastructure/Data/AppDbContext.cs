@@ -149,6 +149,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ScoutPages.Cor
             e.Property(t => t.Name).HasMaxLength(128);
         });
 
+        // Was a count of drivers; now yes/no, kept in the same column (any count above 0 is yes).
+        b.Entity<Event>().Property(x => x.DriversNeeded).HasConversion(v => v ? 1 : 0, v => v > 0);
+
         b.Entity<User>(e =>
         {
             // Accounts are per unit: the user name (the email) is unique within a unit, not across the site.
@@ -161,6 +164,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ScoutPages.Cor
             e.Property(u => u.MfaMethod).HasMaxLength(20);
             e.HasIndex(u => u.CalendarToken).IsUnique();
             e.HasOne(u => u.HealthDocument).WithMany().HasForeignKey(u => u.HealthDocumentId);
+            e.HasOne(u => u.InsuranceDocument).WithMany().HasForeignKey(u => u.InsuranceDocumentId);
             e.HasOne(u => u.PhotoDocument).WithMany().HasForeignKey(u => u.PhotoDocumentId);
             e.HasOne<User>().WithMany().HasForeignKey(u => u.PrimaryContactUserId);
         });

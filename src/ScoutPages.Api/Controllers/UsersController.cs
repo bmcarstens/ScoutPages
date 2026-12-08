@@ -172,6 +172,8 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
             u.HealthFormTypeId, healthFormType = healthForm?.ShortTitle ?? healthForm?.Title, healthFormTitle = healthForm?.Title,
             u.HealthDocumentDate, hasHealthForm = u.HealthDocumentId != null,
             canViewHealth = u.HealthDocumentId != null && await access.CanViewHealthAsync(id),
+            hasInsuranceCard = u.InsuranceDocumentId != null,
+            canViewInsurance = u.InsuranceDocumentId != null && await access.CanViewHealthAsync(id),
             canUploadHealth = await access.CanUploadHealthForAsync(id),
             // Two-step verification: for the member and User Managers (who can reset it).
             mfaEnabled = id == Me.Id || Me.Has(SystemRoles.UserManager) ? MfaService.Required(u) : (bool?)null,
@@ -655,10 +657,10 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         var paths = docs.Select(d => d.StoragePath).Where(p => p != "").Distinct().ToList();
         foreach (var d in docs)
         {
-            d.FileName = "deleted"; d.Title = (d.DocumentType & DocumentType.Health) != 0 ? "Health form (deleted)" : "Profile photo (deleted)";
+            d.FileName = "deleted"; d.Title = (d.DocumentType & DocumentType.Insurance) != 0 ? "Insurance card (deleted)" : (d.DocumentType & DocumentType.Health) != 0 ? "Health form (deleted)" : "Profile photo (deleted)";
             if (!d.IsDeleted) db.Documents.Remove(d); // marked deleted
         }
-        u.PhotoDocumentId = null; u.HealthDocumentId = null;
+        u.PhotoDocumentId = null; u.HealthDocumentId = null; u.InsuranceDocumentId = null;
 
         // Everything else on the profile, except the email and display name.
         u.Phone = null; u.PhoneNumber = null; u.Address = null; u.DateOfBirth = null; u.Gender = null; u.ScoutAccountId = null; u.TimeZone = null; u.MemberRecord = null;
@@ -1078,7 +1080,7 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
         if (u == null) return NotFound();
         if (u.HealthDocumentId == null) return Problem400("There's no health form on file.");
-        var docs = await db.Documents.Where(d => d.UserId == id && (d.DocumentType & DocumentType.Health) != 0).ToListAsync();
+        var docs = await db.Documents.Where(d => d.UserId == id && (d.DocumentType & DocumentType.Health) != 0 && (d.DocumentType & DocumentType.Insurance) == 0).ToListAsync();
         var paths = docs.Select(d => d.StoragePath).Where(p => p != "").Distinct().ToList();
         db.Documents.RemoveRange(docs); // marked deleted
         u.HealthDocumentId = null;
@@ -1112,6 +1114,86 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         if (reauth.Check(Request) is { } refused) return refused;
         var doc = await db.Documents.FirstAsync(d => d.Id == docId);
         await audit.LogAsync("HealthDocumentViewed", "User", id, $"document={doc.Id}");
+        Response.Headers.CacheControl = "no-store";
+        return File(await storage.OpenAsync(doc.StoragePath, doc.IsEncrypted), doc.ContentType, doc.FileName);
+    }
+
+    // ───────────── Insurance card (HIPAA, like the health form) ─────────────
+
+    /// <summary>
+    /// Uploads a health insurance card (PDF or photo, both sides in one file when possible): the member, their guardian,
+    /// a Health Officer or a User Manager. Stored encrypted, under the health form rules; replaces the card on file.
+    /// The uploader must authorize storing it electronically (storageAuthorized=true).
+    /// </summary>
+    [HttpPost("{id:int}/insurance-card"), RequestSizeLimit(50 * 1024 * 1024)]
+    public async Task<IActionResult> UploadInsurance(int id, IFormFile file, [FromForm] bool storageAuthorized = false)
+    {
+        if (!await access.CanUploadHealthForAsync(id)) return Forbidden();
+        if (!branding.Current.HealthUploadsEnabled)
+            return Problem400("This unit doesn't collect health files. Give a copy of the insurance card to the unit's leaders.");
+        if (!storageAuthorized) return Problem400("Confirm that you authorize the electronic storage of this insurance card.");
+        var (error, ext, mime) = await UploadCheck.CheckAsync(file);
+        if (error != null) return Problem400(error);
+        if (!FileTypes.IsPreviewable(mime)) return Problem400("Upload the insurance card as a PDF or a photo (JPEG, PNG).");
+        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+        if (u == null) return NotFound();
+        await using var s = file.OpenReadStream();
+        var (path, enc) = await storage.StoreAsync(s, file.FileName, mime);
+        var doc = new Document
+        {
+            UserId = id, UploadedByUserId = Me.Id, StoragePath = path, IsEncrypted = enc,
+            FileName = Path.GetFileName(file.FileName), ContentType = mime, Extension = ext, FileSizeBytes = file.Length,
+            Visibility = DocumentVisibility.Private, DocumentType = DocumentType.Health | DocumentType.Insurance, Title = "Insurance card",
+            ReplacesDocumentId = u.InsuranceDocumentId
+        };
+        db.Documents.Add(doc);
+        await db.SaveChangesAsync();
+        if (u.InsuranceDocumentId is int old && await db.Documents.FindAsync(old) is { } prev) prev.ReplacedByDocumentId = doc.Id;
+        u.InsuranceDocumentId = doc.Id;
+        await db.SaveChangesAsync();
+        await audit.LogAsync("InsuranceCardUploaded", "User", id,
+            $"document={doc.Id}; electronic storage authorized by {Me.User!.DisplayName} (user {Me.Id})");
+        return Ok(new { documentId = doc.Id });
+    }
+
+    /// <summary>Removes the insurance card: its files (and earlier cards it replaced) are deleted and the records marked deleted.</summary>
+    [HttpDelete("{id:int}/insurance-card")]
+    public async Task<IActionResult> RemoveInsurance(int id)
+    {
+        if (!await access.CanUploadHealthForAsync(id)) return Forbidden();
+        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+        if (u == null) return NotFound();
+        if (u.InsuranceDocumentId == null) return Problem400("There's no insurance card on file.");
+        var docs = await db.Documents.Where(d => d.UserId == id && (d.DocumentType & DocumentType.Insurance) != 0).ToListAsync();
+        var paths = docs.Select(d => d.StoragePath).Where(p => p != "").Distinct().ToList();
+        db.Documents.RemoveRange(docs); // marked deleted
+        u.InsuranceDocumentId = null;
+        await db.SaveChangesAsync();
+        var shared = await db.Documents.Where(d => paths.Contains(d.StoragePath)).Select(d => d.StoragePath).ToListAsync();
+        var deleted = 0;
+        foreach (var path in paths.Except(shared))
+        {
+            try { await storage.DeleteAsync(path); deleted++; }
+            catch (Exception ex) { HttpContext.RequestServices.GetRequiredService<ILogger<UsersController>>().LogWarning(ex, "Couldn't delete insurance card file {Path}", path); }
+        }
+        await audit.LogAsync("InsuranceCardRemoved", "User", id, $"documents={string.Join(",", docs.Select(d => d.Id))} files deleted={deleted}");
+        return NoContent();
+    }
+
+    /// <summary>Downloads the insurance card under the health form rules (audited, needs a current identity confirmation).</summary>
+    [HttpGet("{id:int}/insurance-card")]
+    public async Task<IActionResult> DownloadInsurance(int id, [FromServices] Reauth reauth)
+    {
+        var docId = await db.Users.Where(u => u.Id == id).Select(u => u.InsuranceDocumentId).FirstOrDefaultAsync();
+        if (docId == null) return NotFound();
+        if (!await access.CanViewHealthAsync(id))
+        {
+            await audit.LogAsync("HealthDocumentDenied", "User", id, "insurance card");
+            return Forbidden();
+        }
+        if (reauth.Check(Request) is { } refused) return refused;
+        var doc = await db.Documents.FirstAsync(d => d.Id == docId);
+        await audit.LogAsync("HealthDocumentViewed", "User", id, $"insurance card document={doc.Id}");
         Response.Headers.CacheControl = "no-store";
         return File(await storage.OpenAsync(doc.StoragePath, doc.IsEncrypted), doc.ContentType, doc.FileName);
     }

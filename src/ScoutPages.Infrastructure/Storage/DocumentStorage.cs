@@ -34,6 +34,17 @@ public class DocumentStorage : IDocumentStorage
     /// <summary>A unit's folder in the storage location: its organization id ("12/").</summary>
     public static string UnitFolder(int organizationId) => $"{organizationId}/";
 
+    /// <summary>Reads the key kept in a file, making a new random one the first time. Returns it as base64.</summary>
+    public static string LoadOrCreateKey(string file)
+    {
+        if (!File.Exists(file))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+        }
+        return File.ReadAllText(file).Trim();
+    }
+
     public static byte[]? ParseKey(string? key, ILogger? log = null)
     {
         if (string.IsNullOrWhiteSpace(key)) return null;

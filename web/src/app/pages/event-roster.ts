@@ -12,8 +12,9 @@ import { userTypeLabels } from '../core/enums';
     <a [routerLink]="['/events', id()]">← Back to event</a>
     <div class="actions">
       <button class="small" (click)="print()">Print</button>
+      <button class="small secondary" (click)="api.download('/api/events/' + id() + '/roster?format=xlsx')">Download Excel</button>
       <button class="small secondary" (click)="api.download('/api/events/' + id() + '/roster?format=csv')">Download CSV</button>
-      @if (data()?.canDownloadHealth) { <button class="small secondary" (click)="health.open('/api/events/' + id() + '/health-forms', 'download', data()!.title + ': all health forms')">Download all health forms</button> }
+      @if (data()?.canDownloadHealth) { <button class="small secondary" (click)="health.open('/api/events/' + id() + '/health-forms', 'download', data()!.title + ': health records (PDF)')">Download health records (PDF)</button> }
     </div>
   </div>
   @if (err()) { <div class="error">{{ err() }}</div> }

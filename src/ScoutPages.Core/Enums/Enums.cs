@@ -146,7 +146,9 @@ public enum DocumentType
     General = 1,
     Form = 2,
     Flyer = 4,
-    Health = 8
+    Health = 8,
+    /// <summary>A member's health insurance card. Always stored with Health, so it follows the same (HIPAA) rules.</summary>
+    Insurance = 16
 }
 
 public enum EquipmentCondition { New = 1, Good = 2, Fair = 3, Poor = 4, Damaged = 5, Lost = 6 }

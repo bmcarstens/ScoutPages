@@ -489,12 +489,16 @@ public class ChannelsController(AppDbContext db, AccessService access, Audit aud
         return Ok(dto);
     }
 
-    /// <summary>Flags the channel as important for the members @mentioned (other members of this channel only). Returns them.</summary>
+    /// <summary>
+    /// Flags the channel as important for the members @mentioned. Only other active members of this channel can be
+    /// mentioned; anyone else in the list is ignored. Returns the members flagged.
+    /// </summary>
     private async Task<List<int>> MarkMentionsAsync(int channelId, List<int>? userIds, DateTime at)
     {
         var ids = (userIds ?? []).Where(u => u != Me.Id).Distinct().ToList();
         if (ids.Count == 0) return [];
-        var rows = await db.ChannelMembers.Where(m => m.ChannelId == channelId && ids.Contains(m.UserId)).ToListAsync();
+        var rows = await db.ChannelMembers.Where(m => m.ChannelId == channelId && ids.Contains(m.UserId)
+            && m.User.IsActive && !m.User.IsDeleted).ToListAsync();
         foreach (var r in rows) r.MentionedAt = at;
         return rows.Select(r => r.UserId).ToList();
     }

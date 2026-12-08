@@ -23,11 +23,17 @@ EnvConfig.Apply(builder.Configuration);
 
 var settings = new AppSettings();
 builder.Configuration.Bind(settings);
+var dataProtectionPath = Environment.GetEnvironmentVariable("DATA_PROTECTION_PATH") ?? "./data/keys";
+// Documents are always encrypted at rest: without STORAGE_ENCRYPTION_KEY, a key is made once and kept with the other keys.
+if (string.IsNullOrWhiteSpace(settings.Storage.EncryptionKey))
+{
+    settings.Storage.GeneratedKeyFile = Path.GetFullPath(Path.Combine(dataProtectionPath, "storage.key"));
+    settings.Storage.EncryptionKey = DocumentStorage.LoadOrCreateKey(settings.Storage.GeneratedKeyFile);
+}
 builder.Services.AddSingleton(settings);
 builder.Services.AddSingleton(settings.Storage);
 builder.Services.AddSingleton(settings.Email);
 
-var dataProtectionPath = Environment.GetEnvironmentVariable("DATA_PROTECTION_PATH") ?? "./data/keys";
 // API documentation (OpenAPI + Swagger UI): on when developing, otherwise only with API_DOCS_ENABLED=true.
 var apiDocsEnabled = builder.Environment.IsDevelopment()
     || string.Equals(Environment.GetEnvironmentVariable("API_DOCS_ENABLED"), "true", StringComparison.OrdinalIgnoreCase);
@@ -183,6 +189,7 @@ builder.Services.AddSingleton<EmailQueue>();
 builder.Services.AddHostedService<EmailWorker>();
 builder.Services.AddHostedService<ScheduledAnnouncements>();
 builder.Services.AddHostedService<ReminderService>();
+builder.Services.AddHostedService<StorageEncryptionService>();
 
 // ─── App services ───────────────────────────────────────────────────────────
 builder.Services.AddHttpContextAccessor();
@@ -276,9 +283,8 @@ using (var scope = app.Services.CreateScope())
     await LocalLogin.EnsureUnitsAsync(app.Services, log);
     log.LogInformation("Deployment: {Mode} ({Count} unit(s))", settings.MultiUnit ? "multi-unit" : "single unit",
         scope.ServiceProvider.GetRequiredService<OrgDirectory>().All.Count);
-    var storage = scope.ServiceProvider.GetRequiredService<IDocumentStorage>();
-    if (!storage.EncryptionEnabled)
-        log.LogWarning("STORAGE_ENCRYPTION_KEY is blank: documents (including health forms) are stored WITHOUT encryption.");
+    if (settings.Storage.GeneratedKeyFile is { } keyFile)
+        log.LogWarning("STORAGE_ENCRYPTION_KEY is blank: documents are encrypted with the key in {KeyFile}. Back it up: without it, stored documents can't be read.", keyFile);
 }
 
 app.UseForwardedHeaders();

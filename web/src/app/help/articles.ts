@@ -419,8 +419,13 @@ see the event is emailed (on its **show on** date, if you set one), and members 
 From an event's page:
 
 - **RSVPs & positions**: see every response, change one for a member, **lock** RSVPs, and give attending members event
-  positions (Event Master, Health Officer, Quartermaster, Senior Patrol Leader and more).
-- **Roster**: print it (answers on a second line) or download it as CSV, with emergency contacts and allergies.
+  positions (Event Master, Health Officer, Quartermaster, Senior Patrol Leader and more). Its **Attendance check** shows
+  whether the people attending meet the rules: a female registered leader when female youth attend, a male registered
+  leader when male youth attend, at least two registered leaders, and, when **Drivers needed** is ticked, enough seats in
+  the leaders' vehicles for everyone. On **Events**, a green ✔ means all is covered; a red badge shows what's short:
+  👧 female leader, 👦 male leader, 🚙 drivers, 👥 two-deep leadership.
+- **Roster**: print it (answers on a second line) or download it as Excel or CSV, with emergency contacts and allergies.
+  Downloads are named with the event's title and start date.
 - **Attendance**: mark who's there and download it as CSV. The **QR code** can be printed for a sign-in table.`,
   },
   {
@@ -496,7 +501,9 @@ As Health Officer you can open any member's health form from the **Health & safe
 member's page; events can require a swim level.
 
 You see every event, including ones not yet published, whether or not you're attending. Open an event's
-**Roster** to check that attendees' forms are current, open each one, or **Download all health forms** for the event.
+**Roster** to check that attendees' forms are current, open each one, or **Download health records (PDF)**: one locked PDF with
+every attendee's health form and insurance card, member by member, each page stamped with the member, the event, and who
+downloaded it and when.
 
 The Health Officer assigned to a particular event can open the forms of its attendees until 7 days after it ends.
 

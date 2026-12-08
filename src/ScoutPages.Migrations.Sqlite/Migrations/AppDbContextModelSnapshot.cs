@@ -2555,6 +2555,9 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                     b.Property<int?>("HealthFormTypeId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("InsuranceDocumentId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("INTEGER");
 
@@ -2664,6 +2667,8 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                     b.HasIndex("HealthDocumentId");
 
                     b.HasIndex("HealthFormTypeId");
+
+                    b.HasIndex("InsuranceDocumentId");
 
                     b.HasIndex("NormalizedEmail")
                         .HasDatabaseName("EmailIndex");
@@ -3874,6 +3879,11 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                         .HasForeignKey("HealthFormTypeId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("ScoutPages.Core.Entities.Document", "InsuranceDocument")
+                        .WithMany()
+                        .HasForeignKey("InsuranceDocumentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("ScoutPages.Core.Entities.Organization", null)
                         .WithMany()
                         .HasForeignKey("OrganizationId")
@@ -3908,6 +3918,8 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                     b.Navigation("HealthDocument");
 
                     b.Navigation("HealthFormType");
+
+                    b.Navigation("InsuranceDocument");
 
                     b.Navigation("PhotoDocument");
 

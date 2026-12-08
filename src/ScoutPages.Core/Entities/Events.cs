@@ -31,7 +31,9 @@ public class Event : BaseEntity
     public bool SelfCheckIn { get; set; }
     /// <summary>Null means RSVP until the event ends.</summary>
     public DateTime? RsvpBy { get; set; }
-    public int DriversNeeded { get; set; }
+    /// <summary>Drivers are needed: attending leaders are asked whether they can drive, and their seats must fit everyone
+    /// (see EventCoverage). Stored in the old count column (any count above 0 is yes).</summary>
+    public bool DriversNeeded { get; set; }
     /// <summary>The outing needs unit equipment (tents, stoves…), so the Quartermaster should plan for it.</summary>
     public bool EquipmentRequired { get; set; }
     public int? SwimClassificationId { get; set; }

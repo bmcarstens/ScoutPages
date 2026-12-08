@@ -11,9 +11,10 @@ import { FocusImage } from '../shared/focus-image';
 import { CardLink } from '../shared/card-link';
 import { isScheduled, scheduleLabel } from '../core/schedule';
 import { CalendarFeed } from '../shared/calendar-feed';
+import { CoverageBadge } from '../shared/coverage';
 
 @Component({
-  imports: [RouterLink, DatePipe, FocusImage, CardLink, CalendarFeed],
+  imports: [RouterLink, DatePipe, FocusImage, CardLink, CalendarFeed, CoverageBadge],
   template: `
   <div class="between"><h1>Events</h1>
     <span class="actions"><app-calendar-feed />
@@ -27,7 +28,7 @@ import { CalendarFeed } from '../shared/calendar-feed';
       <div class="card" [cardLink]="['/events', e.id]" [class.draft]="e.isPublished === false" [class.scheduled]="scheduled(e)">
         @if (e.focusDocumentId) { <app-focus-image [docId]="e.focusDocumentId" [alt]="e.title" [compact]="true" [clickable]="false" class="card-cover" /> }
         <div class="title-row"><a [routerLink]="['/events', e.id]"><strong>{{ e.title }}</strong></a>
-          <span class="badges">@if (e.isPublished === false) { <span class="badge draft-badge">DRAFT</span> }
+          <span class="badges"><app-coverage-badge [coverage]="e.coverage" />@if (e.isPublished === false) { <span class="badge draft-badge">DRAFT</span> }
             @if (scheduled(e)) { <span class="badge scheduled-badge">{{ scheduleLabel(e) }}</span> } @if (e.isPublic) { <span class="badge">Public</span> }
             @if (e.canEdit && !manager()) { <span class="badge green" title="An Event Manager made you an editor of this event">You can edit</span> }
             @if (e.equipmentRequired && brand.equipmentEnabled()) { <span class="badge" title="Unit equipment is needed for this outing">Equipment</span> }</span></div>

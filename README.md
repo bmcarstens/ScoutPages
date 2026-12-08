@@ -7,7 +7,7 @@ equipment, and youth-protection-compliant messaging.
 - **Web:** Angular 22 (standalone components, signals, zoneless)
 - **Databases:** SQLite (local / serverless file), SQL Server, MySQL, PostgreSQL
 - **Document storage:** local disk, Azure Blob Storage, Amazon S3 (and S3-compatible), Google Cloud Storage
-- **Encryption at rest:** AES-256-GCM using `STORAGE_ENCRYPTION_KEY` (blank = no encryption)
+- **Encryption at rest:** AES-256-GCM using `STORAGE_ENCRYPTION_KEY` (blank = a key is made once and kept as `storage.key` with the data protection keys; files stored unencrypted by earlier versions are encrypted at start-up)
 - **Email:** SMTP relay, SendGrid API, or Mailgun API
 - **Sign-in:** Microsoft, Google, Apple and Facebook, plus optional email + password
 
@@ -56,7 +56,7 @@ Every setting is an environment variable. See [`.env.example`](.env.example) for
 | `DATABASE_PROVIDER` | `sqlite` · `sqlserver` · `mysql` · `postgres` |
 | `DATABASE_CONNECTION_STRING` | Provider connection string |
 | `STORAGE_PROVIDER` | `local` · `azure` · `s3` · `gcs` |
-| `STORAGE_ENCRYPTION_KEY` | Base64 32-byte key. Blank = documents are **not** encrypted |
+| `STORAGE_ENCRYPTION_KEY` | Base64 32-byte key. Blank = a key is generated and kept in `DATA_PROTECTION_PATH/storage.key` (back it up) |
 | `EMAIL_PROVIDER` | `none` · `smtp` · `sendgrid` · `mailgun` |
 | `AUTH_MICROSOFT_*`, `AUTH_GOOGLE_*`, `AUTH_APPLE_*`, `AUTH_FACEBOOK_*` | A provider is enabled when its client/app id is set |
 | `AUTH_ALLOW_LOCAL_LOGIN` | `true` / `false`: email + password accounts |
@@ -452,7 +452,7 @@ are left alone. Icons saved before this were cleaned once at start-up.
 **Storage folders.** Each unit's files are in its own folder of the storage location (`STORAGE_PROVIDER`), named by
 its organization id: `12/yyyy/MM/` for documents, `12/logo/` for the logo and `12/icons/ranks/`, `12/icons/awards/`,
 `12/icons/positions/`, `12/icons/units/` (dens/patrols) and `12/icons/listitems/` for icons. Images are public, so
-they aren't encrypted; documents follow `STORAGE_ENCRYPTION_KEY`. Files stored before units had folders (and images
+they aren't encrypted; documents (channel and event message files, health forms, insurance cards, library files) always are. Files stored before units had folders (and images
 that earlier versions kept in the database) are moved into the unit's folder automatically at start-up.
 
 **Event attendees and positions.** Each event page lists everyone attending, grouped by den/patrol with their

@@ -40,8 +40,8 @@ services:
       # ─── Documents ───
       STORAGE_PROVIDER: "local"
       STORAGE_LOCAL_PATH: "/data/storage"
-      STORAGE_ENCRYPTION_KEY: ""                      # CHANGE: openssl rand -base64 32 (blank = documents and health forms
-                                                      # are stored UNENCRYPTED; never change it once documents exist)
+      STORAGE_ENCRYPTION_KEY: ""                      # CHANGE: openssl rand -base64 32 (blank = a key is made and kept in the
+                                                      # keys folder as storage.key; never change it once documents exist)
       # ─── Sign-in ───
       JWT_SECRET: ""                                  # blank: generated once and kept in /data/keys
       AUTH_ALLOW_LOCAL_LOGIN: "true"
