@@ -9,7 +9,7 @@ export class Api {
   get<T = any>(url: string, params?: Record<string, any>) { return firstValueFrom(this.http.get<T>(url, { params: clean(params) })); }
   post<T = any>(url: string, body: any = {}) { return firstValueFrom(this.http.post<T>(url, body)); }
   put<T = any>(url: string, body: any = {}) { return firstValueFrom(this.http.put<T>(url, body)); }
-  delete<T = any>(url: string) { return firstValueFrom(this.http.delete<T>(url)); }
+  delete<T = any>(url: string, headers?: Record<string, string>) { return firstValueFrom(this.http.delete<T>(url, headers ? { headers } : {})); }
   upload<T = any>(url: string, file: File, fields: Record<string, any> = {}, method: 'POST' | 'PUT' = 'POST') {
     const fd = new FormData();
     fd.append('file', file, file.name);

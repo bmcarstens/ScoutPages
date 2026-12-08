@@ -120,6 +120,11 @@ public class Position : BaseEntity, IHasIcon
     public UserType UserType { get; set; }
     /// <summary>Changes on every upload, so icon URLs can be cached forever.</summary>
     public string? IconVersion { get; set; }
+    /// <summary>
+    /// Seniority, lowest first (the order on the Admin page's Positions tab): a member without a photo shows the icon of
+    /// their highest position.
+    /// </summary>
+    public int Ordinal { get; set; }
 }
 
 public class UserPosition : BaseEntity

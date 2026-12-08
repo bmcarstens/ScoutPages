@@ -7,9 +7,10 @@ import { Auth } from '../core/auth';
 import { LookupService } from '../core/lookups';
 import { IconSelect, iconOptions } from '../shared/icon-select';
 import { UserType, genderOptions, needsGender, userTypeOptions } from '../core/enums';
+import { ProviderLogo } from '../shared/provider-logo';
 
 @Component({
-  imports: [FormsModule, RouterLink, IconSelect],
+  imports: [ProviderLogo, FormsModule, RouterLink, IconSelect],
   template: `
   <div class="card" style="max-width:620px;margin:1.5rem auto">
     <h1>Create your account</h1>
@@ -21,7 +22,7 @@ import { UserType, genderOptions, needsGender, userTypeOptions } from '../core/e
     @if (!ticket() && providers().length && local()) {
       <!-- Social sign-up is always offered when a provider is set up, including for a new unit's first member. -->
       <div class="actions" style="margin-bottom:.4rem">
-        @for (p of providers(); track p) { <a class="btn secondary" [href]="units.externalLoginUrl(p)">Sign up with {{ p }}</a> }
+        @for (p of providers(); track p) { <a class="btn secondary" [href]="units.externalLoginUrl(p)"><app-provider-logo [provider]="p" /> Sign up with {{ p }}</a> }
       </div>
       <p class="muted small" style="margin-top:0">or create an account with an email address and password:</p>
     }
@@ -31,7 +32,7 @@ import { UserType, genderOptions, needsGender, userTypeOptions } from '../core/e
       <!-- This unit has email + password sign-in off: sign up with a social account (the form follows from there). -->
       <p>Sign up with your Google, Microsoft or Facebook account:</p>
       <div class="actions">
-        @for (p of providers(); track p) { <a class="btn" [href]="units.externalLoginUrl(p)">Sign up with {{ p }}</a> }
+        @for (p of providers(); track p) { <a class="btn" [href]="units.externalLoginUrl(p)"><app-provider-logo [provider]="p" /> Sign up with {{ p }}</a> }
       </div>
     } @else {
     <form (ngSubmit)="submit()">

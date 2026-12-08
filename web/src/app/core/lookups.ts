@@ -8,7 +8,8 @@ export interface Lookups {
   ranks: { id: number; title: string; orgType: number; ordinal: number; iconUrl?: string | null }[];
   swimClassifications: { id: number; title: string; ordinal: number }[];
   units: { id: number; name: string; orgType: number; iconUrl?: string | null }[];
-  positions: { id: number; title: string; orgType: number; userType: number; iconUrl?: string | null }[];
+  /** In order, highest first (the unit's order on the Admin page). */
+  positions: { id: number; title: string; orgType: number; userType: number; ordinal?: number; iconUrl?: string | null }[];
   /** Positions held at events; builtin is set for the ones that come with permissions (only some of those can be removed). */
   eventPositions: { id: number; title: string; builtin: number | null; canRemove: boolean }[];
   roles: { id: number; title: string; userTypes: number }[];

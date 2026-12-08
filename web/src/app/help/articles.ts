@@ -101,11 +101,13 @@ own profile. You get an email when you're approved. People invited by a User Man
 Open **[Profile](/profile)** from the menu under your name. It has tabs:
 
 - **Profile**: your name, phone, address, (optionally) your Scouting America member ID, family and emergency
-  contacts, awards and which emails you get. Change your **photo** at the top; it's shown on your profile card, in
-  messages and on event attendee lists.
+  contacts, awards and which emails you get. Add, change or **remove your photo** at the top; it's shown on your profile
+  card, in messages and on event attendee lists. Without a photo, the patch of your highest position is shown instead
+  (or your initials if you have none).
 - **Health & safety**: your health form, swim classification and **allergies**. Allergies are shown to
   leaders${isYouth(r) ? ' and your parents and guardians' : ''} and on event rosters so they can plan meals and activities.
-- **Security**: connect a Google, Microsoft or Facebook account, or turn on two-step verification for extra security.
+- **Security**: connect a Google, Microsoft or Facebook account, turn on two-step verification for extra security, or
+  [delete your account](/help/delete-account).
 
 Other members only see your **profile card**: your name, photo, rank and positions. Contact details stay with leaders.`,
   },
@@ -139,10 +141,40 @@ note and choose **Send invitation**.
     summary: 'Move between units where you have an account.',
     feature: 'otherUnits',
     body: () => `
-If you belong to more than one unit and sign in to each with the same Google, Microsoft or Facebook account, your other
-units are listed under your name in the menu. Choose one to switch to it; you're signed in there straight away.
+If you belong to more than one unit and sign in to each with the same Google, Microsoft or Facebook account, your units
+are listed under **Switch unit** in the menu under your name, each with its logo. The unit you're in is marked with ✓.
+Choose another to switch to it; you're signed in there straight away.
 
 Each unit keeps its own profile, roles and settings for you, so update them in each unit.`,
+  },
+  {
+    slug: 'delete-account', topic: 'Getting started', title: 'Deleting your account',
+    summary: 'Remove your account and personal information from this unit.',
+    body: r => `
+You can delete your own account at any time. Open **[Profile](/profile?tab=security)**, choose the **Security** tab,
+then **Delete my account**.
+
+1. Read what will be removed, and tick the box to confirm you mean it.
+2. **Confirm it's you** by signing in again: your password (and two-step code if it's on), or the Google, Microsoft or
+   Facebook account you sign in with.
+3. Choose **Delete my account**. You're signed out straight away, on every device.
+
+**What's removed:** your phone, address, birth date, gender, member ID, allergies, swim test, rank,
+${r.words.group.toLowerCase()} and time zone; your **profile photo** and **every health form** (deleted from storage);
+your password, two-step verification and linked sign-ins; your positions, awards and roles; your calendar feed; and your
+guardian and emergency contact links.
+
+**What's kept:** your **email address and display name**, so the unit's past records, such as event sign-ups, messages
+and the activity log, still show who they were from. Messages and posts you wrote stay under your name; ask the unit's
+leaders if you'd like those removed too.
+
+Deleting can't be undone. To come back later, ask a leader for an invitation or register again. An account in another
+unit is separate: delete it there too.${isYouth(r) ? `
+
+If you're a youth member, talk with your parent or guardian first. They can also ask the unit's leaders to remove your
+information.` : ''}
+
+The unit's only System Manager can't delete their account until someone else has that role.`,
   },
   {
     slug: 'staying-safe', topic: 'Getting started', title: 'Staying safe online',

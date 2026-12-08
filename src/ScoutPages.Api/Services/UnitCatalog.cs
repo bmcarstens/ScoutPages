@@ -40,22 +40,23 @@ public class UnitCatalog(AppDbContext db, SiteAssets assets)
         : null;
 
     /// <summary>The official unit positions for youth (Scouts) and adults (Unit Registered Leaders), with emblems in SeedData/positions.</summary>
+    /// <summary>The official positions for each unit type, in their starting order (seniority: unit leaders first).</summary>
     public static readonly Dictionary<string, (OrgType Org, string Name, (string Title, UserType For)[] Positions)> PositionSets = new()
     {
         ["cub"] = (OrgType.Pack, "Cub Scout",
         [
-            ("Denner", Youth), ("Assistant Denner", Youth),
             ("Cubmaster", Adult), ("Assistant Cubmaster", Adult), ("Den Leader", Adult), ("Assistant Den Leader", Adult),
             ("Committee Chair", Adult), ("Committee Member", Adult), ("Chartered Organization Representative", Adult),
+            ("Denner", Youth), ("Assistant Denner", Youth),
         ]),
         ["scouts"] = (OrgType.Troop, "Scouts BSA",
         [
+            ("Scoutmaster", Adult), ("Assistant Scoutmaster", Adult), ("Committee Chair", Adult), ("Committee Member", Adult),
+            ("Chartered Organization Representative", Adult), ("Chaplain", Adult), ("Order of the Arrow Unit Adviser", Adult),
             ("Senior Patrol Leader", Youth), ("Assistant Senior Patrol Leader", Youth), ("Patrol Leader", Youth), ("Assistant Patrol Leader", Youth),
             ("Troop Guide", Youth), ("Quartermaster", Youth), ("Scribe", Youth), ("Historian", Youth), ("Librarian", Youth),
             ("Chaplain Aide", Youth), ("Instructor", Youth), ("Bugler", Youth), ("Den Chief", Youth), ("Junior Assistant Scoutmaster", Youth),
             ("Outdoor Ethics Guide", Youth), ("Webmaster", Youth), ("Order of the Arrow Unit Representative", Youth),
-            ("Scoutmaster", Adult), ("Assistant Scoutmaster", Adult), ("Committee Chair", Adult), ("Committee Member", Adult),
-            ("Chartered Organization Representative", Adult), ("Chaplain", Adult), ("Order of the Arrow Unit Adviser", Adult),
         ]),
     };
 
@@ -153,15 +154,32 @@ public class UnitCatalog(AppDbContext db, SiteAssets assets)
         var ps = PositionSets[set];
         var existing = await db.Positions.IgnoreQueryFilters(QueryFilters.AllButTenant).Where(p => p.OrgType == ps.Org).ToListAsync();
         int added = 0, restored = 0, icons = 0;
+        // Added (or restored) ones go after the unit's own order, in the official order.
+        var next = existing.Where(p => !p.IsDeleted).Select(p => p.Ordinal).DefaultIfEmpty(-1).Max() + 1;
         foreach (var (title, forType) in ps.Positions)
         {
             var pos = existing.Where(p => string.Equals(p.Title, title, StringComparison.OrdinalIgnoreCase)).OrderBy(p => p.IsDeleted).FirstOrDefault();
-            if (pos == null) { pos = new Position { Title = title, OrgType = ps.Org, UserType = forType }; db.Positions.Add(pos); existing.Add(pos); added++; }
-            else if (pos.IsDeleted) { pos.IsDeleted = false; pos.DeletedAt = null; restored++; }
+            if (pos == null) { pos = new Position { Title = title, OrgType = ps.Org, UserType = forType, Ordinal = next++ }; db.Positions.Add(pos); existing.Add(pos); added++; }
+            else if (pos.IsDeleted) { pos.IsDeleted = false; pos.DeletedAt = null; pos.Ordinal = next++; restored++; }
             await db.SaveChangesAsync();
             if (await assets.SetSeedIconAsync(db, "positions", pos.Id, pos, $"{Prefix(ps.Org)}_{SiteAssets.SeedName(title)}")) icons++;
         }
         return new CatalogResult(added, restored, icons, ps.Name);
+    }
+
+    /// <summary>
+    /// Startup: positions saved before they had an order (all the same ordinal) are put in the official order for the
+    /// unit's type, then the unit's own positions by title. A unit that has ordered its positions is left as it is.
+    /// </summary>
+    public async Task EnsurePositionOrderAsync(OrgType unitType)
+    {
+        var positions = await db.Positions.Where(p => p.OrgType == unitType).ToListAsync();
+        if (positions.Count < 2 || positions.Select(p => p.Ordinal).Distinct().Count() > 1) return;
+        var official = PositionSets.Values.Where(v => v.Org == unitType).SelectMany(v => v.Positions).Select(p => p.Title).ToList();
+        int Rank(Position p) { var i = official.FindIndex(t => string.Equals(t, p.Title, StringComparison.OrdinalIgnoreCase)); return i < 0 ? int.MaxValue : i; }
+        var i = 0;
+        foreach (var p in positions.OrderBy(Rank).ThenBy(p => p.Title)) p.Ordinal = i++;
+        await db.SaveChangesAsync();
     }
 
     /// <summary>The unit type's common awards (see CommonAwards); nothing for a type without any.</summary>

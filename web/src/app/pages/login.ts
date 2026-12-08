@@ -5,14 +5,15 @@ import { Router, RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
 import { UnitService } from '../core/unit';
 import { Auth } from '../core/auth';
-
-const icons: Record<string, string> = { Microsoft: '🟦', Google: '🟥', Facebook: '🔵' };
+import { ProviderLogo } from '../shared/provider-logo';
+import { DELETED_KEY } from '../shared/delete-account';
 
 @Component({
-  imports: [FormsModule, RouterLink, NgTemplateOutlet],
+  imports: [ProviderLogo, FormsModule, RouterLink, NgTemplateOutlet],
   template: `
   <div class="card" style="max-width:420px;margin:2rem auto">
     <h1>Sign in</h1>
+    @if (deleted) { <div class="ok">Your account has been deleted and you've been signed out.</div> }
     @if (errorMsg()) { <div class="error">{{ errorMsg() }}</div> }
     <!-- Two-step verification (email-and-password sign-in): the code from the authenticator app or email, or a recovery code. -->
     @if (mfa(); as m) {
@@ -52,7 +53,7 @@ const icons: Record<string, string> = { Microsoft: '🟦', Google: '🟥', Faceb
       </div>
     }
     @for (p of providers().external; track p) {
-      <a class="btn secondary" style="width:100%;justify-content:center;margin-bottom:.5rem" [href]="units.externalLoginUrl(p)">{{ icon(p) }} Continue with {{ p }}</a>
+      <a class="btn secondary" style="width:100%;justify-content:center;margin-bottom:.5rem" [href]="units.externalLoginUrl(p)"><app-provider-logo [provider]="p" /> Continue with {{ p }}</a>
     }
     @if (providers().local) {
       <ng-template #localForm>
@@ -105,9 +106,12 @@ export class LoginPage {
   busy = signal(false);
   loaded = signal(false); unreachable = signal(false);
   email = ''; password = '';
-  icon = (p: string) => icons[p] ?? '';
+
+  /** Just deleted their account (see DeleteAccount). */
+  deleted = !!sessionStorage.getItem(DELETED_KEY);
 
   async ngOnInit() {
+    sessionStorage.removeItem(DELETED_KEY);
     const e = this.error();
     if (e) this.errorMsg.set(e === 'inactive' ? 'Your account is inactive. Contact a User Manager.' : 'Social sign-in failed. Please try again.');
     await this.loadProviders();

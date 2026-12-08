@@ -2,13 +2,14 @@ import { Component, ElementRef, HostListener, afterNextRender, computed, effect,
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { NgTemplateOutlet } from '@angular/common';
 import { Api } from './core/api';
-import { Auth, OtherUnit } from './core/auth';
+import { Auth, OtherUnit, UnitLook } from './core/auth';
 import { Messaging } from './core/messaging';
-import { BrandingService } from './core/branding';
+import { BrandingService, defaultFavicon } from './core/branding';
 import { UnitService } from './core/unit';
 import { CONTACT_EMAIL, SUPPORT_URL } from './core/site-info';
 import { HealthAccessDialog } from './shared/health-access';
 import { DeploymentInfo } from './shared/deployment-info';
+import { LICENSE_NAME } from './pages/license';
 
 @Component({
   selector: 'app-root',
@@ -56,6 +57,7 @@ import { DeploymentInfo } from './shared/deployment-info';
         <div class="user-menu" [class.closed]="userMenuClosed()" (mouseleave)="userMenuClosed.set(false)">
           <a class="user-name" (focusin)="userMenuClosed.set(false)" [routerLink]="auth.approved() ? ['/people', me.id] : ['/profile']" [title]="'Your public profile'">
             @if (avatar()) { <img class="user-avatar" [src]="avatar()" alt=""> }
+            @else if (me.positionIconUrl) { <img class="user-avatar position-avatar" [src]="me.positionIconUrl" alt=""> }
             @else { <span class="user-avatar user-initials" aria-hidden="true">{{ initials(me.displayName) }}</span> }
             <span>{{ me.displayName }}</span>
           </a>
@@ -76,9 +78,15 @@ import { DeploymentInfo } from './shared/deployment-info';
             @if (auth.otherUnits().length) {
               <!-- Your accounts in other units (same social sign-in): switch without signing in again. -->
               <div class="user-menu-heading">Switch unit</div>
-              @for (u of auth.otherUnits(); track u.id) {
-                <a href="" (click)="$event.preventDefault(); switchUnit(u)" [title]="'Open ' + u.name + ' as ' + u.displayName">{{ u.name }}</a>
+              @if (auth.currentUnit(); as cu) {
+                <span class="unit-switch current" title="The unit you're in"><img class="unit-icon" [src]="unitIcon(cu.look)" alt="">
+                  <span>{{ cu.name }}</span><span class="unit-here" aria-label="(current)">✓</span></span>
               }
+              @for (u of auth.otherUnits(); track u.id) {
+                <a class="unit-switch" href="" (click)="$event.preventDefault(); switchUnit(u)" [title]="'Open ' + u.name + ' as ' + u.displayName">
+                  <img class="unit-icon" [src]="unitIcon(u.look)" alt=""><span>{{ u.name }}</span></a>
+              }
+              <div class="user-menu-divider" role="separator"></div>
             }
             <a href="" (click)="$event.preventDefault(); logout()">Sign out</a>
           </div>
@@ -102,9 +110,9 @@ import { DeploymentInfo } from './shared/deployment-info';
   <main><app-deployment-info /><router-outlet /></main>
   <app-health-access />
   <footer #footer class="site-footer no-print">
-    <p>ScoutPages is free to use and free to modify. Neither it nor anything made from it may be used commercially
-      (<a href="https://polyformproject.org/licenses/noncommercial/1.0.0/" target="_blank" rel="noopener license">PolyForm Noncommercial License 1.0.0</a>).</p>
-    <p><a routerLink="/privacy">Privacy policy</a> · <a [href]="'mailto:' + contactEmail">{{ contactEmail }}</a>
+    <p><a routerLink="/terms">Terms of service</a> · <a routerLink="/privacy">Privacy policy</a>
+      · <a routerLink="/license" rel="license" title="ScoutPages is free to use and modify, but not for commercial use">{{ licenseName }}</a>
+      · <a [href]="'mailto:' + contactEmail">{{ contactEmail }}</a>
       @if (units.multi) { · <a [href]="units.allUnitsUrl()">All units</a> }
       @if (supportUrl) { · <a [href]="supportUrl" target="_blank" rel="noopener">☕ Support the mission: buy a coffee</a> }</p>
   </footer>
@@ -124,6 +132,7 @@ export class App {
   units = inject(UnitService);
   supportUrl = SUPPORT_URL;
   contactEmail = CONTACT_EMAIL;
+  licenseName = LICENSE_NAME;
   /** System Managers of the System Admin unit (multi-unit deployments), not while emulating: the Units page. */
   isSiteAdmin = () => this.units.multi && !!this.units.unit()?.isSystemAdmin && this.auth.has(this.auth.roles.SystemManager) && !this.auth.me()?.emulatedBy;
   private router = inject(Router);
@@ -185,6 +194,11 @@ export class App {
   closePages() { this.pagesOpen.set(false); }
 
   logout() { this.auth.logout(); }
+  /** A unit's icon in the Switch unit menu: its logo, else the default logo (⚜) in its header colors. */
+  unitIcon(look?: UnitLook | null) {
+    return look?.logoUrl || defaultFavicon(look?.headerBackground || '#2f5d3a', look?.headerText || '#ffffff');
+  }
+
   async switchUnit(u: OtherUnit) {
     try { await this.auth.switchUnit(u); }
     catch { alert(`Couldn't open ${u.name}. Sign in there instead.`); }

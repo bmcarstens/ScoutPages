@@ -1683,6 +1683,9 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("Ordinal")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("OrgType")
                         .HasColumnType("INTEGER");
 

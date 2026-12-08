@@ -1,9 +1,9 @@
-import { Component, inject, input, signal } from '@angular/core';
+import { Component, effect, inject, input, signal, untracked } from '@angular/core';
 import { LowerCasePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Api, errorText } from '../core/api';
 import { Auth } from '../core/auth';
-import { LookupService, groupPositions } from '../core/lookups';
+import { LookupService, Lookups } from '../core/lookups';
 import { IconEdit } from '../shared/icon-edit';
 import { AdminTabs } from '../shared/admin-tabs';
 import { Roles, flip, hasFlag, orgTypeLabels, userTypeLabels, userTypeOptions } from '../core/enums';
@@ -131,13 +131,19 @@ import { Roles, flip, hasFlag, orgTypeLabels, userTypeLabels, userTypeOptions } 
     </div>
     <div class="card">
       <h2 style="margin-top:0">Positions <span class="muted small">({{ lookups.data().positions.length }})</span></h2>
-      <div style="max-height:420px;overflow:auto">
-        @for (g of positionGroups(); track g.userType) {
-          <h3 class="group-heading">{{ g.label }} <span class="muted small">({{ g.items.length }})</span></h3>
-          @for (p of g.items; track p.id) {
-            <div class="between admin-row"><span>{{ p.title }} <a href="" class="small" (click)="$event.preventDefault(); removePos(p.id)">remove</a></span>
-              <app-icon-edit kind="positions" [itemId]="p.id" [url]="p.iconUrl" (changed)="lookups.load()" /></div>
-          }
+      <p class="muted small">Highest first: drag a position (or use ↑ ↓) to change the order. A member without a photo shows the icon of their highest position.</p>
+      <div style="max-height:420px;overflow:auto" role="list" aria-label="Positions, highest first">
+        @for (p of posOrder(); track p.id; let i = $index) {
+          <div class="between admin-row pos-row" role="listitem" draggable="true" [class.dragging]="dragFrom() === i" [class.drop-before]="dropAt() === i && dragFrom() !== null && dragFrom()! > i"
+            [class.drop-after]="dropAt() === i && dragFrom() !== null && dragFrom()! < i"
+            (dragstart)="dragStart($event, i)" (dragover)="dragOver($event, i)" (drop)="drop($event)" (dragend)="dragEnd()">
+            <span class="pos-title"><span class="drag-handle" aria-hidden="true" title="Drag to reorder">⠿</span>{{ p.title }}
+              <span class="badge small">{{ types[p.userType] }}</span>
+              <a href="" class="small" (click)="$event.preventDefault(); removePos(p.id)">remove</a></span>
+            <span class="actions">
+              <button class="small secondary" (click)="movePos(i, -1)" [disabled]="i === 0 || saving()" [attr.aria-label]="'Move ' + p.title + ' up'">↑</button>
+              <button class="small secondary" (click)="movePos(i, 1)" [disabled]="i === posOrder().length - 1 || saving()" [attr.aria-label]="'Move ' + p.title + ' down'">↓</button>
+              <app-icon-edit kind="positions" [itemId]="p.id" [url]="p.iconUrl" (changed)="lookups.load()" /></span></div>
         } @empty { <p class="muted small">No positions yet.</p> }
       </div>
       <div class="row" style="margin-top:.6rem">
@@ -210,7 +216,42 @@ export class AdminPage {
   unitWord = () => this.lookups.groupWord();
   newRank = '';
   canEditRole = (r: { title: string }) => r.title !== Roles.SystemManager || this.auth.has(Roles.SystemManager);
-  positionGroups = () => groupPositions(this.lookups.data().positions);
+  /** The positions in their order, highest first; rearranged here while dragging, then saved. */
+  posOrder = signal<Lookups['positions']>([]);
+  dragFrom = signal<number | null>(null);
+  dropAt = signal<number | null>(null);
+  saving = signal(false);
+  constructor() { effect(() => { const p = this.lookups.data().positions; untracked(() => { if (!this.saving()) this.posOrder.set([...p]); }); }); }
+  dragStart(e: DragEvent, i: number) {
+    this.dragFrom.set(i);
+    e.dataTransfer?.setData('text/plain', String(this.posOrder()[i].id));
+    if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+  }
+  dragOver(e: DragEvent, i: number) {
+    if (this.dragFrom() === null) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    this.dropAt.set(i);
+  }
+  drop(e: DragEvent) {
+    e.preventDefault();
+    const from = this.dragFrom(), to = this.dropAt();
+    this.dragEnd();
+    if (from !== null && to !== null && from !== to) this.reorder(from, to);
+  }
+  dragEnd() { this.dragFrom.set(null); this.dropAt.set(null); }
+  movePos(i: number, by: number) { this.reorder(i, i + by); }
+  /** Moves one position and saves the whole order (the list is put back if saving fails). */
+  private async reorder(from: number, to: number) {
+    const list = [...this.posOrder()];
+    if (to < 0 || to >= list.length) return;
+    const [moved] = list.splice(from, 1);
+    list.splice(to, 0, moved);
+    this.posOrder.set(list);
+    this.saving.set(true);
+    try { await this.run(() => this.api.put('/api/lookups/positions/order', list.map(p => p.id))); }
+    finally { this.saving.set(false); this.posOrder.set([...this.lookups.data().positions]); }
+  }
   ngOnInit() { this.lookups.load(); }
   async run(f: () => Promise<any>, ok = '') {
     this.err.set(''); this.msg.set('');

@@ -1757,6 +1757,9 @@ namespace ScoutPages.Migrations.SqlServer.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("bit");
 
+                    b.Property<int>("Ordinal")
+                        .HasColumnType("int");
+
                     b.Property<int>("OrgType")
                         .HasColumnType("int");
 

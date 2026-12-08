@@ -379,13 +379,24 @@ until 6 hours after it ends. Every event has a **QR code** (print or download it
 event, and its check-in when that's on.
 
 **License.** ScoutPages is free to use and modify, but neither it nor anything made from it may be used commercially:
-[PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/). Questions:
-bmcarstens@gmail.com. The site's footer says the same.
+[PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/) (the full text, with the
+copyright notice to keep with every copy, is in [LICENSE.md](LICENSE.md)). Questions:
+bmcarstens@gmail.com. The footer links to `/license`, a plain-language summary (what's allowed, what isn't, no warranty)
+with the official text; edit `web/src/app/pages/license.ts`.
 
 **Privacy policy.** `/privacy` (linked from the footer on every page) is the ScoutPages platform's policy (not any
 organization's) and describes what the site actually does: what it collects, role-based sharing (health forms only for the
 member, guardians and Health Officers), no selling, no advertising or analytics cookies, children's privacy (COPPA) and
-retention. Edit `web/src/app/pages/privacy.ts` to change it; the contact email is in `web/src/app/core/site-info.ts`.
+retention, and deleting your own account. Edit `web/src/app/pages/privacy.ts` to change it; the contact email is in
+`web/src/app/core/site-info.ts`.
+
+**Terms of service.** `/terms` (also in the footer): accounts, acceptable use and Youth Protection online, content,
+health information, ending an account, the software license and disclaimers. Edit `web/src/app/pages/terms.ts`.
+
+**Deleting an account.** Members delete their own account from Profile > Security, after confirming who they are
+(`DELETE /api/users/me` with the `X-Reauth` ticket). It's deactivated and signed out; only the email and display name
+are kept. Everything else on the profile, linked sign-ins, positions, awards, roles and family links are removed, and the
+profile photo and health forms are deleted from storage. The unit's only System Manager can't delete their account.
 
 **Lists.** Clicking anywhere in an event or post box opens it (links inside still work; Ctrl/Cmd-click opens a
 tab). Focus images in lists don't open on their own. Event cards have the same Yes / Want to / Interested / No

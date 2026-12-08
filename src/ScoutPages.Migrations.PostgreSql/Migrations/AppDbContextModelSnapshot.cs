@@ -1756,6 +1756,9 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
+                    b.Property<int>("Ordinal")
+                        .HasColumnType("integer");
+
                     b.Property<int>("OrgType")
                         .HasColumnType("integer");
 

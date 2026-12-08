@@ -583,6 +583,7 @@ public class AuthController(
         return Ok(new
         {
             u.Id, u.Email, u.DisplayName, u.UserType, u.PhotoDocumentId, u.TimeZone, isApproved = u.ApprovedAt != null,
+            positionIconUrl = u.PhotoDocumentId == null ? await ImageSniffer.PositionPictureAsync(db, u.Id) : null,
             rank = u.Rank?.Title, unit = u.Unit?.Name,
             roles = Me.Roles.OrderBy(r => r), scouts,
             logins = logins.Select(l => l.LoginProvider), hasPassword = await users.HasPasswordAsync(u),
@@ -601,10 +602,21 @@ public class AuthController(
     {
         var current = Tenant.Require;
         var others = Me.EmulatedBy != null ? [] : await linked.ForAsync(Me.Id);
+        // Each unit's icon for the menu: its logo, else (logoUrl null) the default logo in its header colors.
+        object Look(OrgInfo o)
+        {
+            var b = branding.For(o.Id);
+            return new
+            {
+                logoUrl = b.LogoVersion == null ? null : $"/api/branding/logo?v={b.LogoVersion}&org={o.Slug}",
+                headerBackground = b.Colors.GetValueOrDefault("headerBackground"),
+                headerText = b.Colors.GetValueOrDefault("headerText"),
+            };
+        }
         return Ok(new
         {
-            current = new { current.Id, current.Slug, current.Name, current.UnitType, current.CustomDomain },
-            others = others.Select(o => new { o.Org.Id, o.Org.Slug, o.Org.Name, o.Org.UnitType, o.Org.CustomDomain, o.DisplayName })
+            current = new { current.Id, current.Slug, current.Name, current.UnitType, current.CustomDomain, look = Look(current) },
+            others = others.Select(o => new { o.Org.Id, o.Org.Slug, o.Org.Name, o.Org.UnitType, o.Org.CustomDomain, o.DisplayName, look = Look(o.Org) })
                 .OrderBy(o => o.Name),
         });
     }

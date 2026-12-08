@@ -12,6 +12,7 @@ import { Auth } from '../core/auth';
   @if (p(); as p) {
     <div class="card" style="max-width:520px;margin:1rem auto;text-align:center">
       @if (photo()) { <img [src]="photo()" [alt]="p.displayName" class="avatar" style="width:140px;height:140px"> }
+      @else if (p.positionIconUrl) { <img [src]="p.positionIconUrl" [alt]="p.displayName" class="avatar position-avatar" style="width:140px;height:140px"> }
       @else { <div class="avatar" style="width:140px;height:140px;margin:0 auto;display:flex;align-items:center;justify-content:center;font-size:3rem;color:var(--muted)">{{ initials(p.displayName) }}</div> }
       <h1 style="margin:.6rem 0 .2rem">{{ p.displayName }}</h1>
       @if (p.rank) { <div class="muted">@if (p.rankIconUrl) { <img class="patch lg" [src]="p.rankIconUrl" alt=""> }{{ p.rank }}</div> }
@@ -34,7 +35,7 @@ export class PersonPage implements OnDestroy {
   private api = inject(Api);
   private auth = inject(Auth);
   id = input.required<string>();
-  p = signal<{ id: number; displayName: string; photoDocumentId?: number; rank?: string; rankIconUrl?: string; unit?: string; unitIconUrl?: string;
+  p = signal<{ id: number; displayName: string; photoDocumentId?: number; positionIconUrl?: string | null; rank?: string; rankIconUrl?: string; unit?: string; unitIconUrl?: string;
     positions: { title: string; iconUrl?: string }[]; awards?: { title: string; dateEarned?: string; iconUrl?: string }[] } | null>(null);
   photo = signal<string | null>(null);
   err = signal('');

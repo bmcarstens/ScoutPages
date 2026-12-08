@@ -5,6 +5,8 @@ import { adminHome } from './shared/admin-tabs';
 export const routes: Routes = [
   // Multi-unit deployments: the public list of units and creating one.
   { path: 'privacy', loadComponent: () => import('./pages/privacy').then(m => m.PrivacyPage) },
+  { path: 'terms', loadComponent: () => import('./pages/terms').then(m => m.TermsPage) },
+  { path: 'license', loadComponent: () => import('./pages/license').then(m => m.LicensePage) },
   { path: 'units', loadComponent: () => import('./pages/units').then(m => m.UnitsPage) },
   { path: 'units/new', loadComponent: () => import('./pages/units').then(m => m.CreateUnitPage) },
   { path: '', canActivateChild: [unitGuard], children: [

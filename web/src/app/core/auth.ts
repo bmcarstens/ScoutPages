@@ -7,7 +7,9 @@ import { Roles, UserType } from './enums';
 import { UnitService, tokenSlug } from './unit';
 
 export interface Me {
-  id: number; email: string; displayName: string; userType: number; photoDocumentId?: number; timeZone?: string;
+  id: number; email: string; displayName: string; userType: number; photoDocumentId?: number;
+  /** No photo: the icon of their highest position, shown in its place. */
+  positionIconUrl?: string | null; timeZone?: string;
   rank?: string; unit?: string; roles: string[]; scouts: { id: number; displayName: string }[]; logins: string[]; hasPassword?: boolean;
   /** Set while a System Manager is emulating this member. */
   emulatedBy?: { id: number; displayName: string } | null;
@@ -16,7 +18,10 @@ export interface Me {
 }
 
 /** Another unit where you have an account with the same social sign-in (see /api/auth/my-units). */
-export interface OtherUnit { id: number; slug: string; name: string; unitType: number; customDomain?: string | null; displayName: string }
+/** A unit's look for its icon in the menu: its logo, else (logoUrl null) the default logo in its header colors. */
+export interface UnitLook { logoUrl: string | null; headerBackground: string | null; headerText: string | null }
+export interface OtherUnit { id: number; slug: string; name: string; unitType: number; customDomain?: string | null; displayName: string; look?: UnitLook }
+export interface CurrentUnit { id: number; slug: string; name: string; unitType: number; customDomain?: string | null; look?: UnitLook }
 
 const KEY = 'sp.token';
 /** The System Manager's own token, kept while they emulate someone. */
@@ -31,6 +36,8 @@ export class Auth {
   readonly me = signal<Me | null>(null);
   /** Your accounts in other units (same Google, Microsoft or Facebook sign-in), for the user menu. */
   readonly otherUnits = signal<OtherUnit[]>([]);
+  /** This account's unit, as my-units gives it (with its icon), for the Switch unit menu. */
+  readonly currentUnit = signal<CurrentUnit | null>(null);
   readonly loggedIn = computed(() => !!this.token());
   readonly isLeader = computed(() => this.me()?.userType === UserType.RegisteredLeader);
   readonly approved = computed(() => this.me()?.isApproved ?? false);
@@ -84,9 +91,12 @@ export class Auth {
 
   /** Fills otherUnits (in the background: the menu shows them when they arrive). */
   async loadOtherUnits() {
-    if (!this.me() || this.me()?.emulatedBy) { this.otherUnits.set([]); return; }
-    try { this.otherUnits.set((await this.api.get<{ others: OtherUnit[] }>('/api/auth/my-units')).others); }
-    catch { this.otherUnits.set([]); }
+    if (!this.me() || this.me()?.emulatedBy) { this.otherUnits.set([]); this.currentUnit.set(null); return; }
+    try {
+      const r = await this.api.get<{ current: CurrentUnit; others: OtherUnit[] }>('/api/auth/my-units');
+      this.currentUnit.set(r.current); this.otherUnits.set(r.others);
+    }
+    catch { this.otherUnits.set([]); this.currentUnit.set(null); }
   }
 
   /**
@@ -103,7 +113,7 @@ export class Auth {
     localStorage.removeItem(ORIGINAL_KEY);
     this.token.set(null);
     this.me.set(null);
-    this.otherUnits.set([]);
+    this.otherUnits.set([]); this.currentUnit.set(null);
     if (!navigate) return;
     // Multi-unit: an address without the unit (signed in from /) would lose it, so go to the unit's own sign-in page.
     const unit = this.units.unit();

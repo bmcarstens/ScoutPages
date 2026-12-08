@@ -940,7 +940,8 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         }
 
         var myId = me.Id;
-        var files = (await db.Documents.IgnoreQueryFilters(QueryFilters.AllButTenant).Select(d => d.StoragePath).ToListAsync()).Distinct().ToList();
+        // A blank path: the document's file was already deleted (a deleted account's photo and health forms).
+        var files = (await db.Documents.IgnoreQueryFilters(QueryFilters.AllButTenant).Where(d => d.StoragePath != "").Select(d => d.StoragePath).ToListAsync()).Distinct().ToList();
         var counts = new Dictionary<string, int>();
         await using (var tx = await db.Database.BeginTransactionAsync())
         {

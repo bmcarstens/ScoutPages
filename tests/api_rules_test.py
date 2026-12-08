@@ -62,6 +62,8 @@ check("before the first account, anyone sees how the site is deployed", s == 200
 check("...without secrets or account names", os.environ.get("STORAGE_ENCRYPTION_KEY", "IE1+py4G") not in json.dumps(setup)
       and not any(x["label"] in ("Sign-in", "Credentials") for x in setup["email"] + setup["storage"]), setup)
 A = reg("a@x.org", "Leader A", 4)
+s, b = req("POST", "/api/auth/reauth", {"password": "Password1234"}, A)
+check("the unit's only System Manager can't delete their account", req("DELETE", "/api/users/me", token=A, headers={"X-Reauth": b.get("ticket", "")})[0] == 400)
 check("...and not once the first account exists", req("GET", "/api/units/setup")[0] == 404)
 Bt = reg("b@x.org", "Leader B", 4)
 C = reg("c@x.org", "MBC C", 8)
@@ -138,7 +140,7 @@ check("a guardian updates their scout's profile", req("PUT", f"/api/users/{ids['
 sm_pos = next(x for x in lk["positions"] if x["title"] == "Scoutmaster")
 req("PUT", f"/api/users/{ids['D']}/positions", [sm_pos["id"]], A)
 card = req("GET", f"/api/users/{ids['D']}/card", token=S)
-check("any member can view a profile card", card[0] == 200 and set(card[1]) == {"id", "displayName", "photoDocumentId", "rank", "rankIconUrl", "unit", "unitIconUrl", "positions", "awards"}, card)
+check("any member can view a profile card", card[0] == 200 and set(card[1]) == {"id", "displayName", "photoDocumentId", "positionIconUrl", "rank", "rankIconUrl", "unit", "unitIconUrl", "positions", "awards"}, card)
 check("profile card has no private details", "email" not in card[1] and "phone" not in card[1])
 eagle = next(a["id"] for a in lk["awards"] if a["title"] == "Eagle Scout")
 check("non-UM can't give awards", req("POST", f"/api/users/{ids['D']}/awards", {"awardId": eagle}, S)[0] == 403)
@@ -205,6 +207,28 @@ check("icons must be images", req("PUT", f"/api/lookups/positions/{sm_pos['id']}
 for kind, item in [("positions", sm_pos["id"]), ("ranks", tender["id"]), ("awards", eagle)]:
     s, b = req("PUT", f"/api/lookups/{kind}/{item}/icon", token=A, files=icon_file)
     check(f"UM sets a {kind[:-1]} icon, served publicly", s == 200 and req("GET", b["iconUrl"], raw=True) == (200, png_icon), b)
+# Position order (highest first) and the position icon in place of a missing photo
+pl = req("GET", "/api/lookups")[1]["positions"]
+check("positions come in their order, unit leaders first", pl[0]["title"] == "Scoutmaster" and [p["ordinal"] for p in pl] == sorted(p["ordinal"] for p in pl), [p["title"] for p in pl[:4]])
+order = [p["id"] for p in pl]
+check("only User Managers reorder positions", req("PUT", "/api/lookups/positions/order", order[::-1], G)[0] == 403)
+check("a reorder must list every position once", req("PUT", "/api/lookups/positions/order", order[1:], A)[0] == 400
+      and req("PUT", "/api/lookups/positions/order", order[:-1] + [order[0]], A)[0] == 400)
+check("User Managers reorder positions", req("PUT", "/api/lookups/positions/order", order[::-1], A)[0] == 204
+      and [p["id"] for p in req("GET", "/api/lookups")[1]["positions"]] == order[::-1])
+req("PUT", "/api/lookups/positions/order", order, A)
+sm_icon = next(p["iconUrl"] for p in req("GET", "/api/lookups")[1]["positions"] if p["id"] == sm_pos["id"])
+asm = next(p for p in pl if p["title"] == "Assistant Scoutmaster")
+req("PUT", f"/api/users/{ids['D']}/positions", [sm_pos["id"], asm["id"]], A)
+check("a member without a photo shows their highest position's icon", req("GET", f"/api/users/{ids['D']}/card", token=S)[1]["positionIconUrl"] == sm_icon
+      and me(D)["positionIconUrl"] == sm_icon and req("GET", f"/api/users/{ids['D']}", token=A)[1]["positionIconUrl"] == sm_icon)
+req("PUT", "/api/lookups/positions/order", [asm["id"]] + [i for i in order if i != asm["id"]], A)
+mu = req("GET", "/api/auth/my-units", token=A)[1]
+check("my units give the current unit with its icon colors", mu["current"]["slug"] and set(mu["current"]["look"]) == {"logoUrl", "headerBackground", "headerText"}
+      and mu["others"] == [], mu)
+check("...which follows the positions' order", req("GET", f"/api/users/{ids['D']}/card", token=S)[1]["positionIconUrl"] == asm["iconUrl"] != sm_icon)
+req("PUT", "/api/lookups/positions/order", order, A)
+req("PUT", f"/api/users/{ids['D']}/positions", [sm_pos["id"]], A)
 unit_id = req("POST", "/api/lookups/units", {"name": "Owl Patrol"}, A)[1]["id"]
 s, b = req("PUT", f"/api/lookups/units/{unit_id}/icon", token=A, files=icon_file)
 check("icons are kept in the storage location", sum(1 for f in site_files() if open(f, "rb").read() == png_icon) >= 3, site_files())
@@ -491,6 +515,9 @@ with urllib.request.urlopen(r) as resp:
     check("other types always download, even when inline is asked for", "attachment" in (resp.headers.get("Content-Disposition") or ""), resp.headers.get("Content-Disposition"))
 check("profile photo must be an image", req("POST", f"/api/users/{ids['G']}/photo", token=G, files={"file": ("me.pdf", b"%PDF-1.4", "application/pdf")})[0] == 400)
 check("profile photo image accepted", req("POST", f"/api/users/{ids['G']}/photo", token=G, files={"file": ("me.jpg", jpg, "image/jpeg")})[0] == 200)
+check("...with no position icon in its place", me(G)["photoDocumentId"] and me(G)["positionIconUrl"] is None)
+check("someone else can't remove a member's photo", req("DELETE", f"/api/users/{ids['G']}/photo", token=S)[0] == 403)
+check("a member removes their photo", req("DELETE", f"/api/users/{ids['G']}/photo", token=G)[0] == 204 and me(G)["photoDocumentId"] is None)
 req("POST", f"/api/posts/{pid}/rsvp", token=G)
 check("post read ack", req("GET", f"/api/posts/{pid}", token=G)[1]["read"] is True)
 
@@ -1056,6 +1083,37 @@ check("remove sample equipment", s == 200 and b == {"items": 12}, b)
 check("sample equipment gone", not any((g.get("assetTag") or "") == "T-01" for g in req("GET", "/api/equipment", token=A)[1]))
 check("sample content can be added again (skipping the real Court of Honor)", req("POST", "/api/system/sample-content", token=A)[1] == {"events": 2, "posts": 3}
       and req("POST", "/api/system/sample-equipment", token=A)[1]["items"] == 12)
+
+# Deleting your own account
+req("PUT", "/api/branding/features", {"messaging": True, "equipment": True, "healthUploads": True}, A)
+X = reg("del@x.org", "Leaving Leader", 4)
+xid = me(X)["id"]
+req("POST", f"/api/users/{xid}/approve", token=A)
+req("PUT", f"/api/users/{xid}/profile", {"displayName": "Leaving Leader", "phone": "555-0100", "address": "1 Main St", "timeZone": "America/Chicago",
+    "dateOfBirth": "1980-01-01", "gender": "Female", "scoutAccountId": "12345", "allergies": "peanuts"}, X)
+xphoto = req("POST", f"/api/users/{xid}/photo", token=X, files={"file": ("me.jpg", jpg, "image/jpeg")})[1]["photoDocumentId"]
+s, _ = req("POST", f"/api/users/{xid}/health-document", token=X, files={"file": ("h.pdf", pdf, "application/pdf"), "completedOn": "2026-01-15",
+    "typeId": str(HF["A/B/C"]), "storageAuthorized": "true"})
+xhealth = req("GET", f"/api/users/{xid}", token=A)[1].get("healthDocumentId") or req("GET", f"/api/users/{xid}", token=X)[1].get("healthDocumentId")
+req("PUT", f"/api/users/{xid}/positions", [sm_pos["id"]], A)
+req("POST", f"/api/users/{xid}/awards", {"awardId": eagle}, A)
+req("POST", f"/api/users/{ids['S']}/relationships", {"relatedUserId": xid, "type": 2}, A)
+check("deleting your account needs your identity confirmed", (lambda r: r[0] == 403 and r[1].get("reauthRequired"))(req("DELETE", "/api/users/me", token=X)))
+check("...not a stale or someone else's confirmation", req("DELETE", "/api/users/me", token=X, headers=confirm(G))[0] == 403)
+check("...and not while emulating", req("DELETE", "/api/users/me", token=E)[0] == 403)
+s, _ = req("DELETE", "/api/users/me", token=X, headers=confirm(X))
+check("a member deletes their account", s == 204, s)
+xu = req("GET", f"/api/users/{xid}", token=A)[1]
+check("...keeping only their email and display name", xu["email"] == "del@x.org" and xu["displayName"] == "Leaving Leader" and xu["isActive"] is False
+      and not any(xu.get(k) for k in ("phone", "address", "dateOfBirth", "gender", "scoutAccountId", "allergies", "timeZone", "photoDocumentId",
+                                       "healthDocumentId", "healthDocumentDate", "rank", "unit")), xu)
+check("...with no positions, awards, roles or family links", xu["positions"] == [] and xu["awards"] == [] and xu["roles"] == []
+      and xid not in [x["userId"] for x in req("GET", f"/api/users/{ids['S']}", token=A)[1]["emergencyContacts"]], xu)
+check("...their photo and health form are gone", req("GET", f"/api/documents/{xphoto}?inline=true", token=A)[0] == 404
+      and (xhealth is None or req("GET", f"/api/documents/{xhealth}", token=A, headers=confirm(A))[0] == 404) and s == 204)
+check("...they're signed out and can't sign in again", req("GET", "/api/auth/me", token=X)[0] == 401
+      and req("POST", "/api/auth/login", {"email": "del@x.org", "password": "Password1234"})[0] in (400, 401, 403))
+check("...and it's in the activity log", any(l["action"] == "AccountDeleted" and l["entityId"] == xid for l in req("GET", "/api/audit?take=50", token=A)[1]["rows"]))
 
 # Site reset
 check("non-SM can't reset", req("POST", "/api/system/reset", {"password": "Password1234", "removeMembers": False}, S)[0] == 403)

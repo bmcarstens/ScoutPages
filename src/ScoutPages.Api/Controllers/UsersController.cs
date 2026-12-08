@@ -58,13 +58,16 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
             {
                 u.Id, u.DisplayName, u.PhotoDocumentId, isScout = u.UserType == UserType.Scout, u.RankId,
                 rank = u.Rank!.Title, rankIcon = u.Rank!.IconVersion, u.UnitId, unit = u.Unit!.Name, unitIcon = u.Unit!.IconVersion,
-                positions = u.Positions.OrderBy(p => p.Position.Title).Select(p => new { p.PositionId, p.Position.Title, p.Position.IconVersion }).ToList(),
+                positions = u.Positions.OrderBy(p => p.Position.Ordinal).ThenBy(p => p.Position.Title).Select(p => new { p.PositionId, p.Position.Title, p.Position.IconVersion }).ToList(),
                 awards = u.Awards.OrderByDescending(a => a.DateEarned).Select(a => new { a.AwardId, a.Award.Title, a.DateEarned, a.Award.IconVersion }).ToList(),
             }).FirstOrDefaultAsync();
         if (card == null) return NotFound();
         return Ok(new
         {
             card.Id, card.DisplayName, card.PhotoDocumentId,
+            // No photo: the icon of their highest position (positions are in order, highest first).
+            positionIconUrl = card.PhotoDocumentId == null ? card.positions.Where(p => p.IconVersion != null)
+                .Select(p => ImageSniffer.IconUrl("positions", p.PositionId, p.IconVersion)).FirstOrDefault() : null,
             rank = card.isScout ? card.rank : null,
             rankIconUrl = card.isScout && card.RankId != null ? ImageSniffer.IconUrl("ranks", card.RankId.Value, card.rankIcon) : null,
             card.unit, unitIconUrl = card.UnitId != null ? ImageSniffer.IconUrl("units", card.UnitId.Value, card.unitIcon) : null,
@@ -92,6 +95,7 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
             : await db.HealthFormTypes.Where(h => h.Id == u.HealthFormTypeId).Select(h => new { h.Title, h.ShortTitle, h.Url }).FirstOrDefaultAsync();
         var rank = u.UserType != UserType.Scout ? null : await db.Ranks.Where(r => r.Id == u.RankId).Select(r => new { r.Id, r.Title, r.IconVersion }).FirstOrDefaultAsync();
         var userPositions = await db.UserPositions.AsNoTracking().Where(p => p.UserId == id)
+            .OrderBy(p => p.Position.Ordinal).ThenBy(p => p.Position.Title)
             .Select(p => new { p.Id, p.PositionId, p.Position.Title, p.Position.OrgType, p.Position.IconVersion }).ToListAsync();
         var userAwards = await db.UserAwards.AsNoTracking().Where(a => a.UserId == id).OrderByDescending(a => a.DateEarned)
             .Select(a => new { a.Id, a.AwardId, a.Award.Title, a.DateEarned, a.Notes, a.Award.IconVersion }).ToListAsync();
@@ -105,6 +109,8 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         return Ok(new
         {
             u.Id, u.Email, u.DisplayName, u.Phone, u.UserType, u.IsActive, u.PhotoDocumentId, u.Gender, u.TimeZone,
+            positionIconUrl = u.PhotoDocumentId == null ? userPositions.Where(p => p.IconVersion != null)
+                .Select(p => ImageSniffer.IconUrl("positions", p.PositionId, p.IconVersion)).FirstOrDefault() : null,
             isApproved = u.ApprovedAt != null, u.ApprovedAt,
             address = full || Me.IsLeader ? u.Address : null,
             dateOfBirth = full || Me.IsLeader || isHealthOfficer ? u.DateOfBirth : null,
@@ -377,6 +383,77 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         return NoContent();
     }
 
+    /// <summary>
+    /// Deletes your own account, after confirming who you are (the X-Reauth header from POST /api/auth/reauth; never
+    /// while emulating). The account is deactivated and every session signed out; only its email and display name are
+    /// kept, so the unit's records (RSVPs, messages, the audit log) still say who it was. Removed: every other profile
+    /// detail (phone, address, birth date, gender, member ID, allergies, swim test, rank, den or patrol, primary contact,
+    /// time zone, calendar feed, password, two-step verification), linked Google, Microsoft and Facebook sign-ins, positions,
+    /// awards, roles, and guardian and emergency-contact links. The profile photo and every health form are deleted from
+    /// storage. The last active System Manager can't delete their account.
+    /// </summary>
+    [HttpDelete("me")]
+    public async Task<IActionResult> DeleteMyAccount([FromServices] Reauth reauth)
+    {
+        if (Me.EmulatedBy != null) return Forbidden("Stop emulating before deleting an account.");
+        if (!reauth.Confirmed(Request))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Confirm your identity to delete your account.", reauthRequired = true });
+        var id = Me.Id;
+        var managers = await db.UserRoleAssignments
+            .Where(a => a.Role.Title == SystemRoles.SystemManager && a.User.IsActive && !a.User.IsDeleted)
+            .Select(a => a.UserId).Distinct().ToListAsync();
+        if (managers.Count == 1 && managers[0] == id)
+            return Problem400("You're the unit's only System Manager. Give someone else the System Manager role first, so the unit isn't left without one.");
+        var u = await db.Users.FirstAsync(x => x.Id == id);
+        var log = HttpContext.RequestServices.GetRequiredService<ILogger<UsersController>>();
+
+        // The photo and health forms: their files are deleted; the document rows are marked deleted with their names cleared.
+        var docs = await db.Documents.IgnoreQueryFilters(QueryFilters.AllButTenant)
+            .Where(d => d.UserId == id && ((d.DocumentType & DocumentType.Health) != 0 || d.Id == u.PhotoDocumentId || d.Title == "Profile photo"))
+            .ToListAsync();
+        var paths = docs.Select(d => d.StoragePath).Where(p => p != "").Distinct().ToList();
+        foreach (var d in docs)
+        {
+            d.FileName = "deleted"; d.Title = (d.DocumentType & DocumentType.Health) != 0 ? "Health form (deleted)" : "Profile photo (deleted)";
+            if (!d.IsDeleted) db.Documents.Remove(d); // marked deleted
+        }
+        u.PhotoDocumentId = null; u.HealthDocumentId = null;
+
+        // Everything else on the profile, except the email and display name.
+        u.Phone = null; u.PhoneNumber = null; u.Address = null; u.DateOfBirth = null; u.Gender = null; u.ScoutAccountId = null; u.TimeZone = null;
+        u.Allergies = null; u.SwimClassificationId = null; u.SwimClassificationDate = null;
+        u.HealthDocumentDate = null; u.HealthFormTypeId = null; u.HealthDocumentType = null;
+        u.RankId = null; u.UnitId = null; u.PrimaryContactUserId = null; u.CalendarToken = null; u.SocialProviderId = null;
+        u.PasswordHash = null; u.MfaMethod = null; u.TwoFactorEnabled = false;
+        u.IsActive = false;
+        u.SecurityStamp = Guid.NewGuid().ToString(); // signs out every session
+        await db.SaveChangesAsync();
+
+        // Sign-ins, two-step keys and recovery codes, positions, awards, roles and family links: deleted outright.
+        await db.UserLogins.Where(l => l.UserId == id).ExecuteDeleteAsync();
+        await db.UserTokens.Where(t => t.UserId == id).ExecuteDeleteAsync();
+        await db.UserClaims.Where(c => c.UserId == id).ExecuteDeleteAsync();
+        await db.UserPositions.IgnoreQueryFilters(QueryFilters.AllButTenant).Where(p => p.UserId == id).ExecuteDeleteAsync();
+        await db.UserAwards.IgnoreQueryFilters(QueryFilters.AllButTenant).Where(a => a.UserId == id).ExecuteDeleteAsync();
+        await db.UserRoleAssignments.IgnoreQueryFilters(QueryFilters.AllButTenant).Where(r => r.UserId == id).ExecuteDeleteAsync();
+        await db.UserRelationships.IgnoreQueryFilters(QueryFilters.AllButTenant).Where(r => r.UserId == id || r.RelatedUserId == id).ExecuteDeleteAsync();
+
+        // The stored files, unless another document still points at the same file.
+        var shared = await db.Documents.Where(d => paths.Contains(d.StoragePath)).Select(d => d.StoragePath).ToListAsync();
+        var deleted = 0;
+        foreach (var path in paths.Except(shared))
+        {
+            try { await storage.DeleteAsync(path); deleted++; }
+            catch (Exception ex) { log.LogWarning(ex, "Couldn't delete file {Path} of a deleted account", path); continue; }
+            // The file is gone: its documents no longer point at it.
+            foreach (var d in docs.Where(d => d.StoragePath == path)) d.StoragePath = "";
+        }
+        await db.SaveChangesAsync();
+        await audit.LogAsync("AccountDeleted", "User", id, $"by the member; documents={docs.Count} files deleted={deleted}");
+        await RefreshChannels(id);
+        return NoContent();
+    }
+
     /// <summary>Only a System Manager can deactivate or remove a System Manager, and the last active one can't be.</summary>
     private async Task<IActionResult?> SystemManagerGuardAsync(int userId)
     {
@@ -626,6 +703,24 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         u.PhotoDocumentId = doc.Id;
         await db.SaveChangesAsync();
         return Ok(new { photoDocumentId = doc.Id });
+    }
+
+    /// <summary>
+    /// Removes the profile photo (the member, their guardian, or a User Manager): the member shows their highest position's
+    /// icon, or their initials, instead. The photo's document is flagged deleted, like any removed document.
+    /// </summary>
+    [HttpDelete("{id:int}/photo")]
+    public async Task<IActionResult> RemovePhoto(int id)
+    {
+        if (!await access.CanActForUserAsync(id)) return Forbidden();
+        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id);
+        if (u == null) return NotFound();
+        if (u.PhotoDocumentId is not int docId) return NoContent();
+        u.PhotoDocumentId = null;
+        if (await db.Documents.FindAsync(docId) is { } doc) db.Documents.Remove(doc);
+        await db.SaveChangesAsync();
+        await audit.LogAsync("PhotoRemoved", "User", id);
+        return NoContent();
     }
 
     // ───────────── Health document (HIPAA) ─────────────

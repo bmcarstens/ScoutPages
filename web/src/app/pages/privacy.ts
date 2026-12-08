@@ -13,7 +13,7 @@ import { CONTACT_EMAIL } from '../core/site-info';
   template: `
   <article class="card policy">
     <h1 style="margin-top:0">Privacy Policy</h1>
-    <p class="muted small">Effective December 4, 2026</p>
+    <p class="muted small">Effective December 7, 2026</p>
     <p>This policy explains what information the ScoutPages platform collects through this website, why, and how it is protected. Youth members, their
       families and volunteers trust us with their information, and we treat it with care and respect.</p>
 
@@ -74,22 +74,30 @@ import { CONTACT_EMAIL } from '../core/site-info';
     <h2>Your controls and choices</h2>
     <p>You can view and update your profile at any time. A parent or guardian can view and update their youth member's profile. You may choose not to
       provide some information, but some of it (such as emergency contacts or health forms for an outing) may be needed to take part in certain
-      activities. Some messages, such as RSVP confirmations or messages about health and safety, are part of membership. To deactivate an account or
-      remove information, ask the unit's leaders.</p>
+      activities. Some messages, such as RSVP confirmations or messages about health and safety, are part of membership. You can remove your
+      profile photo at any time.</p>
+    <p><strong>Deleting your account.</strong> You can delete your own account at any time from your profile (Security tab), after confirming
+      it's you by signing in again. Your account is then deactivated and signed out everywhere, and we remove your other profile details (such as
+      phone, address, birth date, gender, member ID, allergies and swim test), your password, two-step verification and linked sign-ins, your
+      positions, awards and roles, and your guardian and emergency contact links. Your profile photo and every health form are deleted from
+      storage. We keep only your email address and display name, so the unit's past records, such as event sign-ups, messages and the activity
+      log, still show who they were from. Messages and posts you wrote stay under your name; to have those removed, or to deactivate or remove
+      information from someone else's account, ask the unit's leaders.</p>
 
     <h2>Children's privacy</h2>
     <p>Protecting youth, including their privacy online, is central to this platform. Youth members under 13 should be registered by, and linked to, a
       parent or legal guardian. Consistent with the U.S. Children's Online Privacy Protection Act (COPPA), a parent or guardian may review their
       child's information, correct it, have it removed, and stop its further collection or use, by updating the child's profile or asking the unit's
-      leaders. A unit can turn messaging off for youth members (packs start with it off). If we learn that we collected information from a child under
+      leaders, who can deactivate the child's account and remove its information. A unit can turn messaging off for youth members (packs start with it off). If we learn that we collected information from a child under
       13 without a parent's involvement, we will remove it or promptly ask for the parent's consent.</p>
 
     <h2>Data security, integrity and retention</h2>
     <p>We use technical and administrative safeguards to protect your information: sign-in for anything that isn't public, role-based access, hashed
       passwords, encrypted storage of documents (including health forms) when the site is set up for it, and audit records of sensitive actions.
       No security is perfect, so please keep your password private and sign out on shared devices. We keep information only as long as the unit needs
-      it for the purposes above, or longer when the law or safety requires it. A removed account is deactivated and taken out of use, but some
-      records, such as audit logs, are kept.</p>
+      it for the purposes above, or longer when the law or safety requires it. A deleted account keeps only its email address and display name,
+      as described above; a removed account is deactivated and taken out of use. Some records, such as audit logs and past event sign-ups, are
+      kept.</p>
 
     <h2>Changes</h2>
     <p>We may update this policy as the site, practices or laws change. When a change is significant, we will post a notice on the site, and where
@@ -102,7 +110,7 @@ import { CONTACT_EMAIL } from '../core/site-info';
 
     <h2>Region-specific notice</h2>
     <p>California residents: we do not sell or share personal information for direct marketing. You may ask what personal information we have about
-      you, and ask for it to be deleted, by contacting your unit's leaders. Minors may ask for content they have posted publicly to be removed. This
+      you, and ask for it to be deleted, by contacting your unit's leaders; you can also delete your own account from your profile. Minors may ask for content they have posted publicly to be removed. This
       site is meant for units in the United States.</p>
 
     <p style="margin-top:1.5rem"><a routerLink="/">← Home</a></p>

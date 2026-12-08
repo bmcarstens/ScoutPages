@@ -24,4 +24,16 @@ public static class ImageSniffer
 
     /// <summary>Public, cacheable URL of a rank/award/position icon, or null when there is none.</summary>
     public static string? IconUrl(string kind, int id, string? version) => version == null ? null : $"/api/lookups/{kind}/{id}/icon?v={version}";
+
+    /// <summary>
+    /// A member's picture when they have no photo: the icon of their highest position (lowest ordinal) that has one.
+    /// </summary>
+    public static async Task<string?> PositionPictureAsync(ScoutPages.Infrastructure.Data.AppDbContext db, int userId)
+    {
+        var top = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstOrDefaultAsync(
+            db.UserPositions.Where(p => p.UserId == userId && p.Position.IconVersion != null)
+                .OrderBy(p => p.Position.Ordinal).ThenBy(p => p.Position.Title)
+                .Select(p => new { p.PositionId, p.Position.IconVersion }));
+        return top == null ? null : IconUrl("positions", top.PositionId, top.IconVersion);
+    }
 }

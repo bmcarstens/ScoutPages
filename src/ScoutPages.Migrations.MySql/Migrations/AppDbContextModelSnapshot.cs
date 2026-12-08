@@ -1685,6 +1685,9 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("tinyint(1)");
 
+                    b.Property<int>("Ordinal")
+                        .HasColumnType("int");
+
                     b.Property<int>("OrgType")
                         .HasColumnType("int");
 

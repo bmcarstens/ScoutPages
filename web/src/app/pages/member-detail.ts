@@ -13,16 +13,19 @@ import { IconSelect, iconOptions } from '../shared/icon-select';
 import { MfaSettings } from '../shared/mfa-settings';
 import { EmailPreferences } from '../shared/email-preferences';
 import { Roles, UserType, entries, genderOptions, needsGender, relationshipLabels, userTypeLabels, userTypeOptions } from '../core/enums';
+import { ProviderLogo } from '../shared/provider-logo';
+import { DeleteAccount } from '../shared/delete-account';
 
 @Component({
-  imports: [FormsModule, DatePipe, RouterLink, IconSelect, MfaSettings, EmailPreferences],
+  imports: [ProviderLogo, DeleteAccount, FormsModule, DatePipe, RouterLink, IconSelect, MfaSettings, EmailPreferences],
   template: `
   @if (err()) { <div class="error">{{ err() }}</div> }
   @if (msg()) { <div class="ok">{{ msg() }}</div> }
   @if (u(); as u) {
     <div class="between">
       <div style="display:flex;gap:1rem;align-items:center">
-        @if (photo()) { <img [src]="photo()" class="avatar" style="width:64px;height:64px"> }
+        @if (photo()) { <img [src]="photo()" class="avatar" style="width:64px;height:64px" alt=""> }
+        @else if (u.positionIconUrl) { <img [src]="u.positionIconUrl" class="avatar position-avatar" style="width:64px;height:64px" alt="" title="No photo: their highest position's icon"> }
         <div><h1 class="title-row" style="margin:0">{{ u.displayName }} @if (!u.isActive) { <span class="badges"><span class="badge red">Inactive</span></span> }</h1><div class="muted">{{ types[u.userType] }}
           @if (u.rank) { · @if (u.rankIconUrl) { <img class="patch" [src]="u.rankIconUrl" alt=""> }{{ u.rank }} }
           @if (u.unit) { · @if (u.unitIconUrl) { <img class="patch" [src]="u.unitIconUrl" alt=""> }{{ u.unit }} }
@@ -38,7 +41,10 @@ import { Roles, UserType, entries, genderOptions, needsGender, relationshipLabel
         </div>
       </div>
       @if (canEmulate()) { <button class="small secondary" (click)="emulate()">Emulate</button> }
-      @if (u.canEdit) { <label class="btn secondary small">Change photo<input type="file" accept=".jpg,.jpeg,.png,.gif,.webp" hidden (change)="uploadPhoto($any($event.target).files[0])"></label> }
+      @if (u.canEdit) {
+        <label class="btn secondary small">{{ u.photoDocumentId ? 'Change photo' : 'Add photo' }}<input type="file" accept=".jpg,.jpeg,.png,.gif,.webp" hidden (change)="uploadPhoto($any($event.target).files[0]); $any($event.target).value = ''"></label>
+        @if (u.photoDocumentId) { <button class="small secondary" (click)="removePhoto()">Remove photo</button> }
+      }
     </div>
 
     <div class="tabs" role="tablist" style="margin-top:1rem">
@@ -144,7 +150,7 @@ import { Roles, UserType, entries, genderOptions, needsGender, relationshipLabel
               <div class="between admin-row"><span>Email and password</span>
                 <span class="badge" [class.green]="auth.me()?.hasPassword">{{ auth.me()?.hasPassword ? 'Set' : 'Not set' }}</span></div>
               @for (pr of signInProviders(); track pr) {
-                <div class="between admin-row"><span>{{ pr }}</span>
+                <div class="between admin-row"><span class="title-row"><app-provider-logo [provider]="pr" />{{ pr }}</span>
                   @if (isLinked(pr)) {
                     <span class="actions"><span class="badge green">Linked</span>
                       <button class="small secondary" [disabled]="!!auth.me()?.emulatedBy" (click)="unlink(pr)">Unlink</button></span>
@@ -157,6 +163,7 @@ import { Roles, UserType, entries, genderOptions, needsGender, relationshipLabel
             </div>
           }
           @if (isSelf()) { <app-mfa-settings /> }
+          @if (isSelf()) { <app-delete-account /> }
           @if (isUm() && !isSelf() && u.mfaEnabled) {
             <div class="card">
               <h2 style="margin-top:0">Two-step verification</h2>
@@ -437,6 +444,8 @@ export class MemberDetailPage {
       if (!this.tabs().some(t => t.key === this.tab())) this.tab.set('profile');
       this.roleIds = u.roles.map((r: any) => r.roleId);
       this.positionIds = u.positions.map((p: any) => p.positionId);
+      const old = this.photo();
+      if (old) { URL.revokeObjectURL(old); this.photo.set(null); }
       if (u.photoDocumentId) this.api.imageUrl(u.photoDocumentId).then(x => this.photo.set(x)).catch(() => {});
     } catch (e) { this.err.set(errorText(e)); }
   }
@@ -488,6 +497,10 @@ export class MemberDetailPage {
   }
   removeRel(id: number) { this.run(() => this.api.delete(`/api/users/${this.u().id}/relationships/${id}`), 'Removed.'); }
   uploadPhoto(f?: File) { if (f) this.run(() => this.api.upload(`/api/users/${this.u().id}/photo`, f), 'Photo updated.'); }
+  removePhoto() {
+    if (!confirm(this.isSelf() ? 'Remove your photo?' : `Remove ${this.u().displayName}'s photo?`)) return;
+    this.run(() => this.api.delete(`/api/users/${this.u().id}/photo`), 'Photo removed.');
+  }
   /** Providers to show: the ones turned on, plus any linked earlier (so they can be unlinked). */
   signInProviders = () => [...new Set([...this.providers(), ...(this.auth.me()?.logins ?? [])])];
   isLinked = (provider: string) => (this.auth.me()?.logins ?? []).includes(provider);

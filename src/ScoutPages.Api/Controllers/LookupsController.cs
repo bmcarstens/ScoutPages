@@ -27,8 +27,9 @@ public class LookupsController(AppDbContext db, Audit audit, SiteAssets assets, 
             swimClassifications = await db.SwimClassifications.AsNoTracking().OrderBy(r => r.Ordinal).Select(r => new { r.Id, r.Title, r.Ordinal }).ToListAsync(),
             units = (await db.Units.AsNoTracking().Where(u => u.OrgType == org).OrderBy(u => u.Name).Select(u => new { u.Id, u.Name, u.OrgType, u.IconVersion }).ToListAsync())
                 .Select(u => new { u.Id, u.Name, u.OrgType, iconUrl = ImageSniffer.IconUrl("units", u.Id, u.IconVersion) }),
-            positions = (await db.Positions.AsNoTracking().Where(p => p.OrgType == org).OrderBy(p => p.Title).Select(p => new { p.Id, p.Title, p.OrgType, p.UserType, p.IconVersion }).ToListAsync())
-                .Select(p => new { p.Id, p.Title, p.OrgType, p.UserType, iconUrl = ImageSniffer.IconUrl("positions", p.Id, p.IconVersion) }),
+            positions = (await db.Positions.AsNoTracking().Where(p => p.OrgType == org).OrderBy(p => p.Ordinal).ThenBy(p => p.Title)
+                    .Select(p => new { p.Id, p.Title, p.OrgType, p.UserType, p.Ordinal, p.IconVersion }).ToListAsync())
+                .Select(p => new { p.Id, p.Title, p.OrgType, p.UserType, p.Ordinal, iconUrl = ImageSniffer.IconUrl("positions", p.Id, p.IconVersion) }),
             eventPositions = (await db.EventPositionTypes.AsNoTracking().Where(p => p.OrgType == null || p.OrgType == org).OrderBy(p => p.Title)
                     .Select(p => new { p.Id, p.Title, p.Builtin }).ToListAsync())
                 .Select(p => new { p.Id, p.Title, p.Builtin, canRemove = p.Builtin == null }),
@@ -107,10 +108,28 @@ public class LookupsController(AppDbContext db, Audit audit, SiteAssets assets, 
     public async Task<IActionResult> AddPosition([FromBody] PositionRequest req)
     {
         if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
-        var p = new Position { Title = req.Title.Trim(), OrgType = UnitType, UserType = req.UserType };
+        var next = (await db.Positions.Where(x => x.OrgType == UnitType).MaxAsync(x => (int?)x.Ordinal) ?? -1) + 1;
+        var p = new Position { Title = req.Title.Trim(), OrgType = UnitType, UserType = req.UserType, Ordinal = next };
         db.Positions.Add(p);
         await db.SaveChangesAsync();
         return Ok(new { p.Id });
+    }
+
+    /// <summary>
+    /// User Manager: puts the unit's positions in this order (highest first; dragged on the Admin page's Positions tab).
+    /// Every position must be listed once. A member without a photo shows the icon of their highest position.
+    /// </summary>
+    [Authorize, HttpPut("positions/order")]
+    public async Task<IActionResult> OrderPositions([FromBody] int[] ids)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var positions = await db.Positions.Where(p => p.OrgType == UnitType).ToListAsync();
+        if (ids.Length != positions.Count || ids.Distinct().Count() != ids.Length || !positions.All(p => ids.Contains(p.Id)))
+            return Problem400("List every position once. Reload the page and try again.");
+        for (var i = 0; i < ids.Length; i++) positions.First(p => p.Id == ids[i]).Ordinal = i;
+        await db.SaveChangesAsync();
+        await audit.LogAsync("PositionsReordered", detail: string.Join(",", ids));
+        return NoContent();
     }
 
     /// <summary>User Manager: removes a unit position.</summary>
