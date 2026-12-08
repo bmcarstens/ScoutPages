@@ -55,7 +55,7 @@ public partial class OrgDirectory(IServiceScopeFactory scopes)
     {
         "api", "hubs", "swagger", "openapi", "healthz", "assets", "media", "units", "manage-units", "login", "register", "auth", "events", "posts",
         "channels", "documents", "lists", "equipment", "members", "people", "profile", "admin", "system", "invite", "www", "app",
-        "signin-microsoft", "signin-google", "signin-facebook", "favicon.ico", "favicon.svg", "index.html", "static", "pages", "privacy", "terms", "license", "forgot-password", "reset-password",
+        "signin-microsoft", "signin-google", "signin-apple", "signin-facebook", "favicon.ico", "favicon.svg", "favicon.png", "apple-touch-icon.png", "index.html", "static", "pages", "privacy", "terms", "license", "forgot-password", "reset-password",
     };
 
     /// <summary>Why a slug can't be used, or null when it can.</summary>

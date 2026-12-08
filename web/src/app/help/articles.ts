@@ -106,7 +106,7 @@ Open **[Profile](/profile)** from the menu under your name. It has tabs:
   (or your initials if you have none).
 - **Health & safety**: your health form, swim classification and **allergies**. Allergies are shown to
   leaders${isYouth(r) ? ' and your parents and guardians' : ''} and on event rosters so they can plan meals and activities.
-- **Security**: connect a Google, Microsoft or Facebook account, turn on two-step verification for extra security, or
+- **Security**: connect a Google, Microsoft, Apple or Facebook account, turn on two-step verification for extra security, or
   [delete your account](/help/delete-account).
 
 Other members only see your **profile card**: your name, photo, rank and positions. Contact details stay with leaders.`,
@@ -146,7 +146,7 @@ note and choose **Send invitation**.
     summary: 'Move between units where you have an account.',
     feature: 'otherUnits',
     body: () => `
-If you belong to more than one unit and sign in to each with the same Google, Microsoft or Facebook account, your units
+If you belong to more than one unit and sign in to each with the same Google, Microsoft, Apple or Facebook account, your units
 are listed under **Switch unit** in the menu under your name, each with its logo. The unit you're in is marked with ✓.
 Choose another to switch to it; you're signed in there straight away.
 
@@ -160,7 +160,7 @@ You can delete your own account at any time. Open **[Profile](/profile?tab=secur
 then **Delete my account**.
 
 1. Read what will be removed, and tick the box to confirm you mean it.
-2. **Confirm it's you** by signing in again: your password (and two-step code if it's on), or the Google, Microsoft or
+2. **Confirm it's you** by signing in again: your password (and two-step code if it's on), or the Google, Microsoft, Apple or
    Facebook account you sign in with.
 3. Choose **Delete my account**. You're signed out straight away, on every device.
 
@@ -218,8 +218,10 @@ until the event's RSVP date, unless the organizers lock RSVPs.`,
     slug: 'calendar-feed', topic: 'Events', title: 'Adding events to your calendar',
     summary: 'Subscribe to the unit calendar in Google, Outlook or Apple Calendar.',
     body: r => `
-On **[Events](/events)**, choose **Add to my calendar**. Use the Google Calendar or Outlook buttons, or copy the address
-into any calendar app that can subscribe to an internet calendar.
+On **[Events](/events)**, choose **Add to my calendar**. Use the Apple Calendar, Google Calendar or Outlook buttons, or
+copy the address into any calendar app that can subscribe to an internet calendar. On an iPhone, iPad or Mac, **Apple
+Calendar** opens Calendar to subscribe; put it in your iCloud account there and it shows on all your Apple devices.
+Each time you subscribe, it's added as a calendar of its own.
 
 The feed lists the events for you${r.guardian ? ` and your ${r.words.youths}` : ''} and updates on its own. Each event's title starts
 with your RSVP, like **[Yes]** or **[No response]**, and its details list ${r.guardian ? `your own and each ${r.words.youth}'s response` : 'your response'}.
@@ -499,7 +501,7 @@ You see every event, including ones not yet published, whether or not you're att
 The Health Officer assigned to a particular event can open the forms of its attendees until 7 days after it ends.
 
 Before a health form opens, you confirm it's you by entering your password again (or signing in again with Google,
-Microsoft or Facebook). That lasts 10 minutes. When you're done, delete every downloaded copy and shred printed copies,
+Microsoft, Apple or Facebook). That lasts 10 minutes. When you're done, delete every downloaded copy and shred printed copies,
 or give them to a leader who can destroy them.`,
   },
 
@@ -579,7 +581,7 @@ As Youth Protection Officer you can review:
 The **[Admin](/admin)** page (in the menu under your name) has a tab for each part of running the site:
 
 - **[Unit](/admin/unit)**: the unit's name, address and type, whether members can sign in with an **email and password** as
-  well as Google, Microsoft or Facebook, and turning **Messaging**, **Equipment** and **health form uploads** on or off.
+  well as Google, Microsoft, Apple or Facebook, and turning **Messaging**, **Equipment** and **health form uploads** on or off.
 - **[Appearance](/admin/appearance)**: the site title, logo and colors.
 - **[Email](/admin/email)**: the **welcome emails** new members get (one for each member type; until you change one, a
   default written for your unit type is sent), which **automatic emails** go out, how often **reminders** are sent, and a test email.

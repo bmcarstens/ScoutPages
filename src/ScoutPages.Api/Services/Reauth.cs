@@ -5,7 +5,7 @@ namespace ScoutPages.Api.Services;
 
 /// <summary>
 /// Confirming who you are again before opening health forms. After the member signs in again (password, plus their
-/// two-step code if it's on, or their linked Google, Microsoft or Facebook account), they get a short-lived ticket. The
+/// two-step code if it's on, or their linked Google, Microsoft, Apple or Facebook account), they get a short-lived ticket. The
 /// web app sends it in the X-Reauth header with health form downloads; without a current one they're refused.
 /// </summary>
 public class Reauth(IDataProtectionProvider dp, CurrentUser cu, TenantContext tenant)

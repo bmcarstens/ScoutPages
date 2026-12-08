@@ -52,7 +52,7 @@ public class AuthController(
 
     // ───────────── Social login ─────────────
     /// <summary>
-    /// Starts a social sign-in (Microsoft, Google or Facebook) for the current unit (?org=slug in multi-unit
+    /// Starts a social sign-in (Microsoft, Google, Apple or Facebook) for the current unit (?org=slug in multi-unit
     /// deployments). Browser redirect, not for API clients.
     /// </summary>
     /// <param name="link">A ticket from POST /api/auth/link-ticket: add this login to that account instead of signing in.</param>
@@ -76,14 +76,15 @@ public class AuthController(
             if (parts.Length != 3 || parts[1] != org.Id.ToString()) return Redirect(UnitPath(org, "/"));
             props.Items["reauth"] = parts[0];
             props.Items["return"] = parts[2];
-            // Ask the provider to sign in again rather than reuse its session where it supports that.
-            props.Parameters["prompt"] = "login";
+            // Ask the provider to sign in again rather than reuse its session where it supports that (Apple doesn't take
+            // prompt, and always asks).
+            if (provider != "Apple") props.Parameters["prompt"] = "login";
         }
         return Challenge(props, provider);
     }
 
     /// <summary>
-    /// Signed in: a short-lived ticket to link a Google, Microsoft or Facebook login to your account. The web app then
+    /// Signed in: a short-lived ticket to link a Google, Microsoft, Apple or Facebook login to your account. The web app then
     /// opens GET /api/auth/external/{provider}?link={ticket}. Not while emulating someone.
     /// </summary>
     [Authorize, HttpPost("link-ticket")]
@@ -223,7 +224,7 @@ public class AuthController(
         var u = await users.FindByIdAsync(Me.Id.ToString());
         if (u == null) return NotFound();
         if (!await localLogin.AllowedAsync() || !await users.HasPasswordAsync(u))
-            return Problem400("Confirm with the Google, Microsoft or Facebook account you sign in with.");
+            return Problem400("Confirm with the Google, Microsoft, Apple or Facebook account you sign in with.");
         // Bad answers are 400s, not 401s: a 401 would sign the member out of the web app.
         var check = await signIn.CheckPasswordSignInAsync(u, req.Password ?? "", lockoutOnFailure: true);
         if (check.IsLockedOut) return Problem400("Account temporarily locked. Try again later.");
@@ -430,7 +431,7 @@ public class AuthController(
             if (ticket == null) return Problem400("Registration link expired. Please sign in again.");
             if (ticket.OrgId != Tenant.Require.Id) return Problem400("This sign-up link is for another unit.");
         }
-        else if (!await localLogin.AllowedAsync()) return Problem400("This unit uses social sign-in: register with Google, Microsoft or Facebook.");
+        else if (!await localLogin.AllowedAsync()) return Problem400("This unit uses social sign-in: register with Google, Microsoft, Apple or Facebook.");
         else if (string.IsNullOrWhiteSpace(req.Password)) return Problem400("Password is required.");
 
         var email = (ticket?.Email ?? req.Email)?.Trim();
@@ -454,7 +455,7 @@ public class AuthController(
         // An emergency contact's invitation: their contact-only account becomes theirs.
         if (invite?.ClaimUserId is int claimId)
             claim = await db.Users.FirstOrDefaultAsync(u => u.Id == claimId && u.IsContactOnly);
-        // An emergency contact signing up with Google, Microsoft or Facebook with the address they were listed with (the
+        // An emergency contact signing up with Google, Microsoft, Apple or Facebook with the address they were listed with (the
         // provider proves it): they claim the account made for them, keeping their emergency contact links, as the
         // invitation would (and it's used up, approving them if it would have).
         if (claim == null && invite == null && ticket?.Email != null && email != null
@@ -716,7 +717,7 @@ public class AuthController(
     // ───────────── Your other units ─────────────
 
     /// <summary>
-    /// The other units where you have an account signed in with the same social login (the same Google, Microsoft or
+    /// The other units where you have an account signed in with the same social login (the same Google, Microsoft, Apple or
     /// Facebook account), for switching between them from the user menu. Active accounts only.
     /// </summary>
     [Authorize, HttpGet("my-units")]

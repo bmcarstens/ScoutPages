@@ -41,7 +41,7 @@ export class Auth {
   private units = inject(UnitService);
   readonly token = signal<string | null>(localStorage.getItem(KEY));
   readonly me = signal<Me | null>(null);
-  /** Your accounts in other units (same Google, Microsoft or Facebook sign-in), for the user menu. */
+  /** Your accounts in other units (same Google, Microsoft, Apple or Facebook sign-in), for the user menu. */
   readonly otherUnits = signal<OtherUnit[]>([]);
   /** This account's unit, as my-units gives it (with its icon), for the Switch unit menu. */
   readonly currentUnit = signal<CurrentUnit | null>(null);

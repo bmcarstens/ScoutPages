@@ -33,14 +33,14 @@ import { CONTACT_EMAIL } from '../core/site-info';
         attendance and check-ins, and equipment checked out.</li>
       <li><strong>Messages and content</strong> you send in message channels or on events, and documents and photos you upload.</li>
       <li><strong>Sign-in information</strong>: your password (stored only in a protected, hashed form), or the account identifier, name, email and
-        picture from Google, Microsoft or Facebook if you sign in with them.</li>
+        picture from Google, Microsoft, Apple or Facebook if you sign in with them.</li>
       <li><strong>Technical information</strong>: the date, time and internet (IP) address of important actions, kept in the unit's audit log.</li>
     </ul>
 
     <h2>How we collect information</h2>
     <p>We collect information when you or your parent or guardian register, update a profile, RSVP, answer questions, upload documents, send messages
       or otherwise use the site, and when unit leaders who manage membership enter it for you. We do not use advertising or analytics cookies or
-      tracking technologies, and we do not follow you across other websites. Signing in with Google, Microsoft or Facebook uses a short-lived
+      tracking technologies, and we do not follow you across other websites. Signing in with Google, Microsoft, Apple or Facebook uses a short-lived
       cookie only to complete the sign-in, and your sign-in is kept in your browser until you sign out. We do not respond to "Do Not Track" signals
       because we do not track.</p>
 

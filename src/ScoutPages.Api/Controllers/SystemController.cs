@@ -194,7 +194,7 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         if (!IsSm) return Forbidden();
         if (!req.LocalLogin && Me.EmulatedBy == null && !(await localLogin.StateAsync()).NoSocial
             && !await db.UserLogins.AnyAsync(l => l.UserId == Me.Id))
-            return Problem400("Link a Google, Microsoft or Facebook sign-in to your own account first (Profile > Sign-in methods), or you'd be locked out.");
+            return Problem400("Link a Google, Microsoft, Apple or Facebook sign-in to your own account first (Profile > Sign-in methods), or you'd be locked out.");
         await BrandingStore.SetAsync(db, LocalLogin.Key, req.LocalLogin ? "true" : "false");
         await db.SaveChangesAsync();
         await audit.LogAsync("LocalLoginChanged", detail: req.LocalLogin ? "on" : "off");

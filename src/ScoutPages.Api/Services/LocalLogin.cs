@@ -14,7 +14,7 @@ public class LocalLogin(AppSettings settings, AppDbContext db, IAuthenticationSc
 {
     /// <summary>SiteSettings key: "true" when the unit allows email + password sign-in.</summary>
     public const string Key = "Auth.LocalLogin";
-    public static readonly string[] SocialProviders = ["Microsoft", "Google", "Facebook"];
+    public static readonly string[] SocialProviders = ["Microsoft", "Google", "Apple", "Facebook"];
 
     /// <param name="Allowed">Whether email + password sign-in works in this unit now.</param>
     /// <param name="UnitSetting">The unit's own choice.</param>

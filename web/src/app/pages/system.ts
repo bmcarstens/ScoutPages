@@ -55,14 +55,14 @@ import { TimeZoneSelect } from '../shared/time-zone-select';
   <div class="card">
     <h2 style="margin-top:0">Sign-in</h2>
     <label class="check"><input type="checkbox" [(ngModel)]="localLoginChoice" [disabled]="!si.serverAllows">
-      Allow email + password sign-in (besides Google, Microsoft and Facebook)</label>
+      Allow email + password sign-in (besides Google, Microsoft, Apple and Facebook)</label>
     @if (!si.serverAllows) {
       <p class="small muted">Off for every unit on this server (AUTH_ALLOW_LOCAL_LOGIN=false).</p>
     } @else if (si.noSocial) {
-      <div class="warn small">No social sign-in (Google, Microsoft or Facebook) is set up on this server, so email + password stays on
+      <div class="warn small">No social sign-in (Google, Microsoft, Apple or Facebook) is set up on this server, so email + password stays on
         whatever is chosen here: it's the only way to sign in.</div>
     } @else {
-      <p class="small muted">Off by default. When it's off, members sign in with Google, Microsoft or Facebook, and new members register with one.
+      <p class="small muted">Off by default. When it's off, members sign in with Google, Microsoft, Apple or Facebook, and new members register with one.
         Members with a social login can switch between their units from their name's menu.</p>
     }
     @if (si.serverAllows && !si.noSocial && !localLoginChoice && si.passwordOnlyMembers) {

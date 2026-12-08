@@ -7,7 +7,7 @@ import { ProviderLogo } from './provider-logo';
 
 /**
  * Confirming who you are by signing in again: your password (and two-step code when it's on), or your linked Google,
- * Microsoft or Facebook account. A success is a short-lived ticket (kept by ReauthTicket, sent as the X-Reauth header)
+ * Microsoft, Apple or Facebook account. A success is a short-lived ticket (kept by ReauthTicket, sent as the X-Reauth header)
  * for health form downloads and deleting your account. A social confirmation leaves the page: `leaving` fires first, so
  * the host can remember what it was doing; the app finishes the confirmation when it comes back.
  */

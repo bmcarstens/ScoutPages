@@ -49,6 +49,10 @@ public static class EnvConfig
         ("AUTH_GOOGLE_CLIENT_SECRET", "Auth:GoogleClientSecret", "Google sign-in: the OAuth client secret."),
         ("AUTH_FACEBOOK_APP_ID", "Auth:FacebookAppId", "Facebook sign-in: the app id. Setting it turns Facebook sign-in on."),
         ("AUTH_FACEBOOK_APP_SECRET", "Auth:FacebookAppSecret", "Facebook sign-in: the app secret."),
+        ("AUTH_APPLE_CLIENT_ID", "Auth:AppleClientId", "Sign in with Apple: the Services ID. Setting it (with the team id, key id and key) turns Apple sign-in on."),
+        ("AUTH_APPLE_TEAM_ID", "Auth:AppleTeamId", "Sign in with Apple: your Apple Developer team id."),
+        ("AUTH_APPLE_KEY_ID", "Auth:AppleKeyId", "Sign in with Apple: the key id of the Sign in with Apple key."),
+        ("AUTH_APPLE_PRIVATE_KEY", "Auth:ApplePrivateKey", "Sign in with Apple: the key's .p8 file contents (on one line, \\n for line breaks)."),
     ];
 
     /// <summary>Variables Program.cs reads itself (hosting settings that aren't part of AppSettings).</summary>

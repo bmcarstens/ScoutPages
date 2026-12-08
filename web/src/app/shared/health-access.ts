@@ -12,7 +12,7 @@ const PENDING_KEY = 'sp.health.pending';
 
 /**
  * Opening health forms: every download first asks the member to confirm their identity (password and two-step code, or
- * their linked Google, Microsoft or Facebook account; good for 10 minutes) and to acknowledge that copies must be
+ * their linked Google, Microsoft, Apple or Facebook account; good for 10 minutes) and to acknowledge that copies must be
  * destroyed. The server refuses health form downloads without the confirmation (the X-Reauth header).
  */
 @Injectable({ providedIn: 'root' })

@@ -38,7 +38,7 @@ import { BrandingService } from '../core/branding';
     @if (err()) { <div class="error">{{ err() }}</div> }
     @if (!ticket() && !local()) {
       <!-- This unit has email + password sign-in off: sign up with a social account (the form follows from there). -->
-      <p>Sign up with your Google, Microsoft or Facebook account:</p>
+      <p>Sign up with your Google, Microsoft, Apple or Facebook account:</p>
       <div class="actions">
         @for (p of providers(); track p) { <a class="btn" [href]="units.externalLoginUrl(p)"><app-provider-logo [provider]="p" /> Sign up with {{ p }}</a> }
       </div>

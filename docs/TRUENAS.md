@@ -167,6 +167,14 @@ Database changes are applied automatically each time the app starts.
 - **Google, Microsoft and Facebook sign-in.** Create an app with the provider, then set the client ID and secret.
   Register this redirect address with the provider: `PUBLIC_URL` + `/signin-google`, `/signin-microsoft` or
   `/signin-facebook`. A unit with its own domain also needs its domain's `/signin-…` address registered.
+- **Sign in with Apple** (needs an Apple Developer account). In Certificates, Identifiers & Profiles: register an App ID
+  with Sign in with Apple, then a Services ID for the website (its identifier is `AUTH_APPLE_CLIENT_ID`), turn on Sign in
+  with Apple for it with your domain and the return URL `PUBLIC_URL` + `/signin-apple` (HTTPS only), and create a key
+  with Sign in with Apple. Set `AUTH_APPLE_TEAM_ID`, `AUTH_APPLE_KEY_ID`, and `AUTH_APPLE_PRIVATE_KEY` (the .p8 file's
+  contents on one line, with `
+` for its line breaks). Members can choose to hide their email: Apple then gives a
+  private relay address, which only gets your mail once your sending domain is registered under Sign in with Apple's
+  email sources.
 
 ---
 

@@ -18,7 +18,7 @@ interface MfaStatus { enabled: boolean; method: 'authenticator' | 'email' | null
     <div class="card">
       <h2 style="margin-top:0">Two-step verification</h2>
       <p class="small muted">When you sign in with your email and password, also ask for a code from your phone or email. Signing in with Google,
-        Microsoft or Facebook doesn't ask for it.</p>
+        Microsoft, Apple or Facebook doesn't ask for it.</p>
       @if (err()) { <div class="error small">{{ err() }}</div> }
       @if (ok()) { <div class="ok small">{{ ok() }}</div> }
 
@@ -77,7 +77,7 @@ interface MfaStatus { enabled: boolean; method: 'authenticator' | 'email' | null
         </div>
       } @else {
         <div class="between admin-row"><span>Off</span><span class="badge">Off</span></div>
-        @if (!s.hasPassword) { <p class="small muted">You sign in with Google, Microsoft or Facebook only, so there's nothing to protect yet.</p> }
+        @if (!s.hasPassword) { <p class="small muted">You sign in with Google, Microsoft, Apple or Facebook only, so there's nothing to protect yet.</p> }
         @if (s.canChange) {
           <div class="actions" style="margin-top:.6rem">
             <button class="small" (click)="startAuthenticator()">Use an authenticator app</button>

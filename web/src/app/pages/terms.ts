@@ -22,7 +22,7 @@ import { LICENSE_NAME } from './license';
     <p>This site runs on ScoutPages, software that units and groups use to manage their members, events and communications. Each unit's leaders
       run their unit's part of the site: they approve members, give out roles and decide what is shared.
       @if (units.multi) { This site hosts several units, and each unit's information is kept separate. }
-      These terms cover the site and its software only. Organizations a unit belongs to, and services you sign in with (Google, Microsoft or
+      These terms cover the site and its software only. Organizations a unit belongs to, and services you sign in with (Google, Microsoft, Apple or
       Facebook), have their own terms.</p>
 
     <h2>Your account</h2>

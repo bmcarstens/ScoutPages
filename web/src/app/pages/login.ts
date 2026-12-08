@@ -64,7 +64,7 @@ import { DELETED_KEY } from '../shared/delete-account';
         </form>
         <p class="small" style="margin-bottom:0"><a routerLink="/forgot-password">Forgot password?</a></p>
       </ng-template>
-      <!-- With Google, Microsoft or Facebook available, email and password is folded away (most members use those). -->
+      <!-- With Google, Microsoft, Apple or Facebook available, email and password is folded away (most members use those). -->
       @if (providers().external.length) {
         <details class="local-login" style="margin-top:.75rem">
           <summary class="small">Sign in with a username and password</summary>

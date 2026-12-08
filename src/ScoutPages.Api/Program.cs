@@ -125,6 +125,31 @@ if (!string.IsNullOrWhiteSpace(settings.Auth.FacebookAppId))
         o.AppSecret = settings.Auth.FacebookAppSecret;
         o.Fields.Add("picture");
     });
+if (!string.IsNullOrWhiteSpace(settings.Auth.AppleClientId))
+    auth.AddApple(o =>
+    {
+        o.SignInScheme = ExternalAuth.Scheme;
+        o.ClientId = settings.Auth.AppleClientId;
+        o.TeamId = settings.Auth.AppleTeamId;
+        o.KeyId = settings.Auth.AppleKeyId;
+        // Apple's client secret is a short-lived token signed with the .p8 key, made as needed. An environment variable
+        // holds the key on one line, so "\n" stands for its line breaks.
+        var key = settings.Auth.ApplePrivateKey.Replace("\\n", "\n").Trim();
+        o.GenerateClientSecret = true;
+        o.PrivateKey = (_, _) => Task.FromResult(key.AsMemory());
+        // Apple sends the member's name only the first time they sign in with this app, as first and last name: make
+        // the full name the other providers give, for registration.
+        o.Events.OnCreatingTicket = ctx =>
+        {
+            if (ctx.Identity is { } id && id.FindFirst(ClaimTypes.Name) == null)
+            {
+                var name = string.Join(' ', new[] { id.FindFirst(ClaimTypes.GivenName)?.Value, id.FindFirst(ClaimTypes.Surname)?.Value }
+                    .Where(s => !string.IsNullOrWhiteSpace(s)));
+                if (name.Length > 0) id.AddClaim(new Claim(ClaimTypes.Name, name));
+            }
+            return Task.CompletedTask;
+        };
+    });
 builder.Services.AddAuthorization();
 
 // ─── Storage ────────────────────────────────────────────────────────────────

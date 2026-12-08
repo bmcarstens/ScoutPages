@@ -625,7 +625,7 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
     /// while emulating). The account is deactivated and every session signed out; only its email and display name are
     /// kept, so the unit's records (RSVPs, messages, the audit log) still say who it was. Removed: every other profile
     /// detail (phone, address, birth date, gender, member ID, allergies, swim test, rank, den or patrol, primary contact,
-    /// time zone, calendar feed, password, two-step verification), linked Google, Microsoft and Facebook sign-ins, positions,
+    /// time zone, calendar feed, password, two-step verification), linked Google, Microsoft, Apple and Facebook sign-ins, positions,
     /// awards, roles, and guardian and emergency-contact links. The profile photo and every health form are deleted from
     /// storage. The last active System Manager can't delete their account.
     /// </summary>

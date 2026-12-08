@@ -53,7 +53,9 @@ interface Feed { userId: number | null; name: string; url: string }
       <button type="button" class="small" (click)="copy(f.url)">{{ copied() === f.url ? 'Copied' : 'Copy' }}</button>
     </div>
     <div class="actions" style="margin-top:.6rem;flex-wrap:wrap">
-      <a class="btn small" [href]="webcal(f.url)" (click)="restamp($event, webcal(stamped(f.url)))">Subscribe (Apple, Outlook desktop)</a>
+      <a class="btn small" [href]="webcal(f.url)" (click)="restamp($event, webcal(stamped(f.url)))"
+        title="On an iPhone, iPad or Mac: opens Calendar to subscribe, and the calendar goes in your iCloud account so it's on all your Apple devices">Apple Calendar (iPhone, iPad, Mac)</a>
+      <a class="btn small secondary" [href]="webcal(f.url)" (click)="restamp($event, webcal(stamped(f.url)))">Outlook desktop and other apps</a>
       <a class="btn small secondary" [href]="google(f.url)" (click)="restamp($event, google(stamped(f.url)))" target="_blank" rel="noopener">Google Calendar</a>
       <a class="btn small secondary" [href]="outlook(f, 'outlook.live.com')" (click)="restamp($event, outlook(f, 'outlook.live.com', stamped(f.url)))" target="_blank" rel="noopener">Outlook.com</a>
       <a class="btn small secondary" [href]="outlook(f, 'outlook.office.com')" (click)="restamp($event, outlook(f, 'outlook.office.com', stamped(f.url)))" target="_blank" rel="noopener">Outlook (work or school)</a>

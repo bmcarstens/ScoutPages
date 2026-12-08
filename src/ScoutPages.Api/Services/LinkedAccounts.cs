@@ -8,7 +8,7 @@ public record LinkedAccount(OrgInfo Org, int UserId, string DisplayName);
 
 /// <summary>
 /// Finds a member's accounts in other units by their social sign-in (the user menu's "Switch unit"). Accounts are per
-/// unit; the same Google, Microsoft or Facebook account signing in to several units links them.
+/// unit; the same Google, Microsoft, Apple or Facebook account signing in to several units links them.
 /// </summary>
 public class LinkedAccounts(AppDbContext db, OrgDirectory orgs)
 {

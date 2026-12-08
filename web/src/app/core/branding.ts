@@ -99,16 +99,24 @@ export class BrandingService {
       if (v) root.setProperty(c.cssVar, v); else root.removeProperty(c.cssVar);
     }
     document.title = siteName;
-    let icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-    if (!icon) { icon = document.createElement('link'); icon.rel = 'icon'; document.head.appendChild(icon); }
-    icon.removeAttribute('type');
-    icon.href = logoUrl ?? defaultFavicon(colors['headerBackground'] || '#2f5d3a', colors['headerText'] || '#ffffff');
+    // The tab and home-screen icon: the unit's logo, else the site's blue and gold fleur-de-lis.
+    for (const rel of ['icon', 'apple-touch-icon']) {
+      let link = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
+      if (!link) { link = document.createElement('link'); link.rel = rel; document.head.appendChild(link); }
+      link.removeAttribute('type');
+      link.href = logoUrl ?? (rel === 'icon' ? defaultIcon : defaultTouchIcon);
+    }
   }
 }
 
+/** The tab icon of a unit without a logo (web/public, also favicon.ico for browsers that ask for it themselves). */
+export const defaultIcon = '/favicon.png';
+export const defaultTouchIcon = '/apple-touch-icon.png';
+
 /**
- * Without an uploaded logo the header shows ⚜ (the default logo), so the tab icon is the same: ⚜ in the header text
- * color on the header background. U+FE0E asks for the plain glyph rather than a color emoji, so the fill applies.
+ * A unit without an uploaded logo in the Switch unit menu: ⚜ (the header's default logo) in the unit's header text color
+ * on its header background, so units look different there. U+FE0E asks for the plain glyph rather than a color emoji,
+ * so the fill applies.
  */
 export function defaultFavicon(background: string, foreground: string) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="${background}"/>`

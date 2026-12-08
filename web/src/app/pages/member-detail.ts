@@ -150,7 +150,7 @@ import { ChatButton } from '../shared/chat-button';
           @if (isSelf() && (providers().length || auth.me()?.logins?.length)) {
             <div class="card">
               <h2 style="margin-top:0">Sign-in methods</h2>
-              <p class="small muted">Link Google, Microsoft or Facebook to sign in to this account with it, as well as
+              <p class="small muted">Link Google, Microsoft, Apple or Facebook to sign in to this account with it, as well as
                 {{ auth.me()?.hasPassword ? 'your email and password' : 'the methods below' }}.</p>
               <div class="between admin-row"><span>Email and password</span>
                 <span class="badge" [class.green]="auth.me()?.hasPassword">{{ auth.me()?.hasPassword ? 'Set' : 'Not set' }}</span></div>

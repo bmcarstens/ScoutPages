@@ -1,4 +1,4 @@
-import { Component, ElementRef, computed, input, model, output, signal, viewChild } from '@angular/core';
+import { Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, input, model, output, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { marked } from 'marked';
 import { htmlToMarkdown } from './paste-markdown';
@@ -56,7 +56,8 @@ export class MarkdownView {
       <div class="md-preview">@if (value()) { <app-markdown [text]="value()" /> } @else { <span class="muted small">Nothing to preview.</span> }</div>
     } @else {
       <textarea #area [name]="name()" [ngModel]="value()" (ngModelChange)="value.set($event)" [placeholder]="placeholder()" [rows]="rows()"
-        (keydown)="keydown($event)" (paste)="paste($event)" [style.min-height]="compact() ? 'auto' : minHeight()"></textarea>
+        (keydown)="keydown($event)" (paste)="paste($event)" (input)="fit()" [style.min-height]="compact() ? 'auto' : minHeight()"
+        [style.max-height]="compact() ? '200px' : null"></textarea>
     }
     @if (!compact()) { <div class="small muted">Markdown supported: **bold**, *italic*, [link](https://…), lists, ## headings.</div> }
   </div>`,
@@ -66,7 +67,8 @@ export class MarkdownView {
     .md-toolbar .spacer { flex: 1; }
     .md-toolbar .tab.active { background: var(--button-bg); color: var(--button-text); border-color: var(--button-bg); }
     .md-preview { border: 1px solid var(--line); border-radius: 6px; padding: .5rem .6rem; min-height: 90px; background: var(--card); }
-    textarea { resize: vertical; }
+    textarea { resize: vertical; overflow-y: hidden; }
+    .compact textarea { overflow-y: auto; }
   `,
 })
 export class MarkdownEditor {
@@ -80,6 +82,28 @@ export class MarkdownEditor {
   send = output<void>();
   previewing = signal(false);
   area = viewChild<ElementRef<HTMLTextAreaElement>>('area');
+
+  constructor() {
+    // The box grows to fit everything in it (no inner scrollbar) as the text changes: typing, toolbar buttons, a
+    // pasted or loaded value, coming back from Preview, or the box getting narrower.
+    effect(() => { this.value(); this.area(); afterNextRender(() => this.fit(), { injector: this.injector }); });
+    const resized = () => this.fit();
+    addEventListener('resize', resized);
+    inject(DestroyRef).onDestroy(() => removeEventListener('resize', resized));
+  }
+  private injector = inject(Injector);
+
+  /** Sets the box's height to its content's (at least its minimum height; compact boxes stop at their maximum). */
+  fit() {
+    const el = this.area()?.nativeElement;
+    if (!el || !el.isConnected) return;
+    const scrollY = window.scrollY;
+    el.style.height = 'auto';
+    const border = el.offsetHeight - el.clientHeight;
+    el.style.height = el.scrollHeight + border + 'px';
+    // Shrinking to 'auto' for a moment can scroll the page up when the box is long; keep the reader's place.
+    if (window.scrollY !== scrollY) window.scrollTo({ top: scrollY });
+  }
 
   keydown(e: KeyboardEvent) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); this.wrap('**', '**', 'bold'); }

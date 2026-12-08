@@ -38,7 +38,7 @@ export const DELETED_KEY = 'sp.accountDeleted';
         <ul style="margin:.4rem 0 0">
           <li>your profile details: phone, address, birth date, gender, member ID, Member Record, allergies, swim test, rank, {{ groupWord() }} and time zone;</li>
           <li>your profile photo and every health form, deleted from storage;</li>
-          <li>your password, two-step verification and linked Google, Microsoft or Facebook sign-ins;</li>
+          <li>your password, two-step verification and linked Google, Microsoft, Apple or Facebook sign-ins;</li>
           <li>your positions, awards and roles;</li>
           <li>your guardian and emergency contact links (a youth member you're a guardian of stays, without you as their guardian).</li>
         </ul>
@@ -75,7 +75,7 @@ export class DeleteAccount {
   groupWord = () => this.lookups.groupWord().toLowerCase();
 
   ngAfterViewInit() {
-    // Back from confirming with Google, Microsoft or Facebook: carry on where they were (the app finishes the confirmation).
+    // Back from confirming with Google, Microsoft, Apple or Facebook: carry on where they were (the app finishes the confirmation).
     if (sessionStorage.getItem(PENDING_KEY)) {
       sessionStorage.removeItem(PENDING_KEY);
       this.understood = true;

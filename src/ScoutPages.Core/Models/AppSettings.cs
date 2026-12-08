@@ -87,4 +87,12 @@ public class AuthSettings
     public string GoogleClientSecret { get; set; } = string.Empty;
     public string FacebookAppId { get; set; } = string.Empty;
     public string FacebookAppSecret { get; set; } = string.Empty;
+    /// <summary>Sign in with Apple: the Services ID (e.g. org.example.scoutpages.signin).</summary>
+    public string AppleClientId { get; set; } = string.Empty;
+    /// <summary>Sign in with Apple: the Apple Developer team id (10 characters).</summary>
+    public string AppleTeamId { get; set; } = string.Empty;
+    /// <summary>Sign in with Apple: the id of the Sign in with Apple key.</summary>
+    public string AppleKeyId { get; set; } = string.Empty;
+    /// <summary>Sign in with Apple: the key's .p8 contents (PEM; "\n" for line breaks on one line works too).</summary>
+    public string ApplePrivateKey { get; set; } = string.Empty;
 }
