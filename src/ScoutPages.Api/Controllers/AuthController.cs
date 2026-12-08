@@ -217,6 +217,29 @@ public class AuthController(
     /// answers { mfaRequired, method, sentTo }). Returns { ticket, expiresAt } for the X-Reauth header. Wrong passwords
     /// and codes count toward the account's lockout. Not while emulating.
     /// </summary>
+    public record AddPasswordRequest(string Password);
+
+    /// <summary>
+    /// Adds a password to an account that signs in only with Google, Microsoft, Apple or Facebook, so it can also sign in
+    /// with its email and password. Needs a current identity confirmation (X-Reauth, from signing in again with the
+    /// linked account); never while emulating. Accounts that already have a password change it with "Forgot password".
+    /// </summary>
+    [Authorize, HttpPost("password")]
+    public async Task<IActionResult> AddPassword([FromBody] AddPasswordRequest req)
+    {
+        if (Me.EmulatedBy != null) return Forbidden("A password can't be added while emulating someone.");
+        if (!await localLogin.AllowedAsync()) return Problem400("Email and password sign-in is off for this unit.");
+        var u = await users.FindByIdAsync(Me.Id.ToString());
+        if (u == null) return NotFound();
+        if (string.IsNullOrWhiteSpace(u.Email)) return Problem400("Your account needs an email address to sign in with a password.");
+        if (await users.HasPasswordAsync(u)) return Problem400("Your account already has a password. Use \"Forgot password\" on the sign-in page to change it.");
+        if (reauth.Check(Request) is { } refused) return refused;
+        var result = await users.AddPasswordAsync(u, req.Password ?? "");
+        if (!result.Succeeded) return Problem400(result.Errors.Select(e => e.Description).ToArray());
+        await audit.LogAsync("PasswordAdded", "User", u.Id);
+        return NoContent();
+    }
+
     [Authorize, HttpPost("reauth")]
     public async Task<IActionResult> ConfirmIdentity([FromBody] ReauthRequest req)
     {
@@ -710,6 +733,8 @@ public class AuthController(
             rank = u.Rank?.Title, unit = u.Unit?.Name,
             roles = Me.Roles.OrderBy(r => r), scouts,
             logins = logins.Select(l => l.LoginProvider), hasPassword = await users.HasPasswordAsync(u),
+            // Email + password sign-in is on for this unit (so adding a password is useful).
+            passwordSignIn = await localLogin.AllowedAsync(),
             emulatedBy = Me.EmulatedBy == null ? null : new { Me.EmulatedBy.Id, Me.EmulatedBy.DisplayName }
         });
     }

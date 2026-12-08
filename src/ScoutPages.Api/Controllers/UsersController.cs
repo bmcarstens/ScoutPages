@@ -37,6 +37,8 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         var canHealth = Me.Has(SystemRoles.HealthOfficer);
         var seesYouth = YouthPrivacy.SeesYouthContact(Me);
         var q = db.Users.AsNoTracking().Where(u => !u.IsDeleted);
+        var isUm = Me.Has(SystemRoles.UserManager);
+        var now = DateTimeOffset.UtcNow;
         if (!includeInactive) q = q.Where(u => u.IsActive);
         var rows = await q.OrderBy(u => u.UserType).ThenBy(u => u.DisplayName).Select(u => new
         {
@@ -48,7 +50,7 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
             rank = u.UserType == UserType.Scout ? u.Rank!.Title : null, u.RankId, rankIcon = u.Rank!.IconVersion, unit = u.Unit!.Name,
             swimClassification = u.SwimClassification!.Title, u.SwimClassificationDate,
             u.HealthFormTypeId, healthFormType = u.HealthFormType == null ? null : (u.HealthFormType.ShortTitle ?? u.HealthFormType.Title),
-            u.HealthDocumentDate, hasHealthDocument = u.HealthDocumentId != null,
+            u.HealthDocumentDate, hasHealthDocument = u.HealthDocumentId != null, u.LockoutEnd,
         }).ToListAsync();
         return Ok(rows.Select(r =>
         {
@@ -64,6 +66,8 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
                 rankIconUrl = r.rank != null && r.RankId != null ? ImageSniffer.IconUrl("ranks", r.RankId.Value, r.rankIcon) : null, r.unit,
                 r.swimClassification, r.SwimClassificationDate, r.HealthFormTypeId, r.healthFormType, r.HealthDocumentDate,
                 canDownloadHealth = canHealth && r.hasHealthDocument,
+                // Locked out after too many wrong passwords or codes (User Managers only, who can unlock it).
+                locked = isUm && r.LockoutEnd > now,
             };
         }));
     }
@@ -177,6 +181,8 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
             canUploadHealth = await access.CanUploadHealthForAsync(id),
             // Two-step verification: for the member and User Managers (who can reset it).
             mfaEnabled = id == Me.Id || Me.Has(SystemRoles.UserManager) ? MfaService.Required(u) : (bool?)null,
+            // Locked out after too many wrong passwords or codes (User Managers only): until when.
+            lockedUntil = Me.Has(SystemRoles.UserManager) && u.LockoutEnd > DateTimeOffset.UtcNow ? u.LockoutEnd : null,
             canEdit = full,
             // Only while that person is still a confirmed guardian or emergency contact.
             primaryContactUserId = rels.Any(r => r.UserId == id && r.RelatedUserId == u.PrimaryContactUserId
@@ -255,6 +261,23 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         if (!MfaService.Required(u)) return Problem400("Two-step verification is already off for this member.");
         await HttpContext.RequestServices.GetRequiredService<MfaService>().DisableAsync(u, Me.User!.DisplayName);
         await audit.LogAsync("MfaReset", "User", id, $"by {Me.User!.DisplayName}");
+        return NoContent();
+    }
+
+    /// <summary>
+    /// User Manager: unlocks a member who was locked out after too many wrong passwords or codes, so they can try again
+    /// now instead of waiting. The failed-attempt count starts over. It's in the audit log.
+    /// </summary>
+    [HttpPost("{id:int}/unlock")]
+    public async Task<IActionResult> Unlock(int id)
+    {
+        if (!Me.Has(SystemRoles.UserManager) || Me.EmulatedBy != null) return Forbidden();
+        var u = await userManager.FindByIdAsync(id.ToString());
+        if (u == null || u.IsDeleted) return NotFound();
+        if (!(u.LockoutEnd > DateTimeOffset.UtcNow)) return Problem400("This account isn't locked.");
+        await userManager.SetLockoutEndDateAsync(u, null);
+        await userManager.ResetAccessFailedCountAsync(u);
+        await audit.LogAsync("AccountUnlocked", "User", id, $"by {Me.User!.DisplayName}");
         return NoContent();
     }
 

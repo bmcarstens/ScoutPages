@@ -18,6 +18,8 @@ export interface Me {
   /** No photo: the icon of their highest position, shown in its place. */
   positionIconUrl?: string | null; timeZone?: string;
   rank?: string; unit?: string; roles: string[]; scouts: { id: number; displayName: string }[]; logins: string[]; hasPassword?: boolean;
+  /** Email + password sign-in is on for this unit. */
+  passwordSignIn?: boolean;
   /** Set while a System Manager is emulating this member. */
   emulatedBy?: { id: number; displayName: string } | null;
   /** False until a User Manager approves the account: public-level access only. */

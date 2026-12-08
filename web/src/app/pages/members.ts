@@ -56,6 +56,7 @@ const PREFS_KEY = 'roster.view';
           @else { <span class="avatar" aria-hidden="true" style="width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;font-size:.8rem;color:var(--muted);flex:0 0 auto">{{ initials(r.displayName) }}</span> }
           <a [routerLink]="['/members', r.id]">{{ r.displayName }}</a>
           <span class="badges">@if (r.isTestAccount) { <span class="badge amber">Test</span> }
+            @if (r.locked) { <span class="badge red" title="Too many wrong passwords or codes. Open the member's Security tab to unlock.">Locked</span> }
             @if (r.isContactOnly) { <span class="badge" title="Added as someone's emergency contact; hasn't claimed an account">Emergency contact only</span> }
             @else if (!r.isApproved) { <span class="badge amber">Awaiting approval</span> }</span></div><div class="muted small">{{ r.unit }}</div></td>
         <td>{{ types[r.userType] }}</td>

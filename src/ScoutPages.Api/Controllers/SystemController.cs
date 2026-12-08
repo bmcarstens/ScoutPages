@@ -922,27 +922,25 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
 
     // ───────────── Site reset ─────────────
 
-    public record ResetRequest(string? Password, bool RemoveMembers);
+    public record ResetRequest(bool RemoveMembers);
 
     /// <summary>
     /// Permanently deletes all content: events, posts, documents and their stored files (including photos and
     /// health forms), equipment and message channels. With RemoveMembers, every other member is deleted too.
     /// Kept: the System Manager's account, roles, ranks, dens/patrols, positions and the audit log.
-    /// The System Manager's password is checked on the server first (with lockout).
+    /// The System Manager confirms who they are first by signing in again (the X-Reauth header from POST /api/auth/reauth:
+    /// password and two-step code, or their linked social account); never while emulating.
     /// </summary>
     [HttpPost("reset")]
-    public async Task<IActionResult> ResetSite([FromBody] ResetRequest req)
+    public async Task<IActionResult> ResetSite([FromBody] ResetRequest req, [FromServices] Reauth reauth)
     {
         if (!IsSm) return Forbidden();
         var me = await users.FindByIdAsync(Me.Id.ToString());
         if (me == null) return Forbidden();
-        if (!await users.HasPasswordAsync(me))
-            return Problem400("Your account signs in with a social login and has no password, so your identity can't be confirmed here.");
-        var check = await signIn.CheckPasswordSignInAsync(me, req.Password ?? "", lockoutOnFailure: true);
-        if (!check.Succeeded)
+        if (reauth.Check(Request) is { } refused)
         {
-            await audit.LogAsync("SiteResetDenied", "User", me.Id, check.IsLockedOut ? "locked out" : "wrong password");
-            return Problem400(check.IsLockedOut ? "Too many wrong passwords. Try again later." : "Password is incorrect.");
+            await audit.LogAsync("SiteResetDenied", "User", me.Id, "identity not confirmed");
+            return refused;
         }
 
         var myId = me.Id;

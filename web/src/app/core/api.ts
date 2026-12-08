@@ -7,7 +7,7 @@ import { isPreviewable } from './files';
 export class Api {
   private http = inject(HttpClient);
   get<T = any>(url: string, params?: Record<string, any>) { return firstValueFrom(this.http.get<T>(url, { params: clean(params) })); }
-  post<T = any>(url: string, body: any = {}) { return firstValueFrom(this.http.post<T>(url, body)); }
+  post<T = any>(url: string, body: any = {}, headers?: Record<string, string>) { return firstValueFrom(this.http.post<T>(url, body, headers ? { headers } : {})); }
   put<T = any>(url: string, body: any = {}) { return firstValueFrom(this.http.put<T>(url, body)); }
   delete<T = any>(url: string, headers?: Record<string, string>) { return firstValueFrom(this.http.delete<T>(url, headers ? { headers } : {})); }
   upload<T = any>(url: string, file: File, fields: Record<string, any> = {}, method: 'POST' | 'PUT' = 'POST') {

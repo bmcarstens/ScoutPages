@@ -1237,12 +1237,17 @@ check("...they're signed out and can't sign in again", req("GET", "/api/auth/me"
       and req("POST", "/api/auth/login", {"email": "del@x.org", "password": "Password1234"})[0] in (400, 401, 403))
 check("...and it's in the activity log", any(l["action"] == "AccountDeleted" and l["entityId"] == xid for l in req("GET", "/api/audit?take=50", token=A)[1]["rows"]))
 
+# Adding a password (accounts that sign in only with a social login)
+s, b = req("POST", "/api/auth/password", {"password": "AnotherPassword99"}, A)
+check("adding a password to an account that has one is refused", s in (400, 403), b)
+check("an account with a password can't add another", req("POST", "/api/auth/password", {"password": "AnotherPassword99"}, A, headers=confirm(A))[0] == 400)
+
 # Site reset
-check("non-SM can't reset", req("POST", "/api/system/reset", {"password": "Password1234", "removeMembers": False}, S)[0] == 403)
-s, b = req("POST", "/api/system/reset", {"password": "wrong-password", "removeMembers": False}, A)
-check("reset rejects a wrong password", s == 400 and "incorrect" in b["error"], b)
-check("emulated session can't reset", req("POST", "/api/system/reset", {"password": "Password1234", "removeMembers": False}, E)[0] == 403)
-s, b = req("POST", "/api/system/reset", {"password": "Password1234", "removeMembers": False}, A)
+check("non-SM can't reset", req("POST", "/api/system/reset", {"removeMembers": False}, S, headers=confirm(S))[0] == 403)
+s, b = req("POST", "/api/system/reset", {"removeMembers": False}, A)
+check("reset needs the identity confirmed", s == 403 and b.get("reauthRequired"), b)
+check("emulated session can't reset", req("POST", "/api/system/reset", {"removeMembers": False}, E, headers=confirm(E))[0] == 403)
+s, b = req("POST", "/api/system/reset", {"removeMembers": False}, A, headers=confirm(A))
 check("reset content", s == 200 and b["counts"]["equipment"] >= 12 and b["counts"]["events"] >= 1 and b["counts"]["documents"] >= 1 and b["filesFailed"] == 0, b)
 check("events gone", req("GET", f"/api/events/{eid}", token=A)[0] == 404)
 check("posts gone", req("GET", f"/api/posts/{pid}", token=A)[0] == 404)
@@ -1250,7 +1255,7 @@ docs_left = [f for f in glob.glob(os.environ.get("STORAGE_DIR", "./data/storage"
              if os.path.isfile(f) and not SITE_DIR.search(f)]
 check("stored documents deleted, site images kept", not docs_left and site_files(), docs_left)
 check("members kept", me(G)["id"] == ids["G"])
-s, b = req("POST", "/api/system/reset", {"password": "Password1234", "removeMembers": True}, A)
+s, b = req("POST", "/api/system/reset", {"removeMembers": True}, A, headers=confirm(A))
 check("reset with members", s == 200 and b["counts"]["members"] >= 1, b)
 check("other members gone", req("GET", "/api/auth/me", token=G)[0] == 401)
 check("SM still signed in with roles", "System Manager" in me(A)["roles"])

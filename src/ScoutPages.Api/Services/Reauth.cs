@@ -39,6 +39,6 @@ public class Reauth(IDataProtectionProvider dp, CurrentUser cu, TenantContext te
         if (cu.EmulatedBy != null)
             return new ObjectResult(new { error = "Health forms can't be opened while emulating someone." }) { StatusCode = StatusCodes.Status403Forbidden };
         if (Confirmed(request)) return null;
-        return new ObjectResult(new { error = "Confirm your identity to open health forms.", reauthRequired = true }) { StatusCode = StatusCodes.Status403Forbidden };
+        return new ObjectResult(new { error = "Confirm it's you first (sign in again).", reauthRequired = true }) { StatusCode = StatusCodes.Status403Forbidden };
     }
 }

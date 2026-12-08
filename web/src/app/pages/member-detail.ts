@@ -15,11 +15,12 @@ import { EmailPreferences } from '../shared/email-preferences';
 import { Roles, UserType, entries, genderOptions, needsGender, relationshipLabels, userTypeLabels, userTypeOptions } from '../core/enums';
 import { ProviderLogo } from '../shared/provider-logo';
 import { DeleteAccount } from '../shared/delete-account';
+import { AddPassword } from '../shared/add-password';
 import { TimeZoneSelect } from '../shared/time-zone-select';
 import { ChatButton } from '../shared/chat-button';
 
 @Component({
-  imports: [TimeZoneSelect, ProviderLogo, DeleteAccount, FormsModule, DatePipe, RouterLink, IconSelect, MfaSettings, EmailPreferences, ChatButton],
+  imports: [TimeZoneSelect, ProviderLogo, DeleteAccount, AddPassword, FormsModule, DatePipe, RouterLink, IconSelect, MfaSettings, EmailPreferences, ChatButton],
   template: `
   @if (err()) { <div class="error">{{ err() }}</div> }
   @if (msg()) { <div class="ok">{{ msg() }}</div> }
@@ -201,8 +202,17 @@ import { ChatButton } from '../shared/chat-button';
               @if (auth.me()?.emulatedBy) { <p class="small muted">Sign-in methods can't be changed while emulating.</p> }
             </div>
           }
+          @if (isSelf() && auth.me()?.passwordSignIn) { <app-add-password /> }
           @if (isSelf()) { <app-mfa-settings /> }
           @if (isSelf()) { <app-delete-account /> }
+          @if (isUm() && !isSelf() && u.lockedUntil) {
+            <div class="card">
+              <h2 style="margin-top:0">Account locked</h2>
+              <p class="small">Locked after too many wrong passwords or codes, until {{ u.lockedUntil | date: 'short' }}. Unlock it so they can try
+                again now (only if you're sure it's them having trouble, not someone guessing).</p>
+              <button class="small" [disabled]="!!auth.me()?.emulatedBy" (click)="unlock()">Unlock account</button>
+            </div>
+          }
           @if (isUm() && !isSelf() && u.mfaEnabled) {
             <div class="card">
               <h2 style="margin-top:0">Two-step verification</h2>
@@ -446,7 +456,7 @@ export class MemberDetailPage {
   tabs = computed(() => {
     const u = this.u();
     const list = [{ key: 'profile', label: 'Profile' }, { key: 'health', label: 'Health & safety' }];
-    if (u && (this.isSelf() || (this.isUm() && u.mfaEnabled))) list.push({ key: 'security', label: 'Security' });
+    if (u && (this.isSelf() || (this.isUm() && (u.mfaEnabled || u.lockedUntil)))) list.push({ key: 'security', label: 'Security' });
     if (u && (this.isUm() || this.isSm())) list.push({ key: 'permissions', label: 'Permissions' });
     return list;
   });
@@ -661,6 +671,7 @@ export class MemberDetailPage {
     if (!confirm(`Unlink ${provider}? You won't be able to sign in with it until it's linked again.`)) return;
     this.run(() => this.api.delete(`/api/auth/logins/${provider}`), `${provider} unlinked.`);
   }
+  unlock() { this.run(() => this.api.post(`/api/users/${this.u().id}/unlock`), `${this.u().displayName}'s account is unlocked.`); }
   resetMfa() {
     if (!confirm(`Turn off two-step verification for ${this.u().displayName}? Only do this when you're sure it's them asking.`)) return;
     this.run(() => this.api.post(`/api/users/${this.u().id}/mfa/reset`), 'Two-step verification is off for this member.');

@@ -10,13 +10,15 @@ import { UnitService } from '../core/unit';
 import { LookupService } from '../core/lookups';
 import { userTypeLabels, userTypeOptions } from '../core/enums';
 import { TimeZoneSelect } from '../shared/time-zone-select';
+import { ReauthForm } from '../shared/reauth-form';
+import { ReauthTicket } from '../shared/reauth-ticket';
 
 /**
  * System Manager only, three Admin tabs: Unit (name, address, type, sign-in and features), Email (welcome emails,
  * notifications and a test email) and Tools (test accounts, sample content and site reset).
  */
 @Component({
-  imports: [TimeZoneSelect, RouterLink, FormsModule, AdminTabs, MarkdownEditor],
+  imports: [TimeZoneSelect, RouterLink, FormsModule, AdminTabs, MarkdownEditor, ReauthForm],
   template: `
   <app-admin-tabs [active]="section()" />
   @if (err()) { <div class="error">{{ err() }}</div> }
@@ -267,17 +269,20 @@ import { TimeZoneSelect } from '../shared/time-zone-select';
     @if (!resetOpen()) {
       <button class="danger" (click)="resetOpen.set(true)">Reset site…</button>
     } @else {
-      <form (ngSubmit)="reset()" class="card" style="background:#fdecea;margin:0">
-        <strong>Are you sure? Confirm with your password.</strong>
+      <div class="card" style="background:#fdecea;margin:0">
+        <strong>Are you sure? Confirm it's you by signing in again.</strong>
+        @if (reauth.notice()) { <div class="warn small">{{ reauth.notice() }}</div> }
         <label class="check"><input type="checkbox" name="rm" [(ngModel)]="removeMembers">Also remove every other member (only your account is kept)</label>
-        <div class="row">
-          <label>Your password <input type="password" name="pw" [(ngModel)]="password" autocomplete="current-password" required></label>
-        </div>
-        <div class="actions">
-          <button type="submit" class="danger" [disabled]="!password || busy()">{{ busy() ? 'Resetting…' : 'Delete everything' }}</button>
+        @if (!reauth.confirmed()) {
+          <app-reauth-form emulatingText="The site can't be reset while emulating someone." (leaving)="rememberReset()" />
+        } @else {
+          <p class="small ok" style="margin:.4rem 0">✔ Identity confirmed.</p>
+        }
+        <div class="actions" style="margin-top:.6rem">
+          @if (reauth.confirmed()) { <button type="button" class="danger" (click)="reset()" [disabled]="busy()">{{ busy() ? 'Resetting…' : 'Delete everything' }}</button> }
           <button type="button" class="secondary" (click)="cancelReset()">Cancel</button>
         </div>
-      </form>
+      </div>
     }
   </div>
   }`,
@@ -299,7 +304,8 @@ export class SystemPage {
   err = signal(''); msg = signal('');
   busy = signal(false);
   resetOpen = signal(false);
-  removeMembers = false; password = '';
+  removeMembers = false;
+  reauth = inject(ReauthTicket);
   types = userTypeLabels;
   mailForm = { to: '', subject: '', body: '' };
   /** Welcome email per member type (see /api/system/welcome). */
@@ -323,6 +329,12 @@ export class SystemPage {
 
   /** Loads only what the tab shows. */
   async ngOnInit() {
+    const pending = sessionStorage.getItem('sp.siteReset.pending');
+    if (pending) {
+      sessionStorage.removeItem('sp.siteReset.pending');
+      this.removeMembers = !!JSON.parse(pending).removeMembers;
+      this.resetOpen.set(true);
+    }
     this.lookups.load();
     try {
       const info = await this.api.get<any>('/api/system');
@@ -542,11 +554,16 @@ export class SystemPage {
     });
   }
 
-  cancelReset() { this.resetOpen.set(false); this.password = ''; this.removeMembers = false; }
+  cancelReset() { this.resetOpen.set(false); this.removeMembers = false; this.reauth.notice.set(''); }
+  /** Confirming with a social account leaves the page: reopen the reset form when it comes back. */
+  rememberReset() { sessionStorage.setItem('sp.siteReset.pending', JSON.stringify({ removeMembers: this.removeMembers })); }
 
   reset() {
     this.run(async () => {
-      const r = await this.api.post('/api/system/reset', { password: this.password, removeMembers: this.removeMembers });
+      let r: any;
+      try { r = await this.api.post('/api/system/reset', { removeMembers: this.removeMembers }, this.reauth.headers()); }
+      catch (e) { if ((e as any)?.error?.reauthRequired) this.reauth.ticket.set(null); throw e; }
+      this.reauth.ticket.set(null);
       this.cancelReset();
       this.tests.set(await this.api.get('/api/system/test-accounts')); this.skipped.set([]);
       await this.auth.load();
