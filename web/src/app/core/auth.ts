@@ -7,7 +7,10 @@ import { Roles, UserType } from './enums';
 import { UnitService, tokenSlug } from './unit';
 
 export interface Me {
-  id: number; email: string | null; displayName: string; userType: number; photoDocumentId?: number;
+  /** userType: the type they have access as (a registered leader whose Youth Protection Training lapsed is a Unit Adult). */
+  id: number; email: string | null; displayName: string; userType: number; actualUserType?: number; photoDocumentId?: number;
+  /** Youth Protection Training (adults). */
+  ypt?: { expiresOn: string | null; status: 'current' | 'expiring' | 'expired' | 'unknown'; lapsed: boolean } | null;
   /** What they sign in with (with their password); separate from the email. */
   userName: string;
   /** False until they open the link emailed to their address: no email notifications until then. */

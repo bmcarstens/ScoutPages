@@ -20,7 +20,13 @@ public class CurrentUser
     public bool IsAuthenticated => User != null;
     /// <summary>Approved by a User Manager. Unapproved members get public-level access only.</summary>
     public bool IsApproved => User?.ApprovedAt != null;
-    public UserType Type => User?.UserType ?? UserType.None;
+    /// <summary>
+    /// The member type the user has access as: a registered leader whose Youth Protection Training has lapsed is a Unit
+    /// Adult (see YouthProtection). Their actual type is User.UserType.
+    /// </summary>
+    public UserType Type => User == null ? UserType.None : YouthProtection.EffectiveType(User);
+    /// <summary>A registered leader whose Youth Protection Training has lapsed (limited to a Unit Adult's access).</summary>
+    public bool YptLapsed => User != null && YouthProtection.Lapsed(User);
     public bool IsLeader => Type == UserType.RegisteredLeader;
     public bool IsAdult => Type is UserType.RegisteredLeader or UserType.ExternalRegisteredLeader or UserType.UnitAdult or UserType.ExternalAdult;
 
@@ -42,7 +48,11 @@ public class CurrentUser
             if (!int.TryParse(emu, out var emuId)) return false;
             string[] anyUnit = [QueryFilters.Tenant];
             EmulatedBy = await db.Users.IgnoreQueryFilters(anyUnit).AsNoTracking().FirstOrDefaultAsync(u => u.Id == emuId && u.IsActive && !u.IsDeleted, ct);
-            if (EmulatedBy == null || !await db.UserRoleAssignments.IgnoreQueryFilters(anyUnit)
+            // A System Manager whose Youth Protection Training has lapsed has only a Unit Adult's roles.
+            if (EmulatedBy == null || (YouthProtection.Lapsed(EmulatedBy) && !await db.UserRoleAssignments.IgnoreQueryFilters(anyUnit)
+                    .AnyAsync(r => r.UserId == emuId && r.Role.Title == SystemRoles.SystemManager && (r.Role.UserTypes & UserType.UnitAdult) != 0, ct)))
+                return false;
+            if (!await db.UserRoleAssignments.IgnoreQueryFilters(anyUnit)
                     .AnyAsync(r => r.UserId == emuId && r.OrganizationId == EmulatedBy.OrganizationId && r.Role.Title == SystemRoles.SystemManager, ct))
                 return false;
             if (EmulatedBy.OrganizationId != user.OrganizationId
@@ -50,8 +60,12 @@ public class CurrentUser
                 return false;
         }
         User = user;
-        Roles = (await db.UserRoleAssignments.Where(r => r.UserId == id).Select(r => r.Role.Title).ToListAsync(ct))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // Roles the member's (effective) type can hold: a leader whose Youth Protection Training has lapsed keeps only
+        // the roles a Unit Adult can hold.
+        var lapsed = YouthProtection.Lapsed(user);
+        Roles = (await db.UserRoleAssignments.Where(r => r.UserId == id).Select(r => new { r.Role.Title, r.Role.UserTypes }).ToListAsync(ct))
+            .Where(r => !lapsed || (r.UserTypes & UserType.UnitAdult) != 0)
+            .Select(r => r.Title).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return true;
     }
 }

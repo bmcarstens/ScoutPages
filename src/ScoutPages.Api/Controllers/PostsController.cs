@@ -155,7 +155,7 @@ public partial class PostsController(AppDbContext db, AccessService access, Anno
         }
         var answered = rows.Select(r => r.UserId).ToHashSet();
         var notAnswered = await db.Users.AsNoTracking()
-            .Where(u => u.IsActive && !u.IsDeleted && u.ApprovedAt != null && (post.Audience == UserType.None || (u.UserType & post.Audience) != 0))
+            .Where(u => u.IsActive && !u.IsDeleted && u.ApprovedAt != null).OfTypes(post.Audience)
             .OrderBy(u => u.DisplayName).Select(u => new { u.Id, u.DisplayName }).ToListAsync();
         return Ok(new
         {
@@ -356,7 +356,7 @@ public partial class PostsController(AppDbContext db, AccessService access, Anno
         var post = await db.Posts.FindAsync(id);
         if (post == null) return NotFound();
         var read = await db.PostRsvps.Where(r => r.PostId == id).Select(r => new { r.UserId, r.User.DisplayName, r.RsvpAt }).ToListAsync();
-        var audience = await db.Users.Where(u => u.IsActive && !u.IsDeleted && (post.Audience == UserType.None || (u.UserType & post.Audience) != 0))
+        var audience = await db.Users.Where(u => u.IsActive && !u.IsDeleted).OfTypes(post.Audience)
             .Select(u => new { u.Id, u.DisplayName }).ToListAsync();
         return Ok(new { read, notRead = audience.Where(a => read.All(r => r.UserId != a.Id)) });
     }

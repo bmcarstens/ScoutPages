@@ -59,7 +59,14 @@ import { EventQr } from '../shared/event-qr';
     <div class="grid">
       <div class="card">
         <div><strong>When:</strong> {{ e.startDateTime | date: 'EEE MMM d, y, h:mm a' }} – {{ e.endDateTime | date: 'EEE MMM d, h:mm a' }}</div>
-        @if (e.location) { <div><strong>Where:</strong> {{ e.location }}</div> }
+        @if (e.location) {
+          <div><strong>Where:</strong> <a [href]="mapUrl(e.location)" target="_blank" rel="noopener noreferrer">{{ e.location }}</a></div>
+          <div class="small" style="margin:.1rem 0 .3rem">
+            <a [href]="appleMaps(e.location)" target="_blank" rel="noopener noreferrer">Apple Maps</a> ·
+            <a [href]="googleMaps(e.location)" target="_blank" rel="noopener noreferrer">Google Maps</a> ·
+            <a href="" (click)="$event.preventDefault(); copyLocation(e.location)">{{ copied() ? 'Copied' : 'Copy' }}</a>
+          </div>
+        }
         <div><strong>RSVP by:</strong> {{ e.rsvpDeadline | date: 'EEE MMM d, h:mm a' }}</div>
         <div><strong>RSVPs from:</strong> {{ flags(e.rsvpUserTypes) }}</div>
         @if (e.units.length) { <div><strong>For:</strong> {{ unitNames(e) }}</div> }
@@ -76,7 +83,7 @@ import { EventQr } from '../shared/event-qr';
           <div>{{ c.label }}: {{ c.amount | currency }} {{ c.appliesUntil ? '(RSVP by ' + (c.appliesUntil | date: 'MMM d') + ')' : '' }}
             {{ c.appliesToUserTypes ? '· ' + flags(c.appliesToUserTypes) : '' }}</div>
         } @empty { <div class="muted">Free</div> }
-        @if (e.documents.length) {
+        @if (withoutFocus(e).length) {
           <h2>Documents</h2>
           <app-attachments [docs]="withoutFocus(e)" />
         }
@@ -257,6 +264,17 @@ export class EventDetailPage {
   messages = signal<any[]>([]);
   photoUrls = signal<Record<number, string>>({});
   acceptDocs = acceptDocuments; acceptImgs = acceptImages;
+  /** Directions: Apple Maps on Apple devices, Google Maps elsewhere. */
+  appleMaps = (where: string) => `https://maps.apple.com/?q=${encodeURIComponent(where)}`;
+  googleMaps = (where: string) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(where)}`;
+  mapUrl = (where: string) => /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) ? this.appleMaps(where) : this.googleMaps(where);
+  copied = signal(false);
+  async copyLocation(where: string) {
+    try { await navigator.clipboard.writeText(where); } catch {
+      const t = document.createElement('textarea'); t.value = where; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove();
+    }
+    this.copied.set(true); setTimeout(() => this.copied.set(false), 2000);
+  }
   withoutFocus = (e: any) => e.documents.filter((d: any) => d.id !== e.focusDocumentId);
   history = signal<Record<number, any[]>>({});
   msg = signal(''); err = signal('');

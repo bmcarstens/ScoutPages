@@ -59,6 +59,29 @@ their roles, or revoking their sessions takes effect immediately.
 `GET /api/auth/me` returns the signed-in member: roles, scouts, `isApproved`, and `emulatedBy` while a System
 Manager is emulating them.
 
+### Youth Protection Training
+
+Each adult member has a Youth Protection Training (YPT) expiration date (`User.YptExpiresOn`; unknown until set).
+Only a Youth Protection Officer changes it: `PUT /api/users/{id}/ypt` `{ "expiresOn": "2027-03-01" }` (`null`
+clears it; audited). A Scoutbook sync also sets it, when the adult roster includes it. Training is valid through its
+expiration day.
+
+A Unit or External Registered Leader whose training has lapsed has only a Unit Adult's access everywhere, from their
+next request until it's renewed:
+- `userType` in `GET /api/auth/me` is Unit Adult. `actualUserType` is their real type.
+- They keep only the roles their unit lets Unit Adults hold.
+- They don't count toward two-deep leadership in chats.
+- Audiences, emails, event RSVPs, cost tiers and calendar feeds treat them as a Unit Adult.
+- They can't hold event positions.
+
+Where the status appears, as `ypt` `{ expiresOn, status, lapsed }` (`status` is `current`, `expiring` within 60
+days, `expired`, or `unknown`):
+- `GET /api/auth/me`.
+- The full profile `GET /api/users/{id}`, which adds `source`, `updatedAt` and `canEditYpt`.
+- The profile card `GET /api/users/{id}/card`, for the member, leaders, User Managers and Youth Protection Officers.
+
+It is never shown for youth.
+
 ### Waiting for approval
 
 New members can sign in but get public-level access only until a User Manager approves them
@@ -129,7 +152,7 @@ guardian links. The rules themselves are described in the README ("How the rules
 | `/api/pages` | Pages you can see (public without signing in): the list with addresses, `GET /home` (pages without a slug, for the home page) and `GET /{slug}` |
 | `/api/documents` | Document library, uploads, versions (`/{id}/replace`), sharing |
 | `/api/channels` | Message channels, members, messages, unread counts, favorites. `POST /direct/{userId}` starts (or reopens) a chat with a member, adding any youth member's guardians. A channel with youth needs two adult leaders or each youth member's guardian |
-| `/api/scoutbook-test` | System Managers, experimental and read only on both sides: sign in with your own Scoutbook account (`POST /sign-in` `{ "username", "password" }`; the password is never stored, the token is kept in server memory for at most 2 hours; `GET /session`, `POST /sign-out`, `GET /units`), then `POST /lookup` `{ "memberId", "organizationGuid" }` finds a BSA member ID on the unit's Scoutbook rosters and returns their name, rank, merit badges, awards and positions (contact, family, health and birth details removed), the ScoutPages member with the same member ID, a comparison, and the Member Record a sync would save. `POST /sync-all` `{ "organizationGuid" }` syncs every member with a member ID found on the unit's rosters (one at a time; returns each member's result); `POST /sync` (same body as lookup) saves that Member Record to the ScoutPages member with the same member ID (`User.MemberRecord`, JSON: completed ranks, merit badges and awards, and named positions; audited) and it appears as `memberRecord` on `GET /api/users/{id}/card`. Uses Scouting America's unofficial API, which can change without notice; never changes anything in Scoutbook |
+| `/api/scoutbook-test` | System Managers, experimental and read only on both sides: sign in with your own Scoutbook account (`POST /sign-in` `{ "username", "password" }`; the password is never stored, the token is kept in server memory for at most 2 hours; `GET /session`, `POST /sign-out`, `GET /units`), then `POST /lookup` `{ "memberId", "organizationGuid" }` finds a BSA member ID on the unit's Scoutbook rosters and returns their name, rank, merit badges, awards and positions (contact, family, health and birth details removed), the ScoutPages member with the same member ID, a comparison, and the Member Record a sync would save. `POST /sync-all` `{ "organizationGuid" }` syncs every member with a member ID found on the unit's rosters (one at a time; returns each member's result); `POST /sync` (same body as lookup) saves that Member Record to the ScoutPages member with the same member ID (`User.MemberRecord`, JSON: completed ranks, merit badges and awards, named positions, and an adult's `yptExpiresOn`; audited). For an adult whose roster entry has a Youth Protection Training expiration, sync also sets their YPT status and it appears as `memberRecord` on `GET /api/users/{id}/card`. Uses Scouting America's unofficial API, which can change without notice; never changes anything in Scoutbook |
 | `/api/equipment` | Equipment, check-out and check-in. Each item has a free-text `type` (`GET /types` lists those in use) and `memberCheckout`: true (the default) for gear members check out themselves and that can be offered on events; false for unit equipment, which only Quartermasters check out and which never shows on events |
 | `/api/invitations` | Invitations by email |
 | `/api/email` | Email members (User Managers, Content Writers and Event Managers): the whole unit, a patrol or den, or member types, in the unit's email template. `preview` returns the recipient count and the rendered email; `send` queues it. Scouts' guardians are always copied; in a pack, Cub Scouts' email goes to their parents. Every email is kept: `sent` lists your own (`all=true`: everyone's, Youth Protection Officers), `sent/{id}` shows one as it went out with every recipient |

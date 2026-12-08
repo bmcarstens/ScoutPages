@@ -2563,6 +2563,15 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.Property<int>("UserType")
                         .HasColumnType("integer");
 
+                    b.Property<DateTime?>("YptExpiresOn")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("YptSource")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("YptUpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CalendarToken")

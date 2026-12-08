@@ -87,8 +87,8 @@ public class CalendarController(AppDbContext db, AppSettings settings, OrgDirect
             .Select(r => r.UserId).ToListAsync();
         family.Add(user.Id);
         var people = await db.Users.AsNoTracking().Where(u => family.Contains(u.Id) && u.IsActive)
-            .Select(u => new { u.Id, u.DisplayName, u.UserType }).ToListAsync();
-        var types = people.Aggregate(UserType.None, (t, p) => t | p.UserType);
+            .Select(u => new { u.Id, u.DisplayName, u.UserType, u.YptExpiresOn }).ToListAsync();
+        var types = people.Aggregate(UserType.None, (t, p) => t | YouthProtection.EffectiveType(p.UserType, p.YptExpiresOn));
         var now = DateTime.UtcNow; var since = now - History;
         var events = await db.Events.AsNoTracking()
             .Where(e => e.IsPublished && (e.ShowOn == null || e.ShowOn <= now) && e.EndDateTime >= since
@@ -112,7 +112,7 @@ public class CalendarController(AppDbContext db, AppSettings settings, OrgDirect
         {
             // Everyone in the family the event is for (or who answered anyway), the owner first, with their response.
             var lines = people.OrderBy(p => p.Id != user.Id).ThenBy(p => p.DisplayName)
-                .Where(p => AsksFor(e.rsvpUserTypes, p.UserType) || e.rsvps.Any(r => r.UserId == p.Id))
+                .Where(p => AsksFor(e.rsvpUserTypes, YouthProtection.EffectiveType(p.UserType, p.YptExpiresOn)) || e.rsvps.Any(r => r.UserId == p.Id))
                 .Select(p => e.rsvps.FirstOrDefault(r => r.UserId == p.Id) is { } r
                     ? $"{p.DisplayName}: {RsvpLabel(r.Status)}" : $"{p.DisplayName}: No response")
                 .Concat(positions.Where(p => p.EventId == e.Id).Select(p => $"{Who(p.UserId)}: {p.Title}")).ToList();

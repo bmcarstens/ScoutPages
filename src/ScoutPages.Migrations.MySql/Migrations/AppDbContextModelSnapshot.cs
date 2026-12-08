@@ -2466,6 +2466,15 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.Property<int>("UserType")
                         .HasColumnType("int");
 
+                    b.Property<DateTime?>("YptExpiresOn")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("YptSource")
+                        .HasColumnType("longtext");
+
+                    b.Property<DateTime?>("YptUpdatedAt")
+                        .HasColumnType("datetime(6)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CalendarToken")

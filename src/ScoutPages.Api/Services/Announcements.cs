@@ -57,7 +57,7 @@ public class Announcements(AppDbContext db, Notifier notifier, MemberEmails memb
     {
         post.NotifyPending = false;
         var audience = post.Audience;
-        var members = await MemberEmails.MembersAsync(db.Users.AsNoTracking().Where(u => audience == UserType.None || (u.UserType & audience) != 0));
+        var members = await MemberEmails.MembersAsync(db.Users.AsNoTracking().OfTypes(audience));
         var to = await memberEmails.WantingAsync(await memberEmails.ForAsync(members), EmailTopic.Posts);
         var body = $"""
             ## {Escape(post.Title)}

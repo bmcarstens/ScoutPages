@@ -683,7 +683,11 @@ public class AuthController(
         var logins = await users.GetLoginsAsync(u);
         return Ok(new
         {
-            u.Id, u.Email, u.UserName, u.EmailConfirmed, u.DisplayName, u.UserType, u.PhotoDocumentId, u.TimeZone, isApproved = u.ApprovedAt != null,
+            u.Id, u.Email, u.UserName, u.EmailConfirmed, u.DisplayName,
+            // The type they have access as: a registered leader whose Youth Protection Training lapsed is a Unit Adult.
+            userType = Me.Type, actualUserType = u.UserType,
+            ypt = u.UserType == UserType.Scout ? null : new { expiresOn = u.YptExpiresOn, status = YouthProtection.Status(u.YptExpiresOn), lapsed = Me.YptLapsed },
+            u.PhotoDocumentId, u.TimeZone, isApproved = u.ApprovedAt != null,
             positionIconUrl = u.PhotoDocumentId == null ? await ImageSniffer.PositionPictureAsync(db, u.Id) : null,
             rank = u.Rank?.Title, unit = u.Unit?.Name,
             roles = Me.Roles.OrderBy(r => r), scouts,

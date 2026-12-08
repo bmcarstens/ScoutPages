@@ -67,7 +67,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
                 .Select(r => new { r.UserId, r.User.DisplayName, r.Status, r.IsLocked, needsConfirmation = r.RequiresGuardianConfirmation && r.GuardianConfirmedAt == null }),
         }).ToListAsync();
         var familyUsers = await db.Users.AsNoTracking().Where(u => family.Contains(u.Id) && u.IsActive && !u.IsDeleted)
-            .Select(u => new { u.Id, u.DisplayName, u.UserType }).ToListAsync();
+            .Select(u => new { u.Id, u.DisplayName, u.UserType, u.YptExpiresOn }).ToListAsync();
         // Event positions held by you and your scouts (a separate query: a DbSet inside the projection can't be translated).
         var eventIds = list.Select(e => e.Id).ToList();
         var positions = await db.EventAssignments.AsNoTracking()
@@ -82,7 +82,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             // Over: nobody can RSVP any more (still listed as upcoming for a few hours).
             ended = now > e.EndDateTime,
             // You and your scouts, if the event asks for your member type, for the quick RSVP buttons.
-            people = familyUsers.Where(u => e.RsvpUserTypes == UserType.None || (e.RsvpUserTypes & u.UserType) != 0)
+            people = familyUsers.Where(u => e.RsvpUserTypes == UserType.None || (e.RsvpUserTypes & YouthProtection.EffectiveType(u.UserType, u.YptExpiresOn)) != 0)
                 .OrderBy(u => u.Id != meId).ThenBy(u => u.DisplayName)
                 .Select(u =>
                 {
@@ -126,7 +126,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             {
                 userId = u.Id, u.DisplayName, u.UserType, isSelf = u.Id == Me.Id,
                 // Members whose type the event doesn't ask for get no RSVP buttons.
-                forThisEvent = ev.RsvpUserTypes == UserType.None || (ev.RsvpUserTypes & u.UserType) != 0,
+                forThisEvent = YouthProtection.IsOfTypes(u, ev.RsvpUserTypes),
                 eligible = errors.Count == 0, errors, warnings,
                 cost = CalculateCost(ev, u, firstYes, current),
                 defaultEmergencyContactUserId = defaultContact,
@@ -163,7 +163,6 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
                 unit = r.unit ?? (r.UserType == UserType.Scout ? "No den/patrol" : "Adults"),
                 positions = assignments.Where(a => a.UserId == r.UserId).Select(a => new { a.Id, a.position, a.title }),
             }).OrderBy(r => r.unit == "Adults").ThenBy(r => r.unit).ThenBy(r => r.DisplayName).ToList();
-        var isAttendingLeader = Me.IsLeader && await db.EventRsvps.AnyAsync(r => r.EventId == id && r.UserId == Me.Id && r.IsCurrent && r.Status == RsvpStatus.Yes);
         var myCheckIn = ev.AttendanceEnabled
             ? await db.EventAttendances.Where(a => a.EventId == id && a.UserId == Me.Id).Select(a => (DateTime?)a.CheckedInAt).FirstOrDefaultAsync() : null;
 
@@ -191,7 +190,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
                 manage = IsManager,
                 roster = await access.CanViewEventRosterAsync(id),
                 healthForms = Me.Has(SystemRoles.HealthOfficer) || myAssignments.Contains(EventPosition.HealthOfficer),
-                postMessage = isAttendingLeader,
+                postMessage = await CanPostMessageAsync(ev),
                 // Check equipment out and in for attending members.
                 quartermaster = Me.Has(SystemRoles.Quartermaster) || Me.IsLeader || myAssignments.Contains(EventPosition.Quartermaster)
                     || myAssignments.Contains(EventPosition.SeniorPatrolLeader) || myAssignments.Contains(EventPosition.AssistantSeniorPatrolLeader),
@@ -419,7 +418,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         var answerErrors = ValidateAnswers(ev, user.UserType, answers, req.Status == RsvpStatus.Yes);
         if (answerErrors.Count > 0) return Problem400(answerErrors.ToArray());
 
-        var isLeader = user.UserType == UserType.RegisteredLeader;
+        var isLeader = YouthProtection.EffectiveType(user) == UserType.RegisteredLeader;
         var row = new EventRsvp
         {
             EventId = id, UserId = userId, SubmittedByUserId = Me.Id, Status = req.Status, IsCurrent = true,
@@ -557,8 +556,10 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         if (type == null) return Problem400("Choose an event position.");
         if (type.OrgType != null && type.OrgType != UnitType) return Problem400($"{type.Title} isn't used by a {UnitType.ToString().ToLowerInvariant()}.");
         var attendee = await db.EventRsvps.Where(r => r.EventId == id && r.UserId == req.UserId && r.IsCurrent && r.Status == RsvpStatus.Yes)
-            .Select(r => new { r.User.UserType }).FirstOrDefaultAsync();
+            .Select(r => new { r.User.UserType, r.User.YptExpiresOn }).FirstOrDefaultAsync();
         if (attendee == null) return Problem400("Event positions can only be given to people attending (RSVP Yes).");
+        if (YouthProtection.Lapsed(attendee.UserType, attendee.YptExpiresOn))
+            return Problem400("This leader's Youth Protection Training has lapsed, so they can't hold event positions.");
         if ((attendee.UserType & EventPositions.HolderTypes) == 0) return Problem400("Event positions can only be given to youth and registered leaders.");
         if (await db.EventAssignments.AnyAsync(a => a.EventId == id && a.UserId == req.UserId && a.PositionTypeId == type.Id)) return NoContent();
         if (type.Builtin is { } b && EventPositions.OnePerEvent(b) && await db.EventAssignments.AnyAsync(a => a.EventId == id && a.PositionTypeId == type.Id))
@@ -733,14 +734,28 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
 
     public record EventMessageRequest(string Message, bool Expires, List<int>? PhotoDocumentIds);
 
-    /// <summary>Any attending Registered Leader may post.</summary>
+    /// <summary>
+    /// Who posts event messages: Registered Leaders attending (RSVP Yes), before, during and after the event. Once it has
+    /// ended (photos, thank-yous, lost and found), also leaders who checked in at it and Event Managers.
+    /// </summary>
+    private async Task<bool> CanPostMessageAsync(Event ev)
+    {
+        if (!Me.IsAuthenticated) return false;
+        var ended = DateTime.UtcNow > ev.EndDateTime;
+        if (ended && IsManager) return true;
+        if (!Me.IsLeader) return false;
+        if (await db.EventRsvps.AnyAsync(r => r.EventId == ev.Id && r.UserId == Me.Id && r.IsCurrent && r.Status == RsvpStatus.Yes)) return true;
+        return ended && await db.EventAttendances.AnyAsync(a => a.EventId == ev.Id && a.UserId == Me.Id);
+    }
+
+    /// <summary>Attending Registered Leaders; after the event, also leaders who checked in and Event Managers.</summary>
     [HttpPost("{id:int}/messages")]
     public async Task<IActionResult> PostMessage(int id, [FromBody] EventMessageRequest req)
     {
         var ev = await db.Events.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id);
         if (ev == null || !CanSee(ev)) return NotFound();
-        var attending = await db.EventRsvps.AnyAsync(r => r.EventId == id && r.UserId == Me.Id && r.IsCurrent && r.Status == RsvpStatus.Yes);
-        if (!Me.IsLeader || !attending) return Forbidden("Only attending Registered Leaders can post event messages.");
+        if (!await CanPostMessageAsync(ev))
+            return Forbidden("Only attending Registered Leaders (and, after the event, Event Managers) can post event messages.");
         if (string.IsNullOrWhiteSpace(req.Message) && (req.PhotoDocumentIds?.Count ?? 0) == 0) return Problem400("Message is empty.");
         var m = new EventMessage { EventId = id, UserId = Me.Id, Message = req.Message?.Trim() ?? "", Expires = req.Expires };
         foreach (var pid in (req.PhotoDocumentIds ?? []).Distinct())

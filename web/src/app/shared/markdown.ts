@@ -1,6 +1,7 @@
 import { Component, ElementRef, computed, input, model, output, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { marked } from 'marked';
+import { htmlToMarkdown } from './paste-markdown';
 
 /**
  * Markdown to HTML. Raw HTML in the text is escaped, and the [innerHTML] binding is sanitized by Angular
@@ -55,7 +56,7 @@ export class MarkdownView {
       <div class="md-preview">@if (value()) { <app-markdown [text]="value()" /> } @else { <span class="muted small">Nothing to preview.</span> }</div>
     } @else {
       <textarea #area [name]="name()" [ngModel]="value()" (ngModelChange)="value.set($event)" [placeholder]="placeholder()" [rows]="rows()"
-        (keydown)="keydown($event)" [style.min-height]="compact() ? 'auto' : minHeight()"></textarea>
+        (keydown)="keydown($event)" (paste)="paste($event)" [style.min-height]="compact() ? 'auto' : minHeight()"></textarea>
     }
     @if (!compact()) { <div class="small muted">Markdown supported: **bold**, *italic*, [link](https://…), lists, ## headings.</div> }
   </div>`,
@@ -84,6 +85,21 @@ export class MarkdownEditor {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); this.wrap('**', '**', 'bold'); }
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') { e.preventDefault(); this.wrap('*', '*', 'italic'); }
     else if (this.compact() && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.send.emit(); }
+  }
+
+  /**
+   * Formatted text pasted from a web page, Word, Google Docs or an email comes in as Markdown: bold, italic, links,
+   * headings, lists and quotes are kept; fonts, colors, images and layout are dropped. Plain text pastes as it is.
+   */
+  paste(e: ClipboardEvent) {
+    const html = e.clipboardData?.getData('text/html');
+    const el = this.area()?.nativeElement;
+    if (!html || !el) return;
+    const md = htmlToMarkdown(html);
+    if (!md) return;
+    e.preventDefault();
+    const v = this.value() ?? '', s = el.selectionStart, end = el.selectionEnd;
+    this.update(v.slice(0, s) + md + v.slice(end), s + md.length, s + md.length);
   }
 
   /** Wraps the selection (or a placeholder word) in before/after markers. */

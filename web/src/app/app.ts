@@ -118,6 +118,12 @@ import { LICENSE_NAME } from './pages/license';
         @if (confirmError()) { <span class="small">{{ confirmError() }}</span> }
       </div>
     }
+    @if (me.ypt?.lapsed) {
+      <div class="warn no-print" style="margin:0;border-radius:0">
+        Your Youth Protection Training has lapsed, so you have a Unit Adult's access only until it's renewed. Renew it with Scouting America,
+        then ask your Youth Protection Officer to update it (<a routerLink="/profile">your profile</a>).
+      </div>
+    }
   }
   <main><app-deployment-info /><router-outlet /></main>
   <app-health-access />

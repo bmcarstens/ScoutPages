@@ -86,7 +86,7 @@ public class ChannelsController(AppDbContext db, AccessService access, Audit aud
         if (c == null) return NotFound();
         if (await ChannelRules.RefreshAsync(db, c)) await BroadcastStatus(c);
         var members = await db.ChannelMembers.AsNoTracking().Where(m => m.ChannelId == id)
-            .Select(m => new { m.UserId, m.User.DisplayName, m.User.UserType, m.User.IsActive, isDeleted = m.User.IsDeleted, m.AddedAt, m.LastReadAt, m.IsFavorite, m.User.PhotoDocumentId })
+            .Select(m => new { m.UserId, m.User.DisplayName, m.User.UserType, m.User.YptExpiresOn, m.User.IsActive, isDeleted = m.User.IsDeleted, m.AddedAt, m.LastReadAt, m.IsFavorite, m.User.PhotoDocumentId })
             .ToListAsync();
         var isMember = members.Any(m => m.UserId == Me.Id);
         var mine = members.FirstOrDefault(m => m.UserId == Me.Id);
@@ -97,7 +97,7 @@ public class ChannelsController(AppDbContext db, AccessService access, Audit aud
             members = members.Select(m => new
             {
                 m.UserId, m.DisplayName, m.UserType, m.AddedAt, m.LastReadAt, m.PhotoDocumentId, active = m.IsActive && !m.isDeleted,
-                countsAsLeader = m.IsActive && !m.isDeleted && m.UserType is UserType.RegisteredLeader or UserType.ExternalRegisteredLeader
+                countsAsLeader = m.IsActive && !m.isDeleted && YouthProtection.EffectiveType(m.UserType, m.YptExpiresOn) is UserType.RegisteredLeader or UserType.ExternalRegisteredLeader
             }),
             canAddMembers = isMember || IsYpo,
             canRemoveMembers = isMember || IsYpo,

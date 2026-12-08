@@ -4,7 +4,7 @@ import { RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
 import { Auth } from '../core/auth';
 import { ChatButton } from '../shared/chat-button';
-import { MemberRecordData, MemberRecordView, hasMemberRecord } from '../shared/member-record';
+import { MemberRecordData, MemberRecordView, YptStatus, hasMemberRecord } from '../shared/member-record';
 
 /**
  * A member's profile card: name, photo, rank and positions, their Member Record from Scoutbook (once synced), and a button to chat with them (a youth member's guardians
@@ -39,10 +39,10 @@ import { MemberRecordData, MemberRecordView, hasMemberRecord } from '../shared/m
       }
       @if (canSeeFull()) { <p style="margin-top:1rem"><a [routerLink]="['/members', p.id]">{{ isMyScout() ? 'Update their profile' : 'Full profile' }}</a></p> }
     </div>
-    @if (hasRecord(p.memberRecord)) {
+    @if (hasRecord(p.memberRecord, p.ypt)) {
       <div class="card" style="flex:1 1 340px;max-width:520px;margin:0">
         <h2 style="margin-top:0">Member Record</h2>
-        <app-member-record [record]="p.memberRecord" [bare]="true" />
+        <app-member-record [record]="p.memberRecord" [ypt]="p.ypt" [bare]="true" />
       </div>
     }
     </div>
@@ -53,7 +53,7 @@ export class PersonPage implements OnDestroy {
   private auth = inject(Auth);
   id = input.required<string>();
   p = signal<{ id: number; displayName: string; photoDocumentId?: number; isYouth?: boolean; age?: number | null; positionIconUrl?: string | null; rank?: string; rankIconUrl?: string; unit?: string; unitIconUrl?: string;
-    positions: { title: string; iconUrl?: string }[]; awards?: { title: string; dateEarned?: string; iconUrl?: string }[]; memberRecord?: MemberRecordData | null } | null>(null);
+    positions: { title: string; iconUrl?: string }[]; awards?: { title: string; dateEarned?: string; iconUrl?: string }[]; memberRecord?: MemberRecordData | null; ypt?: YptStatus | null } | null>(null);
   photo = signal<string | null>(null);
   err = signal('');
   hasRecord = hasMemberRecord;

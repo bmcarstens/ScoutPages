@@ -2464,6 +2464,15 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                     b.Property<int>("UserType")
                         .HasColumnType("INTEGER");
 
+                    b.Property<DateTime?>("YptExpiresOn")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("YptSource")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("YptUpdatedAt")
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CalendarToken")

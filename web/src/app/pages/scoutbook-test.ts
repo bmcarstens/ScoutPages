@@ -105,6 +105,7 @@ interface Sets { both: string[]; onlyScoutbook: string[]; onlyScoutPages: string
           <div><strong>{{ r.scoutbook.name }}</strong> <span class="muted small">{{ r.scoutbook.isYouth ? 'Youth' : 'Adult' }}</span></div>
           <div class="small">Member ID {{ r.scoutbook.memberId }}@if (r.scoutbook.userId) { · Scoutbook user {{ r.scoutbook.userId }} }</div>
           @if (r.scoutbook.isYouth) { <div>Rank: {{ r.scoutbook.rank || '—' }}</div> }
+          @else { <div>Youth Protection Training: {{ r.scoutbook.yptExpiresOn ? (r.scoutbook.yptStatus === 'expired' ? 'expired ' : 'expires ') + (r.scoutbook.yptExpiresOn | date: 'mediumDate') : 'not found in the roster' }}</div> }
           @for (s of sections; track s.key) {
             @if (s.key !== 'meritBadges' && s.key !== 'ranks' || r.scoutbook.isYouth) {
               <h3 class="group-heading" style="margin-top:.8rem">{{ s.label }} ({{ r.scoutbook[s.key].length }})</h3>
@@ -161,9 +162,9 @@ interface Sets { both: string[]; onlyScoutbook: string[]; onlyScoutPages: string
       <div class="card">
         <h2 style="margin-top:0">What Sync would save</h2>
         <p class="small muted">The Member Record as it would appear on the member's profile card: only completed ranks, merit badges and awards,
-          and named positions. Nothing private is kept.</p>
+          and named positions, and (adults) when Youth Protection Training expires, which Sync also saves as their YPT status. Nothing private is kept.</p>
         <app-member-record [record]="r.memberRecord" />
-        @if (!r.memberRecord?.rank && !r.memberRecord?.ranks?.length && !r.memberRecord?.meritBadges?.length && !r.memberRecord?.awards?.length && !r.memberRecord?.positions?.length) {
+        @if (!r.memberRecord?.rank && !r.memberRecord?.ranks?.length && !r.memberRecord?.meritBadges?.length && !r.memberRecord?.awards?.length && !r.memberRecord?.positions?.length && !r.memberRecord?.yptExpiresOn) {
           <p class="muted small">Nothing complete to save.</p>
         }
       </div>

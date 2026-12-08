@@ -68,7 +68,7 @@ public class Reminders(AppDbContext db, Notifier notifier, MemberEmails memberEm
             foreach (var p in posts)
             {
                 var path = p.IsPage ? (p.PageSlug != null ? $"/pages/{p.PageSlug}" : "/") : $"/posts/{p.Id}";
-                foreach (var u in users.Where(u => (p.Audience == UserType.None || (u.UserType & p.Audience) != 0) && !confirmed.Contains((p.Id, u.Id))))
+                foreach (var u in users.Where(u => YouthProtection.IsOfTypes(u, p.Audience) && !confirmed.Contains((p.Id, u.Id))))
                     Add(u.Id, Section.Posts, $"[{Announcements.Escape(p.Title)}]({Link(path)})");
             }
         }

@@ -19,7 +19,7 @@ public static class EventLogic
     {
         var errors = new List<string>();
         var warnings = new List<string>();
-        if (ev.RsvpUserTypes != UserType.None && (ev.RsvpUserTypes & u.UserType) == 0)
+        if (!YouthProtection.IsOfTypes(u, ev.RsvpUserTypes))
             errors.Add("This event isn't asking for RSVPs from your member type.");
 
         if (u.UserType == UserType.Scout)
@@ -52,7 +52,7 @@ public static class EventLogic
     {
         if (current == null || current.Status != RsvpStatus.Yes) return 0m;
         var date = firstYes ?? current.CreatedAt;
-        var tiers = ev.Costs.Where(c => c.AppliesToUserTypes == UserType.None || (c.AppliesToUserTypes & u.UserType) != 0).ToList();
+        var tiers = ev.Costs.Where(c => c.AppliesToUserTypes == UserType.None || (c.AppliesToUserTypes & YouthProtection.EffectiveType(u)) != 0).ToList();
         var tier = tiers.Where(c => c.AppliesUntil != null && date <= c.AppliesUntil).OrderBy(c => c.AppliesUntil).FirstOrDefault()
                    ?? tiers.FirstOrDefault(c => c.AppliesUntil == null)
                    ?? tiers.OrderByDescending(c => c.AppliesUntil).FirstOrDefault();

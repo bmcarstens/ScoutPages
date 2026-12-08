@@ -11,7 +11,8 @@ namespace ScoutPages.Api.Services;
 /// </summary>
 public record MemberRecord(
     string Source, DateTime SyncedAt, string? MemberType, string? Rank,
-    List<MemberRecord.Entry> Ranks, List<MemberRecord.Entry> MeritBadges, List<MemberRecord.Entry> Awards, List<MemberRecord.Position> Positions)
+    List<MemberRecord.Entry> Ranks, List<MemberRecord.Entry> MeritBadges, List<MemberRecord.Entry> Awards, List<MemberRecord.Position> Positions,
+    DateOnly? YptExpiresOn = null)
 {
     /// <summary>Something earned: its name, when (if known), and its picture (a merit badge's emblem).</summary>
     public record Entry(string Name, DateOnly? Date, string? Program, string? ImageUrl);
@@ -52,7 +53,8 @@ public record MemberRecord(
 
     /// <summary>The unified record from what was read from Scoutbook.</summary>
     public static MemberRecord FromScoutbook(bool isYouth, string? rank, IEnumerable<ScoutbookClient.Item> ranks,
-        IEnumerable<ScoutbookClient.Item> meritBadges, IEnumerable<ScoutbookClient.Item> awards, IEnumerable<ScoutbookClient.Item> positions)
+        IEnumerable<ScoutbookClient.Item> meritBadges, IEnumerable<ScoutbookClient.Item> awards, IEnumerable<ScoutbookClient.Item> positions,
+        DateOnly? yptExpiresOn = null)
     {
         var earnedRanks = EarnedOnly(ranks);
         return new MemberRecord("Scoutbook", DateTime.UtcNow, isYouth ? "Youth" : "Adult",
@@ -62,6 +64,7 @@ public record MemberRecord(
             positions.Where(p => !string.IsNullOrWhiteSpace(p.Name))
                 .Select(p => new Position(p.Name.Trim(), Date(p.StartDate), Date(p.EndDate), Date(p.EndDate) == null, p.ImageUrl))
                 .DistinctBy(p => (p.Name.ToLowerInvariant(), p.Start))
-                .OrderByDescending(p => p.Current).ThenByDescending(p => p.Start ?? DateOnly.MinValue).ToList());
+                .OrderByDescending(p => p.Current).ThenByDescending(p => p.Start ?? DateOnly.MinValue).ToList(),
+            yptExpiresOn);
     }
 }

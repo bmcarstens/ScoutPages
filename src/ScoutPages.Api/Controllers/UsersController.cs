@@ -80,7 +80,7 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
                 rank = u.Rank!.Title, rankIcon = u.Rank!.IconVersion, u.UnitId, unit = u.Unit!.Name, unitIcon = u.Unit!.IconVersion,
                 positions = u.Positions.OrderBy(p => p.Position.Ordinal).ThenBy(p => p.Position.Title).Select(p => new { p.PositionId, p.Position.Title, p.Position.IconVersion }).ToList(),
                 awards = u.Awards.OrderByDescending(a => a.DateEarned).Select(a => new { a.AwardId, a.Award.Title, a.DateEarned, a.Award.IconVersion }).ToList(),
-                u.MemberRecord,
+                u.MemberRecord, u.UserType, u.YptExpiresOn,
             }).FirstOrDefaultAsync();
         if (card == null) return NotFound();
         var record = MemberRecord.Parse(card.MemberRecord);
@@ -103,6 +103,9 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
                 record.Source, record.SyncedAt, record.Rank,
                 ranks = record.Ranks, meritBadges = record.MeritBadges, awards = record.Awards, positions = record.Positions,
             },
+            // Youth Protection Training: adults only, for the member, leaders, User Managers and Youth Protection Officers.
+            ypt = card.isScout || !(id == Me.Id || Me.IsLeader || Me.Has(SystemRoles.UserManager) || IsYpo) ? null
+                : YptView(card.UserType, card.YptExpiresOn, null),
         });
     }
 
@@ -159,6 +162,10 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
             allergies = full || Me.IsLeader || isHealthOfficer ? u.Allergies : null,
             scoutAccountId = full || Me.IsLeader ? u.ScoutAccountId : null,
             canEditSwim = Me.Has(SystemRoles.UserManager) || isHealthOfficer,
+            // Youth Protection Training: adults only, for the member, their guardians, leaders, User Managers and Youth
+            // Protection Officers. Only a Youth Protection Officer changes it.
+            ypt = u.UserType == UserType.Scout || !(full || Me.IsLeader || seesYouth) ? null : YptView(u.UserType, u.YptExpiresOn, u),
+            canEditYpt = u.UserType != UserType.Scout && IsYpo,
             u.RankId, rank = rank?.Title, rankIconUrl = rank == null ? null : ImageSniffer.IconUrl("ranks", rank.Id, rank.IconVersion),
             u.UnitId, unit = unitRow?.Name, unitIconUrl = unitRow == null ? null : ImageSniffer.IconUrl("units", unitRow.Id, unitRow.IconVersion),
             u.SwimClassificationId, swimClassification = u.SwimClassification?.Title, u.SwimClassificationDate,
@@ -563,6 +570,41 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         return NoContent();
     }
 
+    private bool IsYpo => Me.Has(SystemRoles.YouthProtectionOfficer);
+
+    /// <summary>Youth Protection Training status (the source and update time for the full profile only).</summary>
+    private static object YptView(UserType type, DateOnly? expiresOn, User? full) => new
+    {
+        expiresOn, status = YouthProtection.Status(expiresOn),
+        // A registered leader whose training lapsed has a Unit Adult's access only.
+        lapsed = YouthProtection.Lapsed(type, expiresOn),
+        appliesToType = (type & YouthProtection.LeaderTypes) != 0,
+        source = full?.YptSource, updatedAt = full?.YptUpdatedAt,
+    };
+
+    public record YptUpdate(DateOnly? ExpiresOn);
+
+    /// <summary>
+    /// Sets (or clears, null) when an adult member's Youth Protection Training expires. Youth Protection Officers only.
+    /// A registered leader whose training has lapsed has only a Unit Adult's access from their next request.
+    /// </summary>
+    [HttpPut("{id:int}/ypt")]
+    public async Task<IActionResult> UpdateYpt(int id, [FromBody] YptUpdate req)
+    {
+        if (!IsYpo) return Forbidden("Only a Youth Protection Officer can change Youth Protection Training.");
+        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+        if (u == null) return NotFound();
+        if (u.UserType == UserType.Scout) return Problem400("Youth Protection Training is for adult members.");
+        if (req.ExpiresOn is { } d && (d.Year < 1990 || d > YouthProtection.Today.AddYears(5)))
+            return Problem400("Enter a valid expiration date.");
+        u.YptExpiresOn = req.ExpiresOn;
+        u.YptSource = req.ExpiresOn == null ? null : $"Youth Protection Officer {Me.User!.DisplayName}";
+        u.YptUpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+        await audit.LogAsync("YptChanged", "User", id, $"expiresOn={req.ExpiresOn:yyyy-MM-dd} status={YouthProtection.Status(req.ExpiresOn)}");
+        return NoContent();
+    }
+
     /// <summary>No deletion: flags the user deleted, hides them and revokes sessions.</summary>
     [HttpDelete("{id:int}")]
     public async Task<IActionResult> Delete(int id)
@@ -616,6 +658,7 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
 
         // Everything else on the profile, except the email and display name.
         u.Phone = null; u.PhoneNumber = null; u.Address = null; u.DateOfBirth = null; u.Gender = null; u.ScoutAccountId = null; u.TimeZone = null; u.MemberRecord = null;
+        u.YptExpiresOn = null; u.YptSource = null; u.YptUpdatedAt = null;
         u.Allergies = null; u.SwimClassificationId = null; u.SwimClassificationDate = null;
         u.HealthDocumentDate = null; u.HealthFormTypeId = null; u.HealthDocumentType = null;
         u.RankId = null; u.UnitId = null; u.PrimaryContactUserId = null; u.CalendarToken = null; u.SocialProviderId = null;

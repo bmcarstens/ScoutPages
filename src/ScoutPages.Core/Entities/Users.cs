@@ -46,6 +46,14 @@ public class User : IdentityUser<int>, ISoftDelete, IOrgScoped
     /// "Member Record" on the profile card. Null until synced.
     /// </summary>
     public string? MemberRecord { get; set; }
+    /// <summary>
+    /// When the member's Youth Protection Training expires (null: not known). Set by a Youth Protection Officer or by a
+    /// Scoutbook sync. A registered leader whose training has lapsed gets only a Unit Adult's access (see YouthProtection).
+    /// </summary>
+    public DateOnly? YptExpiresOn { get; set; }
+    /// <summary>Where YptExpiresOn came from: "Scoutbook" or the Youth Protection Officer who entered it.</summary>
+    public string? YptSource { get; set; }
+    public DateTime? YptUpdatedAt { get; set; }
     /// <summary>Secret key in the address of the member's calendar feed (see CalendarController); null until first asked for.</summary>
     public string? CalendarToken { get; set; }
     /// <summary>Two-step verification for email-and-password sign-in: "authenticator" or "email" (with TwoFactorEnabled); null when off.</summary>

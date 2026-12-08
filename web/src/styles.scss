@@ -170,10 +170,11 @@ app-focus-image { display: block; }
 app-focus-image img { display: block; width: 100%; border-radius: 8px; cursor: zoom-in; }
 app-focus-image:not(.focus-header):not(.focus-side) { visibility: hidden; height: 0; overflow: hidden; }
 app-focus-image.focus-header { margin: 0 0 1rem; }
-app-focus-image.focus-header img { max-height: 360px; object-fit: cover; }
+/* The whole header image, scaled to the width (no cropping, whatever its height). */
+app-focus-image.focus-header img { height: auto; object-fit: contain; }
 app-focus-image.focus-side { float: right; width: min(40%, 320px); margin: 0 0 .8rem 1rem; }
 app-focus-image.focus-side img { width: auto; max-width: 100%; max-height: 380px; margin-left: auto; }
-app-focus-image.compact.focus-header img { max-height: 120px; }
+app-focus-image.compact.focus-header img { max-height: 120px; object-fit: cover; }
 app-focus-image.compact.focus-side { width: auto; max-width: min(30%, 140px); }
 app-focus-image.compact.focus-side img { max-height: 100px; }
 @media (max-width: 600px) { app-focus-image.focus-side { float: none; width: 100%; margin: 0 0 1rem; } }

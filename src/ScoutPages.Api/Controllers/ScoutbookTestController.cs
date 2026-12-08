@@ -127,6 +127,7 @@ public class ScoutbookTestController(ScoutbookClient scoutbook, IMemoryCache cac
             scoutbook = new
             {
                 name = f.Name, memberId = f.MemberId ?? memberId, userId = f.UserId, isYouth = f.IsYouth, rank = f.Rank,
+                yptExpiresOn = f.YptExpiresOn, yptStatus = f.IsYouth ? null : YouthProtection.Status(f.YptExpiresOn),
                 ranks = f.Ranks, meritBadges = f.MeritBadges, awards = f.Awards, positions = f.Positions, raw = f.Raw,
             },
             // What a sync would save: only what's complete.
@@ -153,10 +154,11 @@ public class ScoutbookTestController(ScoutbookClient scoutbook, IMemoryCache cac
         if (!f.Found) return Problem400($"Member ID {memberId} isn't on this unit's Scoutbook rosters, so there's nothing to sync.");
         var record = f.ToRecord();
         user.MemberRecord = record.ToJson();
+        var ypt = ApplyYpt(user, f);
         await db.SaveChangesAsync(ct);
         await audit.LogAsync("MemberRecordSynced", "User", user.Id,
-            $"source=Scoutbook; memberId={memberId}; ranks={record.Ranks.Count}; meritBadges={record.MeritBadges.Count}; awards={record.Awards.Count}; positions={record.Positions.Count}");
-        return Ok(new { userId = user.Id, user.DisplayName, memberRecord = record, f.Errors });
+            $"source=Scoutbook; memberId={memberId}; ranks={record.Ranks.Count}; meritBadges={record.MeritBadges.Count}; awards={record.Awards.Count}; positions={record.Positions.Count}; ypt={ypt}");
+        return Ok(new { userId = user.Id, user.DisplayName, memberRecord = record, f.Errors, yptUpdated = ypt != "unchanged" });
     }
 
     public record SyncAllRequest(string? OrganizationGuid);
@@ -202,12 +204,14 @@ public class ScoutbookTestController(ScoutbookClient scoutbook, IMemoryCache cac
                 var f = await FetchAsync(s, memberId, org, ct, rosters);
                 var record = f.ToRecord();
                 u.MemberRecord = record.ToJson();
+                var ypt = ApplyYpt(u, f);
                 await db.SaveChangesAsync(ct);
                 await audit.LogAsync("MemberRecordSynced", "User", u.Id,
-                    $"source=Scoutbook; memberId={memberId}; ranks={record.Ranks.Count}; meritBadges={record.MeritBadges.Count}; awards={record.Awards.Count}; positions={record.Positions.Count}; all=true");
+                    $"source=Scoutbook; memberId={memberId}; ranks={record.Ranks.Count}; meritBadges={record.MeritBadges.Count}; awards={record.Awards.Count}; positions={record.Positions.Count}; ypt={ypt}; all=true");
                 synced++;
                 results.Add(new { userId = u.Id, u.DisplayName, memberId, status = "synced", f.Errors,
-                    counts = new { ranks = record.Ranks.Count, meritBadges = record.MeritBadges.Count, awards = record.Awards.Count, positions = record.Positions.Count } });
+                    counts = new { ranks = record.Ranks.Count, meritBadges = record.MeritBadges.Count, awards = record.Awards.Count, positions = record.Positions.Count },
+                    yptExpiresOn = record.YptExpiresOn });
             }
             catch (ExpiredException)
             {
@@ -227,6 +231,18 @@ public class ScoutbookTestController(ScoutbookClient scoutbook, IMemoryCache cac
         return Ok(new { synced, notFound, failed, stopped = (string?)null, rosterErrors = rosters.Errors, results });
     }
 
+    /// <summary>
+    /// Saves the Youth Protection Training expiration Scoutbook gave for an adult (none given: left as it is). Returns
+    /// what happened, for the audit log.
+    /// </summary>
+    private static string ApplyYpt(User user, Fetched f)
+    {
+        if (f.IsYouth || user.UserType == UserType.Scout || f.YptExpiresOn is not { } d) return "unchanged";
+        if (user.YptExpiresOn == d && user.YptSource == "Scoutbook") return "unchanged";
+        user.YptExpiresOn = d; user.YptSource = "Scoutbook"; user.YptUpdatedAt = DateTime.UtcNow;
+        return $"{d:yyyy-MM-dd}";
+    }
+
     private IActionResult? Check(LookupRequest req)
     {
         if (string.IsNullOrWhiteSpace(req.MemberId)) return Problem400("Enter a member ID.");
@@ -241,13 +257,14 @@ public class ScoutbookTestController(ScoutbookClient scoutbook, IMemoryCache cac
 
     /// <summary>What Scoutbook has for a member (read loosely), and what couldn't be read.</summary>
     private record Fetched(bool Found, List<string> Errors, string? Name = null, string? MemberId = null, string? UserId = null, bool IsYouth = false,
-        string? Rank = null, List<Item>? RankList = null, List<Item>? BadgeList = null, List<Item>? AwardList = null, List<Item>? PositionList = null, object? Raw = null)
+        string? Rank = null, List<Item>? RankList = null, List<Item>? BadgeList = null, List<Item>? AwardList = null, List<Item>? PositionList = null, object? Raw = null,
+        DateOnly? YptExpiresOn = null)
     {
         public List<Item> Ranks => RankList ?? [];
         public List<Item> MeritBadges => BadgeList ?? [];
         public List<Item> Awards => AwardList ?? [];
         public List<Item> Positions => PositionList ?? [];
-        public MemberRecord ToRecord() => MemberRecord.FromScoutbook(IsYouth, Rank, Ranks, MeritBadges, Awards, Positions);
+        public MemberRecord ToRecord() => MemberRecord.FromScoutbook(IsYouth, Rank, Ranks, MeritBadges, Awards, Positions, YptExpiresOn);
     }
 
     /// <summary>A unit's Scoutbook rosters, read once for syncing everyone (null when one couldn't be read).</summary>
@@ -326,7 +343,9 @@ public class ScoutbookTestController(ScoutbookClient scoutbook, IMemoryCache cac
         var rank = LatestRank(ranks.Items) ?? Pick(entry, "currentRank", "rankName", "highestRanksAwarded", "rank");
         return new Fetched(true, errors, name, Pick(entry, "memberId", "memberID", "bsaMemberId"), userId, isYouth, rank,
             ranks.Items, badges.Items, awards.Items, positions,
-            new { roster = Redact(entry), ranks = ranks.Raw, meritBadges = badges.Raw, awards = awards.Raw, leadership = leadership.Raw });
+            new { roster = Redact(entry), ranks = ranks.Raw, meritBadges = badges.Raw, awards = awards.Raw, leadership = leadership.Raw },
+            // Youth Protection Training: adults, from the adult roster (when Scoutbook includes it).
+            isYouth ? null : YptExpiration(entry));
     }
 
     private const string BadgeCatalogKey = "scoutbook-test:merit-badge-images";

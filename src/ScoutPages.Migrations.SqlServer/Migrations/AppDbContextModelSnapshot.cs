@@ -2564,6 +2564,15 @@ namespace ScoutPages.Migrations.SqlServer.Migrations
                     b.Property<int>("UserType")
                         .HasColumnType("int");
 
+                    b.Property<DateTime?>("YptExpiresOn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("YptSource")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("YptUpdatedAt")
+                        .HasColumnType("datetime2");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CalendarToken")

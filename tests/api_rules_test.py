@@ -148,7 +148,7 @@ check("a guardian updates their scout's profile", req("PUT", f"/api/users/{ids['
 sm_pos = next(x for x in lk["positions"] if x["title"] == "Scoutmaster")
 req("PUT", f"/api/users/{ids['D']}/positions", [sm_pos["id"]], A)
 card = req("GET", f"/api/users/{ids['D']}/card", token=S)
-check("any member can view a profile card", card[0] == 200 and set(card[1]) == {"id", "displayName", "photoDocumentId", "isYouth", "age", "positionIconUrl", "rank", "rankIconUrl", "unit", "unitIconUrl", "positions", "awards", "memberRecord"}, card)
+check("any member can view a profile card", card[0] == 200 and set(card[1]) == {"id", "displayName", "photoDocumentId", "isYouth", "age", "positionIconUrl", "rank", "rankIconUrl", "unit", "unitIconUrl", "positions", "awards", "memberRecord", "ypt"}, card)
 check("profile card has no private details", "email" not in card[1] and "phone" not in card[1])
 eagle = next(a["id"] for a in lk["awards"] if a["title"] == "Eagle Scout")
 check("non-UM can't give awards", req("POST", f"/api/users/{ids['D']}/awards", {"awardId": eagle}, S)[0] == 403)
@@ -751,6 +751,44 @@ check("User Manager records a swim test", req("PUT", f"/api/users/{ids['C']}/swi
 check("swim test needs a date", req("PUT", f"/api/users/{ids['C']}/swim", {"swimClassificationId": lk["swimClassifications"][1]["id"]}, D)[0] == 400)
 check("other members can't set swim tests", req("PUT", f"/api/users/{ids['C']}/swim", {"swimClassificationId": None}, G)[0] == 403)
 
+# Youth Protection Training
+import datetime as _dt
+Yt = reg("ypo@x.org", "Ypo Officer", 4); yid = me(Yt)["id"]; req("POST", f"/api/users/{yid}/approve", token=A)
+Qt = reg("lapse@x.org", "Lapsing Leader", 4); qid = me(Qt)["id"]; req("POST", f"/api/users/{qid}/approve", token=A)
+check("SM gives the Youth Protection Officer role", req("PUT", f"/api/users/{yid}/roles", [YPO], A)[0] == 204)
+check("UM gives the leader User Manager", req("PUT", f"/api/users/{qid}/roles", [UM], A)[0] == 204)
+q = me(Qt)
+check("YPT starts unknown, with full leader access", q["ypt"]["status"] == "unknown" and not q["ypt"]["lapsed"] and q["userType"] == 4
+      and "User Manager" in q["roles"], q)
+check("only a Youth Protection Officer sets YPT", req("PUT", f"/api/users/{qid}/ypt", {"expiresOn": "2020-01-01"}, D)[0] == 403
+      and req("PUT", f"/api/users/{qid}/ypt", {"expiresOn": "2020-01-01"}, Qt)[0] == 403)
+check("YPT is for adults only", req("PUT", f"/api/users/{ids['S']}/ypt", {"expiresOn": "2030-01-01"}, Yt)[0] == 400)
+check("YPT date must be sensible", req("PUT", f"/api/users/{qid}/ypt", {"expiresOn": "1900-01-01"}, Yt)[0] == 400)
+check("YPO records an expired YPT", req("PUT", f"/api/users/{qid}/ypt", {"expiresOn": "2020-01-01"}, Yt)[0] == 204)
+q = me(Qt)
+check("lapsed leader has a Unit Adult's access", q["userType"] == 2 and q["actualUserType"] == 4 and q["ypt"]["lapsed"]
+      and q["ypt"]["status"] == "expired" and q["roles"] == [], q)
+check("...so no leader-only pages", req("GET", "/api/users/roster", token=Qt)[0] == 403)
+check("...and no User Manager powers", req("PUT", f"/api/users/{ids['G']}/swim", {"swimClassificationId": None}, Qt)[0] == 403)
+check("...and they don't count toward two-deep leadership", req("POST", "/api/channels", {"name": "ypt", "memberIds": [ids['S'], qid, ids['C']]}, S)[0] == 400)
+qp = req("GET", f"/api/users/{qid}", token=Yt)[1]
+check("YPO sees and can edit YPT on the profile", qp["canEditYpt"] and qp["ypt"]["expiresOn"] == "2020-01-01" and qp["ypt"]["lapsed"]
+      and "Ypo Officer" in (qp["ypt"]["source"] or ""), qp)
+check("others can't edit it", req("GET", f"/api/users/{qid}", token=D)[1]["canEditYpt"] is False)
+check("YPT is on the profile card for leaders", req("GET", f"/api/users/{qid}/card", token=A)[1]["ypt"]["status"] == "expired")
+check("...not for other members", req("GET", f"/api/users/{qid}/card", token=G)[1]["ypt"] is None)
+check("...and never for youth", req("GET", f"/api/users/{ids['S']}/card", token=A)[1]["ypt"] is None)
+check("YPT change is audited", any(l["action"] == "YptChanged" and l["entityId"] == qid for l in req("GET", "/api/audit?take=50", token=A)[1]["rows"]))
+soon = (_dt.date.today() + _dt.timedelta(days=30)).isoformat()
+later = (_dt.date.today() + _dt.timedelta(days=700)).isoformat()
+check("YPO renews it", req("PUT", f"/api/users/{qid}/ypt", {"expiresOn": soon}, Yt)[0] == 204)
+q = me(Qt)
+check("expiring soon still has full access", q["ypt"]["status"] == "expiring" and q["userType"] == 4 and "User Manager" in q["roles"], q)
+req("PUT", f"/api/users/{qid}/ypt", {"expiresOn": later}, Yt)
+check("current YPT", me(Qt)["ypt"]["status"] == "current")
+check("renewed leader counts toward two-deep again", req("POST", "/api/channels", {"name": "ypt", "memberIds": [ids['S'], qid, ids['C']]}, S)[0] in (200, 201))
+check("YPO clears it", req("PUT", f"/api/users/{qid}/ypt", {"expiresOn": None}, Yt)[0] == 204 and me(Qt)["ypt"]["status"] == "unknown")
+
 s, t = req("POST", "/api/system/test-accounts", token=Bt)
 check("non-SM can't generate test accounts", s in (401, 403))
 s, t = req("POST", "/api/system/test-accounts", token=A)
@@ -938,6 +976,10 @@ e_ = next((e for e in req("GET", "/api/events", token=D)[1] if e["id"] == over_i
 check("an event stays under upcoming for 6 hours after it ends", e_ is not None and e_["ended"] is True and e_["rsvpOpen"] is False, e_)
 check("...but nobody can RSVP to it, not even an Event Manager", req("POST", f"/api/events/{over_id}/rsvp/{ids['D']}", {"status": 1}, D)[0] == 403
       and req("POST", f"/api/events/{over_id}/rsvp/{ids['D']}", {"status": 1}, A)[0] == 403)
+check("after the event an Event Manager can post event messages", req("GET", f"/api/events/{over_id}", token=A)[1]["permissions"]["postMessage"]
+      and req("POST", f"/api/events/{over_id}/messages", {"message": "Thanks, everyone!", "expires": False}, A)[0] == 200)
+check("...but not other members", req("POST", f"/api/events/{over_id}/messages", {"message": "x", "expires": False}, G)[0] == 403
+      and req("GET", f"/api/events/{over_id}", token=G)[1]["permissions"]["postMessage"] is False)
 s, b = req("POST", "/api/events", {**just_over, "title": "Long over", "startDateTime": iso(-12), "endDateTime": iso(-7)}, A); long_id = b.get("id")
 check("after 6 hours it moves to past events", all(e["id"] != long_id for e in req("GET", "/api/events", token=D)[1])
       and any(e["id"] == long_id for e in req("GET", "/api/events?past=true", token=D)[1]))

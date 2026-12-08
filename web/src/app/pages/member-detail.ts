@@ -281,6 +281,23 @@ import { ChatButton } from '../shared/chat-button';
               <button (click)="saveAccount()" [disabled]="acct.userName.trim() === (u.userName ?? '') && acct.email.trim() === (u.email ?? '')">Save</button>
             </div>
           }
+          @if (u.ypt; as y) {
+            <div class="card">
+              <h2 style="margin-top:0">Youth Protection Training</h2>
+              <div><span class="badge" [class.green]="y.status === 'current'" [class.amber]="y.status === 'expiring'" [class.red]="y.status === 'expired'">{{ yptLabel(y.status) }}</span>
+                @if (y.expiresOn) { <span class="small"> {{ y.status === 'expired' ? 'Expired' : 'Expires' }} {{ y.expiresOn | date: 'mediumDate' }}</span> }</div>
+              @if (y.lapsed) {
+                <p class="warn small">{{ isSelf() ? 'Your' : 'Their' }} training has lapsed, so {{ isSelf() ? 'you have' : 'they have' }} only a Unit Adult's access (no leader roles, and not counted toward two-deep leadership) until it's renewed.</p>
+              }
+              @if (u.canEditYpt) {
+                <div class="row"><label>Expires on <input type="date" [(ngModel)]="yptExpiresOn"></label></div>
+                <button (click)="saveYpt()" [disabled]="(yptExpiresOn || null) === (y.expiresOn ?? null)">Save</button>
+                @if (y.expiresOn) { <button class="secondary" (click)="yptExpiresOn = ''; saveYpt()">Clear</button> }
+              }
+              @if (y.source) { <p class="small muted">From {{ y.source }}@if (y.updatedAt) { , {{ y.updatedAt | date: 'mediumDate' }}}.</p> }
+              <p class="small muted">Kept by the Youth Protection Officer, or synced from Scoutbook. A registered leader whose training has lapsed has a Unit Adult's access only.</p>
+            </div>
+          }
           <div class="card">
             <h2 style="margin-top:0">Family & contacts</h2>
             @if (guardianView()) { <div class="ok small">You're updating {{ u.displayName }}'s profile as their guardian.</div> }
@@ -498,6 +515,7 @@ export class MemberDetailPage {
       this.acct = { userName: u.userName ?? '', email: u.email ?? '' };
       this.allergies = u.allergies ?? '';
       this.sw = { swimClassificationId: u.swimClassificationId ?? null, swimClassificationDate: u.swimClassificationDate ?? '' };
+      this.yptExpiresOn = u.ypt?.expiresOn ?? '';
       this.h = { ...this.h, completedOn: u.healthDocumentDate ?? '', typeId: u.healthFormTypeId ?? this.h.typeId };
       // A tab this viewer doesn't have (an old link, or someone else's page) falls back to the profile.
       if (!this.tabs().some(t => t.key === this.tab())) this.tab.set('profile');
@@ -526,6 +544,12 @@ export class MemberDetailPage {
   saveSwim() {
     this.run(() => this.api.put(`/api/users/${this.u().id}/swim`, { swimClassificationId: this.sw.swimClassificationId,
       swimClassificationDate: this.sw.swimClassificationId ? this.sw.swimClassificationDate || null : null }), 'Swim classification saved.');
+  }
+  /** Youth Protection Training expiration (Youth Protection Officers edit it). */
+  yptExpiresOn = '';
+  yptLabel(status: string) { return ({ current: 'Current', expiring: 'Expiring soon', expired: 'Expired', unknown: 'Not recorded' } as any)[status] ?? status; }
+  saveYpt() {
+    this.run(() => this.api.put(`/api/users/${this.u().id}/ypt`, { expiresOn: this.yptExpiresOn || null }), 'Youth Protection Training saved.');
   }
   saveRoles() { this.run(() => this.api.put(`/api/users/${this.u().id}/roles`, this.roleIds), 'Roles saved.'); }
   addAward() {

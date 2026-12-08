@@ -190,9 +190,49 @@ public class ScoutbookClient(IHttpClientFactory http)
         return list;
     }
 
+    private static readonly Regex YptKey = new(@"ypt|youth_?protection|^yp", RegexOptions.IgnoreCase);
+    private static readonly Regex YptName = new(@"\bypt\b|youth protection training|safeguarding youth|^\s*youth protection\s*$", RegexOptions.IgnoreCase);
+    private static readonly Regex TrainingNameKey = new(@"name|title|course|training|code|description", RegexOptions.IgnoreCase);
+    private static readonly Regex ExpiryKey = new(@"expir|valid_?(until|thru|through)|due_?date", RegexOptions.IgnoreCase);
+
+    private static DateOnly? AsDate(JsonNode? n) => Str(n) is { } s && DateTime.TryParse(s, System.Globalization.CultureInfo.InvariantCulture,
+        System.Globalization.DateTimeStyles.AdjustToUniversal, out var d) ? DateOnly.FromDateTime(d) : null;
+
+    /// <summary>
+    /// When an adult's Youth Protection Training expires, from their roster record, read loosely since Scoutbook's names
+    /// aren't documented: a field like "yptExpirationDate"; an expiration inside an object kept under a YPT-like key
+    /// ({ "ypt": { "expiryDate": … } }); or one in a training record named Youth Protection. The latest date found, or null.
+    /// </summary>
+    public static DateOnly? YptExpiration(JsonNode? entry)
+    {
+        var found = new List<DateOnly>();
+        void Walk(JsonNode? node, bool yptContext, bool nested)
+        {
+            switch (node)
+            {
+                case JsonObject o:
+                    // A training record (not the member's own record) named Youth Protection.
+                    var named = yptContext || (nested && o.Any(kv => kv.Value is JsonValue && TrainingNameKey.IsMatch(kv.Key)
+                        && !kv.Key.Contains("position", StringComparison.OrdinalIgnoreCase) && Str(kv.Value) is { } v && YptName.IsMatch(v)));
+                    foreach (var (k, v) in o)
+                    {
+                        var keyIsYpt = YptKey.IsMatch(k);
+                        if (v is JsonValue && ExpiryKey.IsMatch(k) && (named || keyIsYpt) && AsDate(v) is { } d) found.Add(d);
+                        else if (v is JsonObject or JsonArray) Walk(v, named || keyIsYpt, true);
+                    }
+                    break;
+                case JsonArray a:
+                    foreach (var v in a) Walk(v, yptContext, true);
+                    break;
+            }
+        }
+        Walk(entry, false, false);
+        return found.Count == 0 ? null : found.Max();
+    }
+
     /// <summary>Contact, family, health and birth details, removed before anything is shown (youth protection).</summary>
     private static readonly Regex Private = new(
-        "email|phone|address|street|city|zip|postal|birth|dob|age$|parent|guardian|contact|emergency|medical|health|allerg|ssn|gender|picture|photo|image|ypt|password|token",
+        "email|phone|address|street|city|zip|postal|birth|dob|age$|parent|guardian|contact|emergency|medical|health|allerg|ssn|gender|picture|photo|image|password|token",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     /// <summary>A copy with private fields hidden, for showing the raw record.</summary>

@@ -18,8 +18,9 @@ public static class ChannelRules
     public static bool TwoDeepLeaders(IEnumerable<User> members)
     {
         var active = members.Where(u => u.IsActive && !u.IsDeleted).ToList();
-        var leaders = active.Count(u => u.UserType == UserType.RegisteredLeader);
-        var mbc = active.Count(u => u.UserType == UserType.ExternalRegisteredLeader);
+        // A leader whose Youth Protection Training has lapsed doesn't count.
+        var leaders = active.Count(u => YouthProtection.EffectiveType(u) == UserType.RegisteredLeader);
+        var mbc = active.Count(u => YouthProtection.EffectiveType(u) == UserType.ExternalRegisteredLeader);
         return leaders >= 2 || (leaders >= 1 && mbc >= 1);
     }
 

@@ -166,7 +166,7 @@ public class EmailController(AppDbContext db, Notifier notifier, EmailTemplates 
             case "types":
                 var types = (UserType)req.UserTypes & BrandingStore.AllMemberTypes;
                 if (types == UserType.None) return Fail("Choose at least one member type.");
-                q = q.Where(u => (u.UserType & types) != 0);
+                q = q.OfTypes(types);
                 description = string.Join(", ", Enum.GetValues<UserType>().Where(t => t != UserType.None && types.HasFlag(t)).Select(UserTypes.Label));
                 break;
             default:
