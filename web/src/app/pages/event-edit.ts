@@ -11,7 +11,7 @@ import { DocumentPicker } from '../shared/document-picker';
 import { QuestionEditor } from '../shared/question-editor';
 import { IconSelect, iconOptions } from '../shared/icon-select';
 import { entries, questionTypeLabels, userTypeOptions } from '../core/enums';
-import { flip, hasFlag } from '../core/enums';
+import { flip, hasFlag, UserType } from '../core/enums';
 
 import { toIso, toLocal } from '../core/schedule';
 
@@ -33,6 +33,8 @@ import { toIso, toLocal } from '../core/schedule';
     </div>
 
     <div class="card">
+      @if (youth()) { <p class="small muted" style="margin-top:0">🔒 Only adults change when it is, who it's for, its requirements, options and costs.</p> }
+      <fieldset class="plain" [disabled]="youth()">
       <div class="edit-grid">
         <section>
           <h3>When</h3>
@@ -78,10 +80,13 @@ import { toIso, toLocal } from '../core/schedule';
           }
         </section>
       </div>
+      </fieldset>
     </div>
 
     <div class="card">
-      <div class="between"><h2 style="margin:0">Costs</h2><button type="button" class="small secondary" (click)="m.costs.push({ label: '', amount: 0, appliesUntil: '', appliesToUserTypes: 0 })">+ Price tier</button></div>
+      <div class="between"><h2 style="margin:0">Costs @if (youth()) {🔒}</h2>@if (!youth()) {<button type="button" class="small secondary" (click)="m.costs.push({ label: '', amount: 0, appliesUntil: '', appliesToUserTypes: 0 })">+ Price tier</button>}</div>
+      @if (youth() && !m.costs.length) { <p class="muted small">Free.</p> }
+      <fieldset class="plain" [disabled]="youth()">
       <p class="muted small">The price that applies is based on the date the member first RSVPs "Yes". Leave "RSVP by" blank for the final price.</p>
       @for (c of m.costs; track $index) {
         <div class="row">
@@ -92,12 +97,13 @@ import { toIso, toLocal } from '../core/schedule';
             <select [name]="'ct' + $index" [(ngModel)]="c.appliesToUserTypes"><option [ngValue]="0">Everyone</option>
               @for (o of types; track o.value) { <option [ngValue]="o.value">{{ o.label }}</option> }
             </select></label>
-          <button type="button" class="small danger" style="flex:0 0 auto" (click)="m.costs.splice($index, 1)">Remove</button>
+          @if (!youth()) { <button type="button" class="small danger" style="flex:0 0 auto" (click)="m.costs.splice($index, 1)">Remove</button> }
         </div>
       }
+      </fieldset>
     </div>
 
-    <app-question-editor [questions]="m.questions" [showCosts]="true" />
+    <app-question-editor [questions]="m.questions" [showCosts]="true" [locked]="youth()" />
 
     <div class="card">
       <h2 style="margin-top:0">Documents</h2>
@@ -129,6 +135,8 @@ import { toIso, toLocal } from '../core/schedule';
     .edit-grid section { display: flex; flex-direction: column; gap: .2rem; min-width: 0; }
     .edit-grid h3 { margin: 0 0 .3rem; font-size: 1rem; }
     .edit-grid label { margin: 0 0 .3rem; }
+    fieldset.plain { border: 0; margin: 0; padding: 0; min-width: 0; }
+    fieldset.plain:disabled input, fieldset.plain:disabled select { opacity: .75; cursor: not-allowed; }
   `,
 })
 export class EventEditPage {
@@ -140,6 +148,8 @@ export class EventEditPage {
   private auth = inject(Auth);
   /** Event Managers publish, delete and choose editors; an event's editors change its details only. */
   manage = () => this.auth.has(this.auth.roles.EventManager);
+  /** Youth editors see when, who, requirements, options and costs but can't change them (the server keeps them too). */
+  youth = () => !this.manage() && (this.auth.me()?.actualUserType ?? this.auth.me()?.userType) === UserType.Scout;
   id = input<string>();
   m = signal<any>(null);
   /** The event's current attachments, so the picker can name them. */

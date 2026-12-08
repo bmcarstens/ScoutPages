@@ -27,12 +27,12 @@ import { questionAudience } from './question-form';
         </div>
         <div class="small"><span class="muted">For:</span>
           @for (a of audience; track a.value) {
-            <label class="check" style="display:inline-flex;margin-right:1rem"><input type="checkbox" [checked]="hasFlag(q.forUserTypes ?? 0, a.value)"
+            <label class="check" style="display:inline-flex;margin-right:1rem"><input type="checkbox" [checked]="hasFlag(q.forUserTypes ?? 0, a.value)" [disabled]="locked()"
               (change)="q.forUserTypes = flip(q.forUserTypes ?? 0, a.value)">{{ a.label }}</label>
           }
           <span class="muted">{{ q.forUserTypes ? '' : '(none ticked = everyone)' }}</span>
         </div>
-        @if (showCosts() && q.type === 1) { <label style="max-width:200px">Cost if Yes <input type="number" step="0.01" [(ngModel)]="q.yesCost"></label> }
+        @if (showCosts() && q.type === 1) { <label style="max-width:200px">Cost if Yes <input type="number" step="0.01" [(ngModel)]="q.yesCost" [disabled]="locked()"></label> }
         @if (q.type === 3 || q.type === 4) {
           <label style="max-width:260px">{{ q.type === 4 ? 'Number of items to rank' : 'Max selections (0 = no limit)' }} <input type="number" min="0" [(ngModel)]="q.choiceCount"></label>
         }
@@ -60,7 +60,7 @@ import { questionAudience } from './question-form';
           @for (o of q.options; track $index; let oi = $index) {
             <div class="row">
               <label style="flex:3">Option <input [(ngModel)]="o.text"></label>
-              @if (showCosts()) { <label>Additional cost <input type="number" step="0.01" [(ngModel)]="o.additionalCost"></label> }
+              @if (showCosts()) { <label>Additional cost <input type="number" step="0.01" [(ngModel)]="o.additionalCost" [disabled]="locked()"></label> }
               <button type="button" class="small secondary" style="flex:0 0 auto" (click)="q.options.splice(oi, 1)">×</button>
             </div>
           }
@@ -81,6 +81,8 @@ export class QuestionEditor {
   /** The questions being edited (changed in place). */
   questions = input.required<any[]>();
   showCosts = input(false);
+  /** Who each question is for and its costs are shown but can't be changed (youth editors); new ones cost nothing. */
+  locked = input(false);
   intro = input('');
   qtypes = entries(questionTypeLabels);
   audience = questionAudience; hasFlag = hasFlag; flip = flip;
@@ -117,7 +119,7 @@ export class QuestionEditor {
   importOptions(q: any) {
     for (const line of (q.bulk as string).split('\n').map(l => l.trim()).filter(Boolean)) {
       const [text, cost] = line.split('|').map(s => s.trim());
-      q.options.push({ text, additionalCost: this.showCosts() ? Number(cost) || 0 : 0 });
+      q.options.push({ text, additionalCost: this.showCosts() && !this.locked() ? Number(cost) || 0 : 0 });
     }
     q.bulk = '';
   }

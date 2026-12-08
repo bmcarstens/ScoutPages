@@ -8,7 +8,7 @@ import { userTypeOptions } from '../core/enums';
 import { MarkdownEditor } from '../shared/markdown';
 import { DocumentPicker } from '../shared/document-picker';
 import { QuestionEditor } from '../shared/question-editor';
-import { flip, hasFlag } from '../core/enums';
+import { flip, hasFlag, UserType } from '../core/enums';
 import { toIso, toLocal } from '../core/schedule';
 
 @Component({
@@ -24,6 +24,8 @@ import { toIso, toLocal } from '../core/schedule';
     </div>
 
     <div class="card">
+      @if (youth()) { <p class="small muted" style="margin-top:0">🔒 Only adults change who it's for, when it shows and where.</p> }
+      <fieldset class="plain" [disabled]="youth()">
       <div class="edit-grid">
         <section>
           <h3>Who</h3>
@@ -31,7 +33,7 @@ import { toIso, toLocal } from '../core/schedule';
           @for (o of types; track o.value) { <label class="check"><input type="checkbox" [checked]="hasFlag(m.audience, o.value)" (change)="m.audience = flip(m.audience, o.value)">{{ o.label }}</label> }
           <label class="check" style="margin-top:.4rem"><input type="checkbox" name="rr" [(ngModel)]="m.readRsvpRequired">Members must confirm they've read it</label>
         </section>
-        @if (manage()) {
+        @if (manage() || youth()) {
           <section>
             <h3>When</h3>
             <label>Show on (blank = when published) <input type="datetime-local" name="so" [(ngModel)]="m.showOnLocal"></label>
@@ -50,7 +52,7 @@ import { toIso, toLocal } from '../core/schedule';
                 page, above events and posts.</p>
             }
           </section>
-          @if (!m.publishedAt) {
+          @if (manage() && !m.publishedAt) {
             <section>
               <h3>Email</h3>
               @if (m.isPage) { <label class="check"><input type="checkbox" name="n" [(ngModel)]="m.notify">Email the audience when it's published</label> }
@@ -59,10 +61,11 @@ import { toIso, toLocal } from '../core/schedule';
           }
         }
       </div>
+      </fieldset>
     </div>
 
     @if (ready()) {
-      <app-question-editor [questions]="m.questions" intro="Optional. Members answer on the post; answering confirms they've read it (instead of the &quot;I have read this&quot; button)." />
+      <app-question-editor [questions]="m.questions" [locked]="youth()" intro="Optional. Members answer on the post; answering confirms they've read it (instead of the &quot;I have read this&quot; button)." />
     }
     <div class="card">
       <h2 style="margin-top:0">Documents</h2>
@@ -87,6 +90,8 @@ import { toIso, toLocal } from '../core/schedule';
   </form>
   @if (id() && manage()) { <div style="margin-top:1rem"><app-editors-panel kind="post" [itemId]="id()!" /></div> }`,
   styles: `
+    fieldset.plain { border: 0; margin: 0; padding: 0; min-width: 0; }
+    fieldset.plain:disabled input, fieldset.plain:disabled select { opacity: .75; cursor: not-allowed; }
     .edit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: .4rem 1.4rem; align-items: start; }
     .edit-grid section { display: flex; flex-direction: column; gap: .2rem; min-width: 0; }
     .edit-grid h3 { margin: 0 0 .3rem; font-size: 1rem; }
@@ -100,6 +105,8 @@ export class PostEditPage {
   private auth = inject(Auth);
   /** Content Writers publish, delete and choose editors; a post's editors change its content only. */
   manage = () => this.auth.has(this.auth.roles.ContentWriter);
+  /** Youth editors see who, when and where but can't change them (the server keeps them too). */
+  youth = () => !this.manage() && (this.auth.me()?.actualUserType ?? this.auth.me()?.userType) === UserType.Scout;
   id = input<string>();
   /** ?page=1: a new page (from the Pages tab). */
   page = input<string>();

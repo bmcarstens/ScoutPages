@@ -266,6 +266,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         if (!IsManager)
         {
             req = req with { IsPublished = ev.IsPublished, IsPublic = ev.IsPublic, ShowOn = ev.ShowOn };
+            if (Me.User?.UserType == UserType.Scout) req = KeepForYouth(ev, req);
             var attached = await db.EventDocuments.Where(d => d.EventId == id).Select(d => d.DocumentId).ToListAsync();
             var added = (req.DocumentIds ?? []).Except(attached).Distinct().ToList();
             if (added.Count > 0 && await db.Documents.CountAsync(d => added.Contains(d.Id) && d.UploadedByUserId == Me.Id) != added.Count)
@@ -279,6 +280,38 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         await SyncChildren(ev, req);
         if (firstPublish) { await announce.EventPublishedAsync(ev); await db.SaveChangesAsync(); }
         return NoContent();
+    }
+
+    /// <summary>
+    /// A youth editor changes the title, description, location, questions and attachments only: the dates (when), who it's
+    /// for (member types, dens/patrols), requirements, options and costs stay as they are, and so do the prices on
+    /// questions (new questions and choices cost nothing).
+    /// </summary>
+    private static EventRequest KeepForYouth(Event ev, EventRequest req)
+    {
+        static DateTime Utc(DateTime d) => DateTime.SpecifyKind(d, DateTimeKind.Utc);
+        var questions = req.Questions?.Select(rq =>
+        {
+            var q = rq.Id == null ? null : ev.Questions.FirstOrDefault(x => x.Id == rq.Id);
+            return rq with
+            {
+                YesCost = q?.YesCost ?? 0, ForUserTypes = q?.ForUserTypes ?? UserType.None, ListId = q?.ListId,
+                Options = rq.Options?.Select(ro => ro with
+                {
+                    AdditionalCost = (ro.Id == null ? null : q?.Options.FirstOrDefault(o => o.Id == ro.Id))?.AdditionalCost ?? 0
+                }).ToList()
+            };
+        }).ToList();
+        return req with
+        {
+            StartDateTime = Utc(ev.StartDateTime), EndDateTime = Utc(ev.EndDateTime), RsvpBy = ev.RsvpBy is { } by ? Utc(by) : null,
+            RsvpUserTypes = ev.RsvpUserTypes, UnitIds = ev.Units.Select(u => u.UnitId).ToList(),
+            MinAge = ev.MinAge, MinRankId = ev.MinRankId, SwimClassificationId = ev.SwimClassificationId,
+            DriversNeeded = ev.DriversNeeded, EquipmentRequired = ev.EquipmentRequired,
+            AttendanceEnabled = ev.AttendanceEnabled, SelfCheckIn = ev.SelfCheckIn,
+            Costs = ev.Costs.Select(c => new CostDto(c.Id, c.Label, c.Amount, c.AppliesUntil is { } u ? Utc(u) : null, c.AppliesToUserTypes)).ToList(),
+            Questions = questions,
+        };
     }
 
     private static string? Apply(Event ev, EventRequest r)

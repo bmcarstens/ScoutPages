@@ -251,6 +251,16 @@ public partial class PostsController(AppDbContext db, AccessService access, Anno
                 IsPublished = post.IsPublished, IsPublic = post.IsPublic, IsPage = post.IsPage, PageSlug = post.PageSlug,
                 ShowOn = post.ShowOn, HideAfter = post.HideAfter, Notify = false,
             };
+            // A youth editor changes the text, questions and attachments only: who it's for and what it requires stay.
+            if (Me.User?.UserType == UserType.Scout)
+            {
+                var forTypes = await db.PostQuestions.Where(q => q.PostId == id).ToDictionaryAsync(q => q.Id, q => q.ForUserTypes);
+                req = req with
+                {
+                    Audience = post.Audience, ReadRsvpRequired = post.ReadRsvpRequired,
+                    Questions = req.Questions?.Select(q => q with { ForUserTypes = q.Id is int qid && forTypes.TryGetValue(qid, out var t) ? t : UserType.None }).ToList(),
+                };
+            }
             var attached = await db.PostDocuments.Where(d => d.PostId == id).Select(d => d.DocumentId).ToListAsync();
             if (await NotOwnUploadsAsync((req.DocumentIds ?? []).Except(attached).ToList())) return Problem400("Attach documents you uploaded yourself.");
             await audit.LogAsync("PostEditedByEditor", "Post", id);
