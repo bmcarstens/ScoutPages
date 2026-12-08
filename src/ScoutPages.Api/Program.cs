@@ -140,6 +140,13 @@ builder.Services.AddScoped<IDocumentStorage, DocumentStorage>();
 
 // ─── Email ──────────────────────────────────────────────────────────────────
 builder.Services.AddHttpClient();
+// Admin > Scoutbook test: read-only calls to Scoutbook's (unofficial) API, with a short timeout.
+builder.Services.AddHttpClient(ScoutbookClient.HttpClientName, c =>
+{
+    c.Timeout = TimeSpan.FromSeconds(20);
+    c.DefaultRequestHeaders.UserAgent.ParseAdd("ScoutPages/1.0 (read-only Scoutbook test)");
+});
+builder.Services.AddScoped<ScoutbookClient>();
 builder.Services.AddScoped<IEmailSender>(sp => settings.Email.Provider.Trim().ToLowerInvariant() switch
 {
     "smtp" => new SmtpEmailSender(settings.Email),

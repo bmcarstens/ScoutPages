@@ -36,7 +36,7 @@ export const DELETED_KEY = 'sp.accountDeleted';
         <strong>email address and display name</strong>, so the unit's past records (event sign-ups, messages and the activity log) still show who
         they were from. Everything else is removed:
         <ul style="margin:.4rem 0 0">
-          <li>your profile details: phone, address, birth date, gender, member ID, allergies, swim test, rank, {{ groupWord() }} and time zone;</li>
+          <li>your profile details: phone, address, birth date, gender, member ID, Member Record, allergies, swim test, rank, {{ groupWord() }} and time zone;</li>
           <li>your profile photo and every health form, deleted from storage;</li>
           <li>your password, two-step verification and linked Google, Microsoft or Facebook sign-ins;</li>
           <li>your positions, awards and roles;</li>

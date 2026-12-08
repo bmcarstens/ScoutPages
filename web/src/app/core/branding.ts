@@ -14,6 +14,10 @@ export interface Branding {
   memberIdLabel?: string;
   customMemberIdLabel?: string | null;
   defaultMemberIdLabel?: string;
+  /** A link to another site in the user menu (Admin > Unit; Scoutbook by default for packs and troops). */
+  externalLink?: { label: string; url: string } | null;
+  externalLinkSetting?: 'default' | 'none' | 'custom';
+  defaultExternalLink?: { label: string; url: string } | null;
 }
 
 /** Brandable colors: key stored by the API, CSS variable in styles.scss, default value and label. */
@@ -72,6 +76,8 @@ export class BrandingService {
   readonly healthUploadsEnabled = computed(() => this.branding().features?.healthUploads !== false);
   /** What the unit calls a member's ID: Scoutbook ID (packs and troops) unless changed on Admin > Unit. */
   readonly memberIdLabel = computed(() => this.branding().memberIdLabel || 'Member ID');
+  /** The user menu's link to another site, if the unit has one. */
+  readonly externalLink = computed(() => this.branding().externalLink ?? null);
   /** Messaging is on and turned on for this member type (members without a type always have it). */
   messagingFor(userType: number | undefined) {
     const types = this.branding().features?.messagingUserTypes ?? 31;

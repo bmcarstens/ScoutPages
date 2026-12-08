@@ -2390,6 +2390,9 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                     b.Property<DateTimeOffset?>("LockoutEnd")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("MemberRecord")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("MfaMethod")
                         .HasMaxLength(20)
                         .HasColumnType("TEXT");

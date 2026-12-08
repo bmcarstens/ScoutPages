@@ -1,0 +1,413 @@
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
+using ScoutPages.Api.Services;
+using ScoutPages.Core.Entities;
+using ScoutPages.Core.Enums;
+using ScoutPages.Infrastructure.Data;
+using static ScoutPages.Api.Services.ScoutbookClient;
+
+namespace ScoutPages.Api.Controllers;
+
+/// <summary>
+/// Admin > Scoutbook test (System Managers): an experiment in reading a member from Scoutbook by BSA member ID and
+/// comparing it with the ScoutPages member who has the same member ID. It changes nothing in Scoutbook. Looking up
+/// writes nothing to ScoutPages either; Sync saves the member's Member Record (User.MemberRecord) and audits it. The System Manager signs in with
+/// their own Scoutbook account; the password is used once and never kept, and the token stays in this server's memory
+/// for their session only. See ScoutbookClient for the (unofficial) endpoints.
+/// </summary>
+[Authorize, Route("api/scoutbook-test")]
+public class ScoutbookTestController(ScoutbookClient scoutbook, IMemoryCache cache, AppDbContext db, TenantContext tenant, Audit audit,
+    ILogger<ScoutbookTestController> log) : ApiControllerBase
+{
+    /// <summary>A real System Manager session (not someone being emulated).</summary>
+    private bool IsSm => Me.Has(SystemRoles.SystemManager) && Me.EmulatedBy == null;
+    private string Key => $"scoutbook-test:{tenant.OrganizationId}:{Me.Id}";
+    /// <summary>The longest a Scoutbook session is kept here, whatever the token allows.</summary>
+    private static readonly TimeSpan MaxSession = TimeSpan.FromHours(2);
+
+    private Session? Current => cache.TryGetValue(Key, out Session? s) && s!.ExpiresAt > DateTime.UtcNow.AddMinutes(1) ? s : null;
+
+    /// <summary>Whether you're signed in to Scoutbook here, and until when.</summary>
+    [HttpGet("session")]
+    public IActionResult GetSession()
+    {
+        if (!IsSm) return Forbidden();
+        var s = Current;
+        return Ok(new { signedIn = s != null, s?.UserId, expiresAt = s?.ExpiresAt });
+    }
+
+    public record SignInRequest(string? Username, string? Password);
+
+    /// <summary>
+    /// Signs in to Scoutbook with your own account. Returns the units Scoutbook lists for you (best effort: their
+    /// organization GUIDs are needed to look members up).
+    /// </summary>
+    [HttpPost("sign-in")]
+    public async Task<IActionResult> SignIn([FromBody] SignInRequest req, CancellationToken ct)
+    {
+        if (!IsSm) return Forbidden();
+        if (string.IsNullOrWhiteSpace(req.Username) || string.IsNullOrEmpty(req.Password)) return Problem400("Enter your Scoutbook username and password.");
+        try
+        {
+            var s = await scoutbook.SignInAsync(req.Username.Trim(), req.Password, ct);
+            var until = s.ExpiresAt < DateTime.UtcNow + MaxSession ? s.ExpiresAt : DateTime.UtcNow + MaxSession;
+            cache.Set(Key, s with { ExpiresAt = until }, until);
+            log.LogInformation("Scoutbook test: member {UserId} signed in to Scoutbook", Me.Id);
+            return Ok(new { signedIn = true, s.UserId, expiresAt = until, units = await UnitsAsync(s, ct) });
+        }
+        catch (ScoutbookException ex) { return Problem400(ex.Message); }
+    }
+
+    /// <summary>Forgets the Scoutbook session.</summary>
+    [HttpPost("sign-out")]
+    public IActionResult SignOut()
+    {
+        if (!IsSm) return Forbidden();
+        cache.Remove(Key);
+        return NoContent();
+    }
+
+    /// <summary>Your units in Scoutbook (from your profile's positions), best effort.</summary>
+    [HttpGet("units")]
+    public async Task<IActionResult> Units(CancellationToken ct)
+    {
+        if (!IsSm) return Forbidden();
+        if (Current is not { } s) return Problem400("Sign in to Scoutbook first.");
+        return Ok(await UnitsAsync(s, ct));
+    }
+
+    private async Task<object> UnitsAsync(Session s, CancellationToken ct)
+    {
+        if (s.UserId == null) return new { units = Array.Empty<object>(), error = "Scoutbook didn't say who you are, so your units can't be listed." };
+        try
+        {
+            var profile = await scoutbook.GetAsync(s, $"/persons/v2/{Uri.EscapeDataString(s.UserId)}/personprofile", ct);
+            var units = Objects(profile)
+                .Select(o => new
+                {
+                    guid = Pick(o, "organizationGuid", "orgGuid", "unitGuid"),
+                    name = Pick(o, "organizationName", "unitName", "orgName", "name"),
+                    position = Pick(o, "positionName", "position"),
+                })
+                .Where(u => u.guid != null)
+                .GroupBy(u => u.guid!, StringComparer.OrdinalIgnoreCase)
+                .Select(g => new { guid = g.Key, name = g.Select(u => u.name).FirstOrDefault(n => n != null), positions = g.Select(u => u.position).Where(p => p != null).Distinct() })
+                .ToList();
+            return new { units, error = units.Count == 0 ? "No units were found in your Scoutbook profile. Enter your unit's organization GUID instead." : null };
+        }
+        catch (ScoutbookException ex) { return new { units = Array.Empty<object>(), error = ex.Message }; }
+    }
+
+    public record LookupRequest(string? MemberId, string? OrganizationGuid);
+
+    /// <summary>
+    /// Finds a member by BSA member ID in the unit's Scoutbook rosters (youth, then adults) and reads their ranks,
+    /// merit badges, awards and positions. Alongside: the ScoutPages member with the same member ID, how the two
+    /// compare, and the Member Record a sync would save. Each Scoutbook section reports its own error, so one failing
+    /// call doesn't hide the rest. Reads only.
+    /// </summary>
+    [HttpPost("lookup")]
+    public async Task<IActionResult> Lookup([FromBody] LookupRequest req, CancellationToken ct)
+    {
+        if (!IsSm) return Forbidden();
+        if (Check(req) is { } problem) return problem;
+        var memberId = req.MemberId!.Trim();
+        Fetched f;
+        try { f = await FetchAsync(Current!, memberId, req.OrganizationGuid!.Trim(), ct); }
+        catch (ExpiredException) { return Expired(); }
+        var local = await LocalAsync(memberId, ct);
+        if (!f.Found) return Ok(new { found = false, memberId, f.Errors, local, comparison = (object?)null, canSync = false });
+        var record = f.ToRecord();
+        return Ok(new
+        {
+            found = true, memberId, f.Errors, local, canSync = local != null,
+            scoutbook = new
+            {
+                name = f.Name, memberId = f.MemberId ?? memberId, userId = f.UserId, isYouth = f.IsYouth, rank = f.Rank,
+                ranks = f.Ranks, meritBadges = f.MeritBadges, awards = f.Awards, positions = f.Positions, raw = f.Raw,
+            },
+            // What a sync would save: only what's complete.
+            memberRecord = record,
+            comparison = local == null ? null : Compare(f.Name ?? "", f.Rank, f.Awards, f.Positions, f.MeritBadges, f.IsYouth, local),
+        });
+    }
+
+    /// <summary>
+    /// Saves the member's Scoutbook record to the ScoutPages member with the same member ID (their Member Record,
+    /// replacing any earlier one). Reads only from Scoutbook; the only change is that field in ScoutPages (audited).
+    /// </summary>
+    [HttpPost("sync")]
+    public async Task<IActionResult> Sync([FromBody] LookupRequest req, CancellationToken ct)
+    {
+        if (!IsSm) return Forbidden();
+        if (Check(req) is { } problem) return problem;
+        var memberId = req.MemberId!.Trim();
+        var user = await db.Users.Where(x => !x.IsDeleted && x.ScoutAccountId != null && x.ScoutAccountId.Trim() == memberId).FirstOrDefaultAsync(ct);
+        if (user == null) return Problem400($"No ScoutPages member has member ID {memberId}.");
+        Fetched f;
+        try { f = await FetchAsync(Current!, memberId, req.OrganizationGuid!.Trim(), ct); }
+        catch (ExpiredException) { return Expired(); }
+        if (!f.Found) return Problem400($"Member ID {memberId} isn't on this unit's Scoutbook rosters, so there's nothing to sync.");
+        var record = f.ToRecord();
+        user.MemberRecord = record.ToJson();
+        await db.SaveChangesAsync(ct);
+        await audit.LogAsync("MemberRecordSynced", "User", user.Id,
+            $"source=Scoutbook; memberId={memberId}; ranks={record.Ranks.Count}; meritBadges={record.MeritBadges.Count}; awards={record.Awards.Count}; positions={record.Positions.Count}");
+        return Ok(new { userId = user.Id, user.DisplayName, memberRecord = record, f.Errors });
+    }
+
+    public record SyncAllRequest(string? OrganizationGuid);
+
+    /// <summary>Pause between members when syncing everyone, to go easy on Scoutbook.</summary>
+    private static readonly TimeSpan SyncAllPause = TimeSpan.FromMilliseconds(300);
+
+    /// <summary>
+    /// Syncs every ScoutPages member with a member ID who's on the unit's Scoutbook rosters (read once), one at a time:
+    /// each gets their Member Record saved (audited), replacing any earlier one. Members not on the rosters are left as
+    /// they are. Reads only from Scoutbook. Returns what happened to each member.
+    /// </summary>
+    [HttpPost("sync-all")]
+    public async Task<IActionResult> SyncAll([FromBody] SyncAllRequest req, CancellationToken ct)
+    {
+        if (!IsSm) return Forbidden();
+        var org = req.OrganizationGuid?.Trim();
+        if (string.IsNullOrEmpty(org) || !Guid.TryParse(org, out _)) return Problem400("Choose your unit (or enter its Scoutbook organization GUID).");
+        if (Current is not { } s) return Problem400("Your Scoutbook sign-in has expired. Sign in again.");
+        var members = await db.Users.Where(x => !x.IsDeleted && x.ScoutAccountId != null && x.ScoutAccountId.Trim() != "")
+            .OrderBy(x => x.DisplayName).ToListAsync(ct);
+        if (members.Count == 0) return Problem400("No ScoutPages member has a member ID yet, so there's nobody to match in Scoutbook.");
+
+        Rosters rosters;
+        try { rosters = await RostersAsync(s, org, ct); }
+        catch (ExpiredException) { return Expired(); }
+        if (rosters.Youth == null && rosters.Adults == null)
+            return Problem400("Couldn't read this unit's Scoutbook rosters. " + string.Join(" ", rosters.Errors));
+
+        var results = new List<object>();
+        int synced = 0, notFound = 0, failed = 0;
+        foreach (var u in members)
+        {
+            var memberId = u.ScoutAccountId!.Trim();
+            if (FindMember(rosters.Youth, memberId) == null && FindMember(rosters.Adults, memberId) == null)
+            {
+                notFound++;
+                results.Add(new { userId = u.Id, u.DisplayName, memberId, status = "notFound" });
+                continue;
+            }
+            try
+            {
+                var f = await FetchAsync(s, memberId, org, ct, rosters);
+                var record = f.ToRecord();
+                u.MemberRecord = record.ToJson();
+                await db.SaveChangesAsync(ct);
+                await audit.LogAsync("MemberRecordSynced", "User", u.Id,
+                    $"source=Scoutbook; memberId={memberId}; ranks={record.Ranks.Count}; meritBadges={record.MeritBadges.Count}; awards={record.Awards.Count}; positions={record.Positions.Count}; all=true");
+                synced++;
+                results.Add(new { userId = u.Id, u.DisplayName, memberId, status = "synced", f.Errors,
+                    counts = new { ranks = record.Ranks.Count, meritBadges = record.MeritBadges.Count, awards = record.Awards.Count, positions = record.Positions.Count } });
+            }
+            catch (ExpiredException)
+            {
+                // The sign-in ran out partway: keep what's done and say where it stopped.
+                cache.Remove(Key);
+                return Ok(new { synced, notFound, failed, stopped = $"Your Scoutbook sign-in expired at {u.DisplayName}. Sign in again and sync the rest.", rosterErrors = rosters.Errors, results });
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                failed++;
+                log.LogWarning(ex, "Scoutbook test: syncing member {UserId} failed", u.Id);
+                results.Add(new { userId = u.Id, u.DisplayName, memberId, status = "failed", errors = new[] { ex.Message } });
+            }
+            await Task.Delay(SyncAllPause, ct);
+        }
+        await audit.LogAsync("MemberRecordsSyncedAll", detail: $"source=Scoutbook; synced={synced}; notFound={notFound}; failed={failed}");
+        return Ok(new { synced, notFound, failed, stopped = (string?)null, rosterErrors = rosters.Errors, results });
+    }
+
+    private IActionResult? Check(LookupRequest req)
+    {
+        if (string.IsNullOrWhiteSpace(req.MemberId)) return Problem400("Enter a member ID.");
+        var org = req.OrganizationGuid?.Trim();
+        if (string.IsNullOrEmpty(org) || !Guid.TryParse(org, out _)) return Problem400("Choose your unit (or enter its Scoutbook organization GUID).");
+        if (Current == null) return Problem400("Your Scoutbook sign-in has expired. Sign in again.");
+        return null;
+    }
+
+    /// <summary>Scoutbook said the sign-in is no longer good.</summary>
+    private class ExpiredException : Exception;
+
+    /// <summary>What Scoutbook has for a member (read loosely), and what couldn't be read.</summary>
+    private record Fetched(bool Found, List<string> Errors, string? Name = null, string? MemberId = null, string? UserId = null, bool IsYouth = false,
+        string? Rank = null, List<Item>? RankList = null, List<Item>? BadgeList = null, List<Item>? AwardList = null, List<Item>? PositionList = null, object? Raw = null)
+    {
+        public List<Item> Ranks => RankList ?? [];
+        public List<Item> MeritBadges => BadgeList ?? [];
+        public List<Item> Awards => AwardList ?? [];
+        public List<Item> Positions => PositionList ?? [];
+        public MemberRecord ToRecord() => MemberRecord.FromScoutbook(IsYouth, Rank, Ranks, MeritBadges, Awards, Positions);
+    }
+
+    /// <summary>A unit's Scoutbook rosters, read once for syncing everyone (null when one couldn't be read).</summary>
+    private record Rosters(JsonNode? Youth, JsonNode? Adults, List<string> Errors);
+
+    private async Task<Rosters> RostersAsync(Session s, string org, CancellationToken ct)
+    {
+        var errors = new List<string>();
+        JsonNode? youth = null, adults = null;
+        try { youth = await scoutbook.GetAsync(s, $"/organizations/v2/units/{org}/youths", ct); }
+        catch (ScoutbookException ex) { if (ex.Status == 401) throw new ExpiredException(); errors.Add("Youth roster: " + ex.Message); }
+        try { adults = await scoutbook.QueryAsync(s, $"/organizations/v2/{org}/adults", ct); }
+        catch (ScoutbookException ex) { if (ex.Status == 401) throw new ExpiredException(); errors.Add("Adult roster: " + ex.Message); }
+        return new Rosters(youth, adults, errors);
+    }
+
+    /// <summary>
+    /// Reads the member from Scoutbook: the rosters (or the ones already read), then (youth) their advancement and
+    /// leadership. Reads only.
+    /// </summary>
+    private async Task<Fetched> FetchAsync(Session s, string memberId, string org, CancellationToken ct, Rosters? rosters = null)
+    {
+        var errors = new List<string>();
+        // 1. The member in the unit's rosters: youth first, then adults.
+        JsonObject? entry = null; var isYouth = false;
+        if (rosters != null)
+        {
+            entry = FindMember(rosters.Youth, memberId);
+            isYouth = entry != null;
+            entry ??= FindMember(rosters.Adults, memberId);
+        }
+        else
+        {
+            try
+            {
+                entry = FindMember(await scoutbook.GetAsync(s, $"/organizations/v2/units/{org}/youths", ct), memberId);
+                isYouth = entry != null;
+            }
+            catch (ScoutbookException ex) { if (ex.Status == 401) throw new ExpiredException(); errors.Add("Youth roster: " + ex.Message); }
+            if (entry == null)
+                try { entry = FindMember(await scoutbook.QueryAsync(s, $"/organizations/v2/{org}/adults", ct), memberId); }
+                catch (ScoutbookException ex) { if (ex.Status == 401) throw new ExpiredException(); errors.Add("Adult roster: " + ex.Message); }
+        }
+        if (entry == null) return new Fetched(false, errors);
+
+        var userId = Pick(entry, "userId", "userID", "personId");
+        var first = Pick(entry, "nickName", "nickname", "firstName");
+        var name = string.Join(" ", new[] { first, Pick(entry, "lastName") }.Where(x => x != null));
+        if (name.Length == 0) name = Pick(entry, "name", "fullName", "displayName") ?? "(no name)";
+
+        // 2. Advancement (youth) and positions. Each part on its own, so one failure doesn't hide the rest.
+        async Task<(List<Item> Items, JsonNode? Raw, string? Error)> Section(string label, string path)
+        {
+            try { var json = await scoutbook.GetAsync(s, path, ct); return (Items(json), Redact(json), null); }
+            catch (ScoutbookException ex) { return ([], null, $"{label}: {ex.Message}"); }
+        }
+        (List<Item> Items, JsonNode? Raw, string? Error) ranks = ([], null, null), badges = ([], null, null), awards = ([], null, null), leadership = ([], null, null);
+        if (isYouth && userId != null)
+        {
+            var id = Uri.EscapeDataString(userId);
+            ranks = await Section("Ranks", $"/advancements/v2/youth/{id}/ranks");
+            badges = await Section("Merit badges", $"/advancements/v2/youth/{id}/meritBadges");
+            awards = await Section("Awards", $"/advancements/v2/youth/{id}/awards");
+            leadership = await Section("Leadership positions", $"/advancements/youth/{id}/leadershipPositionHistory?summary");
+        }
+        else if (isYouth) errors.Add("Scoutbook's roster gave no user ID for this youth member, so their advancement can't be read.");
+        errors.AddRange(new[] { ranks.Error, badges.Error, awards.Error, leadership.Error }.OfType<string>());
+        // Badges without a picture in the youth's record get it from Scoutbook's merit badge list, by name.
+        if (badges.Items.Any(b => b.ImageUrl == null) && await BadgeImagesAsync(s, ct) is { } images)
+            badges.Items = badges.Items.Select(b => b.ImageUrl == null && images.TryGetValue(Norm(b.Name), out var url) ? b with { ImageUrl = url } : b).ToList();
+
+        // Positions: a youth member's leadership history, plus whatever the roster lists (an adult's registered positions).
+        var rosterPositions = Items(new JsonArray(entry.Where(kv => kv.Value is JsonArray && kv.Key.Contains("position", StringComparison.OrdinalIgnoreCase))
+            .Select(kv => kv.Value!.DeepClone()).ToArray()));
+        var positions = leadership.Items.Concat(rosterPositions).DistinctBy(p => (p.Name, p.StartDate)).ToList();
+        var rank = LatestRank(ranks.Items) ?? Pick(entry, "currentRank", "rankName", "highestRanksAwarded", "rank");
+        return new Fetched(true, errors, name, Pick(entry, "memberId", "memberID", "bsaMemberId"), userId, isYouth, rank,
+            ranks.Items, badges.Items, awards.Items, positions,
+            new { roster = Redact(entry), ranks = ranks.Raw, meritBadges = badges.Raw, awards = awards.Raw, leadership = leadership.Raw });
+    }
+
+    private const string BadgeCatalogKey = "scoutbook-test:merit-badge-images";
+
+    /// <summary>
+    /// Merit badge emblems by name, from Scoutbook's merit badge list (the same for everyone; kept for a day). Null when
+    /// it can't be read: the badges are then shown without pictures.
+    /// </summary>
+    private async Task<Dictionary<string, string>?> BadgeImagesAsync(Session s, CancellationToken ct)
+    {
+        if (cache.TryGetValue(BadgeCatalogKey, out Dictionary<string, string>? cached)) return cached;
+        try
+        {
+            var catalog = await scoutbook.GetAsync(s, "/advancements/v2/meritBadges", ct);
+            var images = new Dictionary<string, string>();
+            foreach (var b in Items(catalog))
+                if (b.ImageUrl != null) images.TryAdd(Norm(b.Name), b.ImageUrl);
+            cache.Set(BadgeCatalogKey, images, TimeSpan.FromDays(1));
+            return images;
+        }
+        catch (ScoutbookException ex)
+        {
+            log.LogInformation("Scoutbook test: merit badge list unavailable: {Error}", ex.Message);
+            return null;
+        }
+    }
+
+    private IActionResult Expired() { cache.Remove(Key); return Problem400("Your Scoutbook sign-in has expired. Sign in again."); }
+
+    /// <summary>The roster record whose member ID matches.</summary>
+    private static JsonObject? FindMember(JsonNode? roster, string memberId) =>
+        Objects(roster).FirstOrDefault(o => string.Equals(Pick(o, "memberId", "memberID", "bsaMemberId", "memberNumber"), memberId, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The most recently awarded rank (a rank with an award date), if Scoutbook gave dates.</summary>
+    private static string? LatestRank(List<Item> ranks) =>
+        ranks.Where(r => r.Date != null && DateTime.TryParse(r.Date, out _)).OrderBy(r => DateTime.Parse(r.Date!)).LastOrDefault()?.Name;
+
+    public record LocalMember(int Id, string DisplayName, UserType UserType, string? Rank, List<string> Awards, List<string> Positions, bool IsActive);
+
+    /// <summary>The ScoutPages member in this unit with this member ID (read only).</summary>
+    private async Task<LocalMember?> LocalAsync(string memberId, CancellationToken ct)
+    {
+        var u = await db.Users.AsNoTracking().Where(x => !x.IsDeleted && x.ScoutAccountId != null && x.ScoutAccountId.Trim() == memberId)
+            .Select(x => new
+            {
+                x.Id, x.DisplayName, x.UserType, x.IsActive, rank = x.UserType == UserType.Scout ? x.Rank!.Title : null,
+                awards = x.Awards.OrderByDescending(a => a.DateEarned).Select(a => a.Award.Title).ToList(),
+                positions = x.Positions.OrderBy(p => p.Position.Ordinal).Select(p => p.Position.Title).ToList(),
+            }).FirstOrDefaultAsync(ct);
+        return u == null ? null : new LocalMember(u.Id, u.DisplayName, u.UserType, u.rank, u.awards, u.positions, u.IsActive);
+    }
+
+    /// <summary>"Life Scout" ~ "life", "Den Chief" ~ "den chief": compares names loosely.</summary>
+    private static string Norm(string s) =>
+        System.Text.RegularExpressions.Regex.Replace(s.ToLowerInvariant().Replace(" scout", "").Replace(" rank", ""), "[^a-z0-9]+", " ").Trim();
+
+    private static object Compare(string name, string? rank, List<Item> awards, List<Item> positions, List<Item> badges, bool isYouth, LocalMember local)
+    {
+        static object Sets(IEnumerable<string> scoutbook, IEnumerable<string> scoutPages)
+        {
+            var sb = scoutbook.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var sp = scoutPages.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var spNorm = sp.Select(Norm).ToHashSet(); var sbNorm = sb.Select(Norm).ToHashSet();
+            return new
+            {
+                both = sb.Where(x => spNorm.Contains(Norm(x))).ToList(),
+                onlyScoutbook = sb.Where(x => !spNorm.Contains(Norm(x))).ToList(),
+                onlyScoutPages = sp.Where(x => !sbNorm.Contains(Norm(x))).ToList(),
+            };
+        }
+        var nameMatch = Norm(name) == Norm(local.DisplayName)
+                        || Norm(local.DisplayName).Split(' ').Intersect(Norm(name).Split(' ')).Count() >= 2;
+        return new
+        {
+            name = new { scoutbook = name, scoutPages = local.DisplayName, matches = nameMatch },
+            memberType = new { scoutbook = isYouth ? "Youth" : "Adult", scoutPages = local.UserType == UserType.Scout ? "Youth" : "Adult",
+                matches = isYouth == (local.UserType == UserType.Scout) },
+            rank = new { scoutbook = rank, scoutPages = local.Rank, matches = rank != null && local.Rank != null && Norm(rank) == Norm(local.Rank) },
+            awards = Sets(awards.Select(a => a.Name), local.Awards),
+            positions = Sets(positions.Where(p => p.EndDate == null).Select(p => p.Name), local.Positions),
+            meritBadges = new { scoutbook = badges.Count, note = "ScoutPages doesn't track merit badges, so they'd be new information." },
+        };
+    }
+}

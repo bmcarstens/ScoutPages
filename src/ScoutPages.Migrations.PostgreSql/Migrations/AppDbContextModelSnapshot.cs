@@ -2489,6 +2489,9 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.Property<DateTimeOffset?>("LockoutEnd")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("MemberRecord")
+                        .HasColumnType("text");
+
                     b.Property<string>("MfaMethod")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");

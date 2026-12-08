@@ -40,6 +40,12 @@ public class User : IdentityUser<int>, ISoftDelete, IOrgScoped
     public string? Gender { get; set; }
     /// <summary>Optional: the member's Scouting America (my.scouting) account / member ID.</summary>
     public string? ScoutAccountId { get; set; }
+    /// <summary>
+    /// The member's record from a remote system (Scoutbook), as JSON (MemberRecord in ScoutPages.Api): where it came from,
+    /// when, and the completed ranks, merit badges, awards and positions. Saved by a System Manager's sync; shown as
+    /// "Member Record" on the profile card. Null until synced.
+    /// </summary>
+    public string? MemberRecord { get; set; }
     /// <summary>Secret key in the address of the member's calendar feed (see CalendarController); null until first asked for.</summary>
     public string? CalendarToken { get; set; }
     /// <summary>Two-step verification for email-and-password sign-in: "authenticator" or "email" (with TwoFactorEnabled); null when off.</summary>

@@ -80,8 +80,10 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
                 rank = u.Rank!.Title, rankIcon = u.Rank!.IconVersion, u.UnitId, unit = u.Unit!.Name, unitIcon = u.Unit!.IconVersion,
                 positions = u.Positions.OrderBy(p => p.Position.Ordinal).ThenBy(p => p.Position.Title).Select(p => new { p.PositionId, p.Position.Title, p.Position.IconVersion }).ToList(),
                 awards = u.Awards.OrderByDescending(a => a.DateEarned).Select(a => new { a.AwardId, a.Award.Title, a.DateEarned, a.Award.IconVersion }).ToList(),
+                u.MemberRecord,
             }).FirstOrDefaultAsync();
         if (card == null) return NotFound();
+        var record = MemberRecord.Parse(card.MemberRecord);
         return Ok(new
         {
             card.Id, card.DisplayName, card.PhotoDocumentId, isYouth = card.isScout,
@@ -95,6 +97,12 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
             card.unit, unitIconUrl = card.UnitId != null ? ImageSniffer.IconUrl("units", card.UnitId.Value, card.unitIcon) : null,
             positions = card.positions.Select(p => new { p.Title, iconUrl = ImageSniffer.IconUrl("positions", p.PositionId, p.IconVersion) }),
             awards = card.awards.Select(a => new { a.Title, a.DateEarned, iconUrl = ImageSniffer.IconUrl("awards", a.AwardId, a.IconVersion) }),
+            // From a remote system (Scoutbook), synced by a System Manager: completed items only (see MemberRecord).
+            memberRecord = record == null ? null : new
+            {
+                record.Source, record.SyncedAt, record.Rank,
+                ranks = record.Ranks, meritBadges = record.MeritBadges, awards = record.Awards, positions = record.Positions,
+            },
         });
     }
 
@@ -607,7 +615,7 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         u.PhotoDocumentId = null; u.HealthDocumentId = null;
 
         // Everything else on the profile, except the email and display name.
-        u.Phone = null; u.PhoneNumber = null; u.Address = null; u.DateOfBirth = null; u.Gender = null; u.ScoutAccountId = null; u.TimeZone = null;
+        u.Phone = null; u.PhoneNumber = null; u.Address = null; u.DateOfBirth = null; u.Gender = null; u.ScoutAccountId = null; u.TimeZone = null; u.MemberRecord = null;
         u.Allergies = null; u.SwimClassificationId = null; u.SwimClassificationDate = null;
         u.HealthDocumentDate = null; u.HealthFormTypeId = null; u.HealthDocumentType = null;
         u.RankId = null; u.UnitId = null; u.PrimaryContactUserId = null; u.CalendarToken = null; u.SocialProviderId = null;

@@ -164,7 +164,7 @@ then **Delete my account**.
    Facebook account you sign in with.
 3. Choose **Delete my account**. You're signed out straight away, on every device.
 
-**What's removed:** your phone, address, birth date, gender, member ID, allergies, swim test, rank,
+**What's removed:** your phone, address, birth date, gender, member ID, Member Record, allergies, swim test, rank,
 ${r.words.group.toLowerCase()} and time zone; your **profile photo** and **every health form** (deleted from storage);
 your password, two-step verification and linked sign-ins; your positions, awards and roles; your calendar feed; and your
 guardian and emergency contact links.

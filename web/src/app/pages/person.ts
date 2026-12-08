@@ -4,18 +4,21 @@ import { RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
 import { Auth } from '../core/auth';
 import { ChatButton } from '../shared/chat-button';
+import { MemberRecordData, MemberRecordView, hasMemberRecord } from '../shared/member-record';
 
 /**
- * A member's profile card: name, photo, rank and positions, and a button to chat with them (a youth member's guardians
+ * A member's profile card: name, photo, rank and positions, their Member Record from Scoutbook (once synced), and a button to chat with them (a youth member's guardians
  * are added to the chat). A youth member's age is shown, never their birthday or contact details. Any signed-in,
  * approved member can view it.
  */
 @Component({
-  imports: [RouterLink, DatePipe, ChatButton],
+  imports: [RouterLink, DatePipe, ChatButton, MemberRecordView],
   template: `
   @if (err()) { <div class="error">{{ err() }}</div> }
   @if (p(); as p) {
-    <div class="card" style="max-width:520px;margin:1rem auto;text-align:center">
+    <!-- The ScoutPages profile, and beside it (below on narrow screens) the Member Record from Scoutbook. -->
+    <div style="display:flex;flex-wrap:wrap;gap:1rem;justify-content:center;align-items:flex-start;margin:1rem auto;max-width:1080px">
+    <div class="card" style="flex:1 1 340px;max-width:520px;margin:0;text-align:center">
       @if (photo()) { <img [src]="photo()" [alt]="p.displayName" class="avatar" style="width:140px;height:140px"> }
       @else if (p.positionIconUrl) { <img [src]="p.positionIconUrl" [alt]="p.displayName" class="avatar position-avatar" style="width:140px;height:140px"> }
       @else { <div class="avatar" style="width:140px;height:140px;margin:0 auto;display:flex;align-items:center;justify-content:center;font-size:3rem;color:var(--muted)">{{ initials(p.displayName) }}</div> }
@@ -36,6 +39,13 @@ import { ChatButton } from '../shared/chat-button';
       }
       @if (canSeeFull()) { <p style="margin-top:1rem"><a [routerLink]="['/members', p.id]">{{ isMyScout() ? 'Update their profile' : 'Full profile' }}</a></p> }
     </div>
+    @if (hasRecord(p.memberRecord)) {
+      <div class="card" style="flex:1 1 340px;max-width:520px;margin:0">
+        <h2 style="margin-top:0">Member Record</h2>
+        <app-member-record [record]="p.memberRecord" [bare]="true" />
+      </div>
+    }
+    </div>
   }`,
 })
 export class PersonPage implements OnDestroy {
@@ -43,9 +53,10 @@ export class PersonPage implements OnDestroy {
   private auth = inject(Auth);
   id = input.required<string>();
   p = signal<{ id: number; displayName: string; photoDocumentId?: number; isYouth?: boolean; age?: number | null; positionIconUrl?: string | null; rank?: string; rankIconUrl?: string; unit?: string; unitIconUrl?: string;
-    positions: { title: string; iconUrl?: string }[]; awards?: { title: string; dateEarned?: string; iconUrl?: string }[] } | null>(null);
+    positions: { title: string; iconUrl?: string }[]; awards?: { title: string; dateEarned?: string; iconUrl?: string }[]; memberRecord?: MemberRecordData | null } | null>(null);
   photo = signal<string | null>(null);
   err = signal('');
+  hasRecord = hasMemberRecord;
   initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
   /** The full profile is for the member, their guardians, leaders and User Managers. */
   canSeeFull = () => +this.id() === this.auth.me()?.id || this.auth.isLeader() || this.auth.has(this.auth.roles.UserManager) || this.isMyScout();

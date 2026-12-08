@@ -4,7 +4,7 @@ import { Auth } from '../core/auth';
 import { Roles } from '../core/enums';
 import { UnitService } from '../core/unit';
 
-export type AdminTab = 'unit' | 'appearance' | 'email' | 'positions' | 'ranks' | 'health' | 'logs' | 'tools' | 'environment' | 'units';
+export type AdminTab = 'unit' | 'appearance' | 'email' | 'positions' | 'ranks' | 'health' | 'logs' | 'tools' | 'scoutbook' | 'environment' | 'units';
 
 /**
  * The Admin page's tabs, each for the members who manage it: the unit's settings, look, email, logs and tools for System
@@ -24,6 +24,7 @@ export function adminTabs(auth: Auth, units: UnitService): { key: AdminTab; labe
     { key: 'health', label: 'Health forms', link: '/admin/health', show: um },
     { key: 'logs', label: 'Logs', link: '/admin/logs', show: sm },
     { key: 'tools', label: 'Tools', link: '/admin/tools', show: sm },
+    { key: 'scoutbook', label: 'Scoutbook (test)', link: '/admin/scoutbook', show: sm },
     { key: 'environment', label: 'Environment', link: '/admin/environment', show: sm && operator },
     { key: 'units', label: 'Units', link: '/manage-units', show: sm && units.multi && !!units.unit()?.isSystemAdmin },
   ];

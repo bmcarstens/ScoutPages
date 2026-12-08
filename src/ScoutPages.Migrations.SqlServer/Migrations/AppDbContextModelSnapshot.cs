@@ -2490,6 +2490,9 @@ namespace ScoutPages.Migrations.SqlServer.Migrations
                     b.Property<DateTimeOffset?>("LockoutEnd")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("MemberRecord")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("MfaMethod")
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");

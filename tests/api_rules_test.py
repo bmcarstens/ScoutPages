@@ -148,7 +148,7 @@ check("a guardian updates their scout's profile", req("PUT", f"/api/users/{ids['
 sm_pos = next(x for x in lk["positions"] if x["title"] == "Scoutmaster")
 req("PUT", f"/api/users/{ids['D']}/positions", [sm_pos["id"]], A)
 card = req("GET", f"/api/users/{ids['D']}/card", token=S)
-check("any member can view a profile card", card[0] == 200 and set(card[1]) == {"id", "displayName", "photoDocumentId", "isYouth", "age", "positionIconUrl", "rank", "rankIconUrl", "unit", "unitIconUrl", "positions", "awards"}, card)
+check("any member can view a profile card", card[0] == 200 and set(card[1]) == {"id", "displayName", "photoDocumentId", "isYouth", "age", "positionIconUrl", "rank", "rankIconUrl", "unit", "unitIconUrl", "positions", "awards", "memberRecord"}, card)
 check("profile card has no private details", "email" not in card[1] and "phone" not in card[1])
 eagle = next(a["id"] for a in lk["awards"] if a["title"] == "Eagle Scout")
 check("non-UM can't give awards", req("POST", f"/api/users/{ids['D']}/awards", {"awardId": eagle}, S)[0] == 403)
@@ -1057,6 +1057,35 @@ titles = [e["title"] for e in req("GET", "/api/events", token=A)[1]]
 check("sample events listed", "Spring Campout at Lorem Lake" in titles and "Court of Honor" in titles, titles)
 check("sample public post visible anonymously", any(p["title"] == "Welcome to the new season" for p in req("GET", "/api/public/posts")[1]))
 
+# Scoutbook test (read only; these checks never contact Scoutbook)
+check("only System Managers use the Scoutbook test", req("GET", "/api/scoutbook-test/session", token=S)[0] == 403
+      and req("POST", "/api/scoutbook-test/lookup", {"memberId": "1", "organizationGuid": "00000000-0000-0000-0000-000000000000"}, S)[0] == 403)
+check("...not signed in to Scoutbook yet", req("GET", "/api/scoutbook-test/session", token=A)[1] == {"signedIn": False, "userId": None, "expiresAt": None})
+check("...sign-in needs a username and password", req("POST", "/api/scoutbook-test/sign-in", {"username": "x"}, A)[0] == 400)
+check("...a lookup needs a member ID and a unit", req("POST", "/api/scoutbook-test/lookup", {"memberId": ""}, A)[0] == 400
+      and req("POST", "/api/scoutbook-test/lookup", {"memberId": "1", "organizationGuid": "not-a-guid"}, A)[0] == 400)
+s, b = req("POST", "/api/scoutbook-test/lookup", {"memberId": "1", "organizationGuid": "00000000-0000-0000-0000-000000000000"}, A)
+check("...and a Scoutbook sign-in", s == 400 and "Sign in again" in b["error"], b)
+check("only System Managers sync a Member Record", req("POST", "/api/scoutbook-test/sync", {"memberId": "1", "organizationGuid": "00000000-0000-0000-0000-000000000000"}, S)[0] == 403)
+check("...which also needs a Scoutbook sign-in", req("POST", "/api/scoutbook-test/sync", {"memberId": "1", "organizationGuid": "00000000-0000-0000-0000-000000000000"}, A)[0] == 400)
+check("no Member Record on a profile card until one is synced", req("GET", f"/api/users/{ids['S']}/card", token=G)[1].get("memberRecord") is None)
+check("only System Managers sync everyone", req("POST", "/api/scoutbook-test/sync-all", {"organizationGuid": "00000000-0000-0000-0000-000000000000"}, S)[0] == 403)
+check("...which needs a unit and a Scoutbook sign-in", req("POST", "/api/scoutbook-test/sync-all", {"organizationGuid": "x"}, A)[0] == 400
+      and req("POST", "/api/scoutbook-test/sync-all", {"organizationGuid": "00000000-0000-0000-0000-000000000000"}, A)[0] == 400)
+
+# The user menu's link to another site
+br = req("GET", "/api/branding")[1]
+check("a troop links to Scoutbook in the user menu by default", br["externalLink"] == {"label": "Scoutbook", "url": "https://advancements.scouting.org/"}
+      and br["externalLinkSetting"] == "default" and br["defaultExternalLink"] == br["externalLink"], br.get("externalLink"))
+check("only a System Manager changes the link", req("PUT", "/api/branding/external-link", {"mode": "none"}, S)[0] == 403)
+check("a custom link needs a name and a web address", req("PUT", "/api/branding/external-link", {"mode": "custom", "label": "X", "url": "javascript:alert(1)"}, A)[0] == 400
+      and req("PUT", "/api/branding/external-link", {"mode": "custom", "label": "", "url": "https://example.org"}, A)[0] == 400
+      and req("PUT", "/api/branding/external-link", {"mode": "sideways"}, A)[0] == 400)
+s, b = req("PUT", "/api/branding/external-link", {"mode": "custom", "label": "Council site", "url": "https://council.example.org/"}, A)
+check("the unit sets its own link", s == 200 and req("GET", "/api/branding")[1]["externalLink"] == {"label": "Council site", "url": "https://council.example.org/"}, b)
+check("...or none", req("PUT", "/api/branding/external-link", {"mode": "none"}, A)[0] == 200 and req("GET", "/api/branding")[1]["externalLink"] is None)
+check("...or back to the default", req("PUT", "/api/branding/external-link", {"mode": "default"}, A)[0] == 200
+      and req("GET", "/api/branding")[1]["externalLink"]["label"] == "Scoutbook")
 check("non-SM can't add sample equipment", req("POST", "/api/system/sample-equipment", token=S)[0] == 403)
 s, b = req("POST", "/api/system/sample-equipment", token=A)
 check("sample equipment added and attached to the campout", s == 200 and b == {"items": 12, "attachedToCampout": 5}, b)

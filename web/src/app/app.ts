@@ -73,6 +73,8 @@ import { LICENSE_NAME } from './pages/license';
                 <a routerLink="/admin" routerLinkActive="active">Admin</a>
               }
               <a routerLink="/invite" routerLinkActive="active">Invite</a>
+              <!-- The unit's link to another site (Scoutbook for packs and troops; set on Admin > Unit). -->
+              @if (branding.externalLink(); as x) { <a [href]="x.url" target="_blank" rel="noopener noreferrer" [title]="'Opens ' + x.url + ' in a new tab'">{{ x.label }} ↗</a> }
             }
             <a routerLink="/help" routerLinkActive="active">Help</a>
             @if (auth.otherUnits().length) {

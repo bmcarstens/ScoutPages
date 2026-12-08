@@ -32,6 +32,9 @@ public partial class BrandingController(AppDbContext db, BrandingStore store, Ap
                 healthUploads = b.HealthUploadsEnabled },
             // What the unit calls a member's ID (Scoutbook ID by default for packs and troops).
             b.MemberIdLabel, b.CustomMemberIdLabel, defaultMemberIdLabel = BrandingStore.DefaultMemberIdLabel(Tenant.Require.UnitType),
+            // The user menu's link to another site (Scoutbook for packs and troops), and how it's set.
+            externalLink = b.ExternalLink, externalLinkSetting = b.ExternalLinkSetting,
+            defaultExternalLink = BrandingStore.DefaultExternalLink(Tenant.Require.UnitType),
             logoUrl = b.LogoVersion == null ? null : $"/api/branding/logo?v={b.LogoVersion}&org={Tenant.Require.Slug}",
         });
     }
@@ -102,6 +105,36 @@ public partial class BrandingController(AppDbContext db, BrandingStore store, Ap
             + (f.HealthUploads is bool h ? $" healthUploads={h}" : ""));
         await store.ReloadAsync();
         return NoContent();
+    }
+
+    /// <param name="Mode">"default" (Scoutbook for packs and troops, none otherwise), "none", or "custom" with Label and Url.</param>
+    public record ExternalLinkRequest(string? Mode, string? Label, string? Url);
+
+    /// <summary>System Manager: the link to another site in the user menu (opens in a new tab).</summary>
+    [Authorize, HttpPut("external-link")]
+    public async Task<IActionResult> SetExternalLink([FromBody] ExternalLinkRequest req)
+    {
+        if (!IsSm) return Forbidden();
+        string? stored;
+        switch (req.Mode)
+        {
+            case "default": stored = null; break;
+            case "none": stored = BrandingStore.NoExternalLink; break;
+            case "custom":
+                var label = req.Label?.Trim() ?? "";
+                var url = req.Url?.Trim() ?? "";
+                if (label.Length == 0 || label.Length > 40) return Problem400("Give the link a name of up to 40 characters.");
+                if (url.Length > 500 || !Uri.TryCreate(url, UriKind.Absolute, out var u) || (u.Scheme != Uri.UriSchemeHttps && u.Scheme != Uri.UriSchemeHttp))
+                    return Problem400("Enter the link's full web address, starting with https://.");
+                stored = System.Text.Json.JsonSerializer.Serialize(new ExternalLink(label, u.ToString()), new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+                break;
+            default: return Problem400("Choose the default link, no link, or your own.");
+        }
+        await BrandingStore.SetAsync(db, BrandingStore.ExternalLinkKey, stored);
+        await db.SaveChangesAsync();
+        await audit.LogAsync("ExternalLinkChanged", detail: req.Mode == "custom" ? stored : req.Mode);
+        var b = await store.ReloadAsync();
+        return Ok(new { externalLink = b.ExternalLink, externalLinkSetting = b.ExternalLinkSetting });
     }
 
     public record MemberIdLabelRequest(string? Label);

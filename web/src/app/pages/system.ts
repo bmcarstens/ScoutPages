@@ -105,6 +105,22 @@ import { TimeZoneSelect } from '../shared/time-zone-select';
     <p class="small muted" style="margin-top:-.3rem">Leave it blank for the default for {{ unitTypeName() }}: <strong>{{ brand.branding().defaultMemberIdLabel }}</strong>.</p>
     <button class="small" (click)="saveMemberIdLabel()" [disabled]="busy() || memberIdLabel.trim() === (brand.branding().customMemberIdLabel ?? '')">Save</button>
   </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Link in the user menu</h2>
+    <p class="small muted">A link to another site in each member's menu, opened in a new tab: for example the unit's records in Scoutbook.</p>
+    <label class="check"><input type="radio" name="xl" value="default" [(ngModel)]="link.mode">
+      Default for {{ unitTypeName() }}: @if (brand.branding().defaultExternalLink; as d) { <strong>{{ d.label }}</strong> <span class="muted small">({{ d.url }})</span> } @else { no link }</label>
+    <label class="check"><input type="radio" name="xl" value="custom" [(ngModel)]="link.mode">Our own link</label>
+    @if (link.mode === 'custom') {
+      <div class="row" style="margin-left:1.6rem">
+        <label>Name <input [(ngModel)]="link.label" maxlength="40" placeholder="e.g. Scoutbook"></label>
+        <label>Address <input type="url" [(ngModel)]="link.url" maxlength="500" placeholder="https://"></label>
+      </div>
+    }
+    <label class="check"><input type="radio" name="xl" value="none" [(ngModel)]="link.mode">No link</label>
+    <button class="small" (click)="saveExternalLink()" [disabled]="busy() || (link.mode === 'custom' && (!link.label.trim() || !link.url.trim()))">Save link</button>
+  </div>
   }
 
   @if (section() === 'email') {
@@ -320,6 +336,7 @@ export class SystemPage {
         this.features = { messaging: f?.messaging !== false, equipment: f?.equipment !== false,
           messagingUserTypes: f?.messagingUserTypes ?? 31, healthUploads: f?.healthUploads !== false };
         this.memberIdLabel = this.brand.branding().customMemberIdLabel ?? '';
+        this.loadLink();
       }
       if (this.section() === 'email') {
         this.resetMailForm();
@@ -335,6 +352,22 @@ export class SystemPage {
 
   /** The unit's own name for a member's ID; blank = the default for its type. */
   memberIdLabel = '';
+  /** The user menu's link to another site: the default for the unit's type, the unit's own, or none. */
+  link = { mode: 'default' as 'default' | 'none' | 'custom', label: '', url: '' };
+  private loadLink() {
+    const b = this.brand.branding();
+    this.link = { mode: b.externalLinkSetting ?? 'default', label: b.externalLinkSetting === 'custom' ? b.externalLink?.label ?? '' : '',
+      url: b.externalLinkSetting === 'custom' ? b.externalLink?.url ?? '' : '' };
+  }
+  saveExternalLink() {
+    this.run(async () => {
+      await this.api.put('/api/branding/external-link', { mode: this.link.mode, label: this.link.label.trim() || null, url: this.link.url.trim() || null });
+      await this.brand.load();
+      this.loadLink();
+      const x = this.brand.externalLink();
+      return x ? `The user menu links to ${x.label}.` : 'The user menu has no outside link.';
+    });
+  }
   unitTypeName = () => ({ 1: 'a troop', 2: 'a pack', 4: 'a custom unit' } as Record<number, string>)[this.info()?.unit?.unitType] ?? 'this unit';
   saveMemberIdLabel() {
     this.run(async () => {

@@ -9,11 +9,15 @@ namespace ScoutPages.Api.Services;
 /// <summary>Site title, colors and logo chosen by a System Manager. Stored in SiteSettings, so a site reset keeps them.</summary>
 public record Branding(string SiteName, string? CustomSiteName, IReadOnlyDictionary<string, string> Colors, string? LogoVersion, string? LogoContentType,
     bool MessagingEnabled = true, bool EquipmentEnabled = true, UserType MessagingUserTypes = BrandingStore.AllMemberTypes,
-    bool HealthUploadsEnabled = true, string MemberIdLabel = BrandingStore.DefaultMemberIdLabelText, string? CustomMemberIdLabel = null)
+    bool HealthUploadsEnabled = true, string MemberIdLabel = BrandingStore.DefaultMemberIdLabelText, string? CustomMemberIdLabel = null,
+    ExternalLink? ExternalLink = null, string ExternalLinkSetting = "default")
 {
     /// <summary>Whether a member of this type can use Messaging (members without a type always can).</summary>
     public bool MessagingFor(UserType type) => MessagingEnabled && (type == UserType.None || (MessagingUserTypes & type) != 0);
 }
+
+/// <summary>A link to another site in the user menu (Scoutbook for packs and troops), opened in a new tab.</summary>
+public record ExternalLink(string Label, string Url);
 
 /// <summary>
 /// Keeps each unit's branding in memory so emails and pages can use the site title without a query. Reloaded at
@@ -35,6 +39,29 @@ public class BrandingStore(IServiceScopeFactory scopes, IHttpContextAccessor htt
     /// <summary>The ID label a unit starts with: Scoutbook ID for packs and troops, Member ID otherwise.</summary>
     public static string DefaultMemberIdLabel(OrgType unitType) =>
         unitType is OrgType.Pack or OrgType.Troop ? "Scoutbook ID" : DefaultMemberIdLabelText;
+
+    /// <summary>
+    /// The user menu's link to another site: missing = the default for the unit's type, "none" = no link, otherwise
+    /// JSON { label, url }.
+    /// </summary>
+    public const string ExternalLinkKey = "Links.External";
+    public const string NoExternalLink = "none";
+    /// <summary>Packs and troops start with a link to Scoutbook (Scoutbook Plus); other units with none.</summary>
+    public static ExternalLink? DefaultExternalLink(OrgType unitType) =>
+        unitType is OrgType.Pack or OrgType.Troop ? new ExternalLink("Scoutbook", "https://advancements.scouting.org/") : null;
+
+    /// <summary>The link a stored setting means (see ExternalLinkKey), and whether it's "default", "none" or "custom".</summary>
+    public static (ExternalLink? Link, string Setting) ReadExternalLink(string? stored, OrgType unitType)
+    {
+        if (string.IsNullOrWhiteSpace(stored)) return (DefaultExternalLink(unitType), "default");
+        if (stored == NoExternalLink) return (null, "none");
+        try
+        {
+            var link = JsonSerializer.Deserialize<ExternalLink>(stored, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            return link is { Label.Length: > 0, Url.Length: > 0 } ? (link, "custom") : (DefaultExternalLink(unitType), "default");
+        }
+        catch (JsonException) { return (DefaultExternalLink(unitType), "default"); }
+    }
     /// <summary>
     /// The member types that can use Messaging (UserType flags). Missing means the default for the unit's type: everyone
     /// in a troop; everyone but Scouts in a pack (Cub Scouts are young for chat).
@@ -86,7 +113,8 @@ public class BrandingStore(IServiceScopeFactory scopes, IHttpContextAccessor htt
     public Branding For(int? orgId) =>
         orgId is int id && cache.TryGetValue(id, out var b) ? b
             : new Branding(orgs.ById(orgId ?? 0)?.Name ?? "ScoutPages", null, new Dictionary<string, string>(), null, null,
-                MemberIdLabel: orgs.ById(orgId ?? 0) is { } o ? DefaultMemberIdLabel(o.UnitType) : DefaultMemberIdLabelText);
+                MemberIdLabel: orgs.ById(orgId ?? 0) is { } o ? DefaultMemberIdLabel(o.UnitType) : DefaultMemberIdLabelText,
+                ExternalLink: orgs.ById(orgId ?? 0) is { } o2 ? DefaultExternalLink(o2.UnitType) : null);
 
     /// <summary>Reads a unit's branding again (the current unit when none is given).</summary>
     public async Task<Branding> ReloadAsync(int? orgId = null, CancellationToken ct = default)
@@ -95,7 +123,7 @@ public class BrandingStore(IServiceScopeFactory scopes, IHttpContextAccessor htt
         using var scope = scopes.CreateScope();
         scope.ServiceProvider.GetRequiredService<TenantContext>().Set(org);
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var keys = new[] { SiteNameKey, ColorsKey, LogoTypeKey, LogoVersionKey, MessagingKey, EquipmentKey, MessagingTypesKey, HealthUploadsKey, MemberIdLabelKey };
+        var keys = new[] { SiteNameKey, ColorsKey, LogoTypeKey, LogoVersionKey, MessagingKey, EquipmentKey, MessagingTypesKey, HealthUploadsKey, MemberIdLabelKey, ExternalLinkKey };
         var rows = await db.SiteSettings.AsNoTracking().Where(s => keys.Contains(s.Key)).ToDictionaryAsync(s => s.Key, s => s.Value, ct);
         var custom = rows.GetValueOrDefault(SiteNameKey);
         Dictionary<string, string> colors;
@@ -110,6 +138,8 @@ public class BrandingStore(IServiceScopeFactory scopes, IHttpContextAccessor htt
             HealthUploadsEnabled: rows.GetValueOrDefault(HealthUploadsKey) != "false",
             MemberIdLabel: string.IsNullOrWhiteSpace(rows.GetValueOrDefault(MemberIdLabelKey)) ? DefaultMemberIdLabel(org.UnitType) : rows[MemberIdLabelKey],
             CustomMemberIdLabel: string.IsNullOrWhiteSpace(rows.GetValueOrDefault(MemberIdLabelKey)) ? null : rows[MemberIdLabelKey]);
+        var (link, linkSetting) = ReadExternalLink(rows.GetValueOrDefault(ExternalLinkKey), org.UnitType);
+        branding = branding with { ExternalLink = link, ExternalLinkSetting = linkSetting };
         cache[id] = branding;
         return branding;
     }
