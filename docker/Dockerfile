@@ -11,6 +11,15 @@ COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY web/ .
 RUN npx ng build --configuration production
+# The version shown in the footer: when this image was built (UTC, yy.m.d.HHmmss) and the commit it was built from
+# (GitHub Actions passes it; "local" otherwise), as 26.12.8.203015_8fe0625. Declared after the build so a new commit
+# doesn't throw away the cached Angular build by itself.
+ARG BUILD_COMMIT=local
+RUN stamp=$(date -u +'%y %m %d %H%M%S' | awk '{ printf "%d.%d.%d.%s", $1, $2, $3, $4 }') \
+ && commit=$(echo "$BUILD_COMMIT" | cut -c1-7) \
+ && printf '{"version":"%s_%s","builtAt":"%s","commit":"%s"}\n' "$stamp" "$commit" "$(date -u +'%Y-%m-%d %H:%M:%S UTC')" "$BUILD_COMMIT" \
+      > dist/web/browser/version.json \
+ && cat dist/web/browser/version.json
 
 # ─── .NET API ─────────────────────────────────────────────────────────────────
 # Built natively and published for the target architecture (only its native libraries: SkiaSharp, SQLite), which keeps

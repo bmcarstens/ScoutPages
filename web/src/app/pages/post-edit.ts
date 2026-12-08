@@ -16,42 +16,59 @@ import { toIso, toLocal } from '../core/schedule';
   template: `
   <h1>{{ id() ? (m.isPage ? 'Edit page' : 'Edit post') : (m.isPage ? 'New page' : 'New post') }}</h1>
   @if (err()) { <div class="error">{{ err() }}</div> }
-  <form class="card" (ngSubmit)="save()">
-    <label>Title * <input name="t" [(ngModel)]="m.title" required></label>
-    <label>Description</label>
-    <app-markdown-editor name="d" [(value)]="m.description" minHeight="200px" />
-    <div><span class="muted small">Audience (none checked = everyone):</span>
-      @for (o of types; track o.value) { <label class="check" style="display:inline-flex;margin-right:1rem"><input type="checkbox" [checked]="hasFlag(m.audience, o.value)" (change)="m.audience = flip(m.audience, o.value)">{{ o.label }}</label> }
+  <form (ngSubmit)="save()">
+    <div class="card">
+      <label>Title * <input name="t" [(ngModel)]="m.title" required></label>
+      <label>Description</label>
+      <app-markdown-editor name="d" [(value)]="m.description" minHeight="200px" />
     </div>
-    @if (manage()) {
-    <label class="check"><input type="checkbox" name="pub" [(ngModel)]="m.isPublic">Public (visible without signing in)</label>
-    <label class="check"><input type="checkbox" name="pg" [(ngModel)]="m.isPage">Show as a page (not in the list of posts)</label>
-    }
-    @if (manage() && m.isPage) {
-      <label>Page address <span class="row" style="align-items:center;gap:.3rem;margin:0"><span class="muted" style="flex:0 0 auto">/pages/</span>
-        <input name="ps" [(ngModel)]="m.pageSlug" maxlength="80" pattern="[a-z0-9-]*" placeholder="about-us"></span></label>
-      <p class="small muted" style="margin-top:-.4rem">Lowercase letters, digits and hyphens. Leave it blank to show the page at the top of the home
-        page, above events and posts.</p>
-    }
-    @if (manage()) {
-    <div class="row">
-      <label>Show on (blank = when published) <input type="datetime-local" name="so" [(ngModel)]="m.showOnLocal"></label>
-      <label>Hide after (blank = never) <input type="datetime-local" name="ha" [(ngModel)]="m.hideAfterLocal"></label>
+
+    <div class="card">
+      <div class="edit-grid">
+        <section>
+          <h3>Who</h3>
+          <div class="small muted">Audience (none checked = everyone)</div>
+          @for (o of types; track o.value) { <label class="check"><input type="checkbox" [checked]="hasFlag(m.audience, o.value)" (change)="m.audience = flip(m.audience, o.value)">{{ o.label }}</label> }
+          <label class="check" style="margin-top:.4rem"><input type="checkbox" name="rr" [(ngModel)]="m.readRsvpRequired">Members must confirm they've read it</label>
+        </section>
+        @if (manage()) {
+          <section>
+            <h3>When</h3>
+            <label>Show on (blank = when published) <input type="datetime-local" name="so" [(ngModel)]="m.showOnLocal"></label>
+            <label>Hide after (blank = never) <input type="datetime-local" name="ha" [(ngModel)]="m.hideAfterLocal"></label>
+            <p class="small muted" style="margin:0">Once published, it's hidden from members and visitors before "show on" and after "hide after";
+              Content Writers still see it, marked. The audience email waits for "show on".</p>
+          </section>
+          <section>
+            <h3>Where it shows</h3>
+            <label class="check"><input type="checkbox" name="pub" [(ngModel)]="m.isPublic">Public (visible without signing in)</label>
+            <label class="check"><input type="checkbox" name="pg" [(ngModel)]="m.isPage">Show as a page (not in the list of posts)</label>
+            @if (m.isPage) {
+              <label>Page address <span class="row" style="align-items:center;gap:.3rem;margin:0"><span class="muted" style="flex:0 0 auto">/pages/</span>
+                <input name="ps" [(ngModel)]="m.pageSlug" maxlength="80" pattern="[a-z0-9-]*" placeholder="about-us"></span></label>
+              <p class="small muted" style="margin:0">Lowercase letters, digits and hyphens. Leave it blank to show the page at the top of the home
+                page, above events and posts.</p>
+            }
+          </section>
+          @if (!m.publishedAt) {
+            <section>
+              <h3>Email</h3>
+              @if (m.isPage) { <label class="check"><input type="checkbox" name="n" [(ngModel)]="m.notify">Email the audience when it's published</label> }
+              @else { <p class="small muted" style="margin:0">Its audience is emailed when it's published (or on "show on"), unless a System Manager has turned post emails off.</p> }
+            </section>
+          }
+        }
+      </div>
     </div>
-    <p class="small muted" style="margin-top:-.4rem">Once published, it's hidden from members and visitors before "show on" and after "hide after";
-      Content Writers still see it, marked. The audience email waits for "show on".</p>
-    }
-    <label class="check"><input type="checkbox" name="rr" [(ngModel)]="m.readRsvpRequired">Members must confirm they've read it</label>
-    @if (manage() && !m.publishedAt) {
-      @if (m.isPage) { <label class="check"><input type="checkbox" name="n" [(ngModel)]="m.notify">Email the audience when it's published</label> }
-      @else { <p class="small muted">Its audience is emailed when it's published (or on "show on"), unless a System Manager has turned post emails off.</p> }
-    }
+
     @if (ready()) {
       <app-question-editor [questions]="m.questions" intro="Optional. Members answer on the post; answering confirms they've read it (instead of the &quot;I have read this&quot; button)." />
     }
-    <h2>Documents</h2>
-    <app-document-picker [(ids)]="m.documentIds" [(focusId)]="m.focusDocumentId" [known]="known()" kind="post" [canPublish]="manage()" />
-    @if (m.isPublic) { <p class="small muted">On a public post, all attachments are made public when you save.</p> }
+    <div class="card">
+      <h2 style="margin-top:0">Documents</h2>
+      <app-document-picker [(ids)]="m.documentIds" [(focusId)]="m.focusDocumentId" [known]="known()" kind="post" [canPublish]="manage()" />
+      @if (m.isPublic) { <p class="small muted">On a public post, all attachments are made public when you save.</p> }
+    </div>
     <div class="actions">
       @if (!manage()) {
         <button type="submit">Save</button>
@@ -68,7 +85,13 @@ import { toIso, toLocal } from '../core/schedule';
     @else if (!m.isPublished) { <p class="small muted">Drafts are only visible to Content Writers and the post's editors.</p> }
     @if (id() && manage()) { <button type="button" class="danger" style="float:right" (click)="remove()">Delete</button> }
   </form>
-  @if (id() && manage()) { <app-editors-panel kind="post" [itemId]="id()!" /> }`,
+  @if (id() && manage()) { <div style="margin-top:1rem"><app-editors-panel kind="post" [itemId]="id()!" /></div> }`,
+  styles: `
+    .edit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: .4rem 1.4rem; align-items: start; }
+    .edit-grid section { display: flex; flex-direction: column; gap: .2rem; min-width: 0; }
+    .edit-grid h3 { margin: 0 0 .3rem; font-size: 1rem; }
+    .edit-grid label { margin: 0 0 .3rem; }
+  `,
 })
 export class PostEditPage {
   hasFlag = hasFlag; flip = flip;

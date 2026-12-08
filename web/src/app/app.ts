@@ -133,7 +133,8 @@ import { LICENSE_NAME } from './pages/license';
       · <a routerLink="/license" rel="license" title="ScoutPages is free to use and modify, but not for commercial use">{{ licenseName }}</a>
       · <a [href]="'mailto:' + contactEmail">{{ contactEmail }}</a>
       @if (units.multi) { · <a [href]="units.allUnitsUrl()">All units</a> }
-      @if (supportUrl) { · <a [href]="supportUrl" target="_blank" rel="noopener">☕ Support the mission: buy a coffee</a> }</p>
+      @if (supportUrl) { · <a [href]="supportUrl" target="_blank" rel="noopener">☕ Support the mission: buy a coffee</a> }
+      @if (version(); as v) { · <span class="version" [title]="'Built ' + v.builtAt + (v.commit ? ' from commit ' + v.commit : '')">v{{ v.version }}</span> }</p>
   </footer>
   <div class="toasts no-print" aria-live="polite">
     @for (t of messaging.toasts(); track t.id) {
@@ -174,7 +175,20 @@ export class App {
   avatar = signal<string | null>(null);
   initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
 
+  /**
+   * The build's version, written by the Docker build to version.json: yy.m.d.HHmmss (UTC) and the commit, as
+   * "26.12.8.203015_8fe0625". Not shown in development, where there's no such file.
+   */
+  version = signal<{ version: string; builtAt: string; commit?: string } | null>(null);
+  private async loadVersion() {
+    try {
+      const r = await fetch('/version.json', { cache: 'no-store' });
+      if (r.ok && r.headers.get('content-type')?.includes('json')) this.version.set(await r.json());
+    } catch { /* development: no version file */ }
+  }
+
   constructor() {
+    this.loadVersion();
     this.branding.load();
     if (this.auth.token()) this.auth.load();
     // Connect to live messaging whenever someone is signed in; reconnect when the identity changes (emulation).
