@@ -221,6 +221,52 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.ToTable("Channels");
                 });
 
+            modelBuilder.Entity("ScoutPages.Core.Entities.ChannelGroup", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AddedByUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ChannelId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("OrganizationId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("UnitId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("UserType")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChannelId");
+
+                    b.HasIndex("OrganizationId");
+
+                    b.HasIndex("UnitId");
+
+                    b.ToTable("ChannelGroups");
+                });
+
             modelBuilder.Entity("ScoutPages.Core.Entities.ChannelMember", b =>
                 {
                     b.Property<int>("Id")
@@ -253,6 +299,9 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.Property<DateTime?>("LastReadAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("MentionedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int>("OrganizationId")
                         .HasColumnType("integer");
 
@@ -261,6 +310,9 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
 
                     b.Property<int>("UserId")
                         .HasColumnType("integer");
+
+                    b.Property<bool>("ViaGroup")
+                        .HasColumnType("boolean");
 
                     b.HasKey("Id");
 
@@ -290,6 +342,9 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("EditedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
@@ -298,6 +353,12 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                         .HasColumnType("text");
 
                     b.Property<int>("OrganizationId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("RemovedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("RemovedByUserId")
                         .HasColumnType("integer");
 
                     b.Property<DateTime>("SentAt")
@@ -312,6 +373,8 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("OrganizationId");
+
+                    b.HasIndex("RemovedByUserId");
 
                     b.HasIndex("UserId");
 
@@ -358,6 +421,48 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.HasIndex("OrganizationId");
 
                     b.ToTable("ChannelMessageDocuments");
+                });
+
+            modelBuilder.Entity("ScoutPages.Core.Entities.ChannelMessageEdit", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ChannelMessageId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("EditedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("OrganizationId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PreviousMessage")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChannelMessageId");
+
+                    b.HasIndex("OrganizationId");
+
+                    b.ToTable("ChannelMessageEdits");
                 });
 
             modelBuilder.Entity("ScoutPages.Core.Entities.ChannelMessagePhoto", b =>
@@ -944,6 +1049,49 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.HasIndex("OrganizationId");
 
                     b.ToTable("EventDocuments");
+                });
+
+            modelBuilder.Entity("ScoutPages.Core.Entities.EventEditor", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AddedByUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("EventId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("OrganizationId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("EventId", "UserId");
+
+                    b.ToTable("EventEditors");
                 });
 
             modelBuilder.Entity("ScoutPages.Core.Entities.EventEquipment", b =>
@@ -1963,6 +2111,49 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.ToTable("PostDocuments");
                 });
 
+            modelBuilder.Entity("ScoutPages.Core.Entities.PostEditor", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AddedByUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("OrganizationId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("PostId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("PostId", "UserId");
+
+                    b.ToTable("PostEditors");
+                });
+
             modelBuilder.Entity("ScoutPages.Core.Entities.PostQuestion", b =>
                 {
                     b.Property<int>("Id")
@@ -2839,6 +3030,30 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("ScoutPages.Core.Entities.ChannelGroup", b =>
+                {
+                    b.HasOne("ScoutPages.Core.Entities.Channel", "Channel")
+                        .WithMany("Groups")
+                        .HasForeignKey("ChannelId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ScoutPages.Core.Entities.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ScoutPages.Core.Entities.Unit", "Unit")
+                        .WithMany()
+                        .HasForeignKey("UnitId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Channel");
+
+                    b.Navigation("Unit");
+                });
+
             modelBuilder.Entity("ScoutPages.Core.Entities.ChannelMember", b =>
                 {
                     b.HasOne("ScoutPages.Core.Entities.Channel", "Channel")
@@ -2878,6 +3093,11 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("ScoutPages.Core.Entities.User", "RemovedBy")
+                        .WithMany()
+                        .HasForeignKey("RemovedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("ScoutPages.Core.Entities.User", "User")
                         .WithMany()
                         .HasForeignKey("UserId")
@@ -2885,6 +3105,8 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                         .IsRequired();
 
                     b.Navigation("Channel");
+
+                    b.Navigation("RemovedBy");
 
                     b.Navigation("User");
                 });
@@ -2912,6 +3134,23 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.Navigation("ChannelMessage");
 
                     b.Navigation("Document");
+                });
+
+            modelBuilder.Entity("ScoutPages.Core.Entities.ChannelMessageEdit", b =>
+                {
+                    b.HasOne("ScoutPages.Core.Entities.ChannelMessage", "ChannelMessage")
+                        .WithMany("Edits")
+                        .HasForeignKey("ChannelMessageId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ScoutPages.Core.Entities.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ChannelMessage");
                 });
 
             modelBuilder.Entity("ScoutPages.Core.Entities.ChannelMessagePhoto", b =>
@@ -3148,6 +3387,31 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.Navigation("Document");
 
                     b.Navigation("Event");
+                });
+
+            modelBuilder.Entity("ScoutPages.Core.Entities.EventEditor", b =>
+                {
+                    b.HasOne("ScoutPages.Core.Entities.Event", "Event")
+                        .WithMany("Editors")
+                        .HasForeignKey("EventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ScoutPages.Core.Entities.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ScoutPages.Core.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Event");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("ScoutPages.Core.Entities.EventEquipment", b =>
@@ -3532,6 +3796,31 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.Navigation("Post");
                 });
 
+            modelBuilder.Entity("ScoutPages.Core.Entities.PostEditor", b =>
+                {
+                    b.HasOne("ScoutPages.Core.Entities.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ScoutPages.Core.Entities.Post", "Post")
+                        .WithMany("Editors")
+                        .HasForeignKey("PostId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ScoutPages.Core.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Post");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("ScoutPages.Core.Entities.PostQuestion", b =>
                 {
                     b.HasOne("ScoutPages.Core.Entities.ItemList", null)
@@ -3846,6 +4135,8 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
 
             modelBuilder.Entity("ScoutPages.Core.Entities.Channel", b =>
                 {
+                    b.Navigation("Groups");
+
                     b.Navigation("Members");
 
                     b.Navigation("Messages");
@@ -3854,6 +4145,8 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
             modelBuilder.Entity("ScoutPages.Core.Entities.ChannelMessage", b =>
                 {
                     b.Navigation("Documents");
+
+                    b.Navigation("Edits");
 
                     b.Navigation("Photos");
                 });
@@ -3873,6 +4166,8 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.Navigation("Costs");
 
                     b.Navigation("Documents");
+
+                    b.Navigation("Editors");
 
                     b.Navigation("Equipment");
 
@@ -3908,6 +4203,8 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
             modelBuilder.Entity("ScoutPages.Core.Entities.Post", b =>
                 {
                     b.Navigation("Documents");
+
+                    b.Navigation("Editors");
 
                     b.Navigation("Questions");
 

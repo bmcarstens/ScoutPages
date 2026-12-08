@@ -29,12 +29,12 @@ export interface PickerDoc { id: number; title?: string | null; fileName?: strin
   } @empty { <p class="muted small">No documents attached.</p> }
 
   <div class="row" style="margin-top:.6rem;align-items:center">
-    <button type="button" class="secondary" style="flex:0 0 auto" (click)="openFinder()">Find existing…</button>
+    @if (canPublish()) { <button type="button" class="secondary" style="flex:0 0 auto" (click)="openFinder()">Find existing…</button> }
     <label style="flex:1 1 220px;margin:0">Upload
       <input type="file" multiple [accept]="accept" [disabled]="uploading()" (change)="upload($any($event.target))"></label>
-    <label class="check" style="flex:0 0 auto;margin:0"><input type="checkbox" [(ngModel)]="uploadPublic" [ngModelOptions]="{ standalone: true }">Public</label>
+    @if (canPublish()) { <label class="check" style="flex:0 0 auto;margin:0"><input type="checkbox" [(ngModel)]="uploadPublic" [ngModelOptions]="{ standalone: true }">Public</label> }
   </div>
-  <p class="small muted">{{ uploading() ? 'Uploading…' : (uploadPublic ? 'New uploads are public: anyone with the link can open them.' : 'New uploads are visible to whoever can see this ' + kind() + '.') }}
+  <p class="small muted">{{ uploading() ? 'Uploading…' : (uploadPublic && canPublish() ? 'New uploads are public: anyone with the link can open them.' : 'New uploads are visible to whoever can see this ' + kind() + '.') }}
     {{ allowFocus() ? 'Mark an image as the focus image to show it as a header (wide) or beside the text (tall).' : '' }}</p>
 
   <dialog #finderDialog class="card" style="max-width:640px;width:95vw;padding:1rem" (close)="query.set('')">
@@ -58,6 +58,11 @@ export class DocumentPicker {
   known = input<PickerDoc[]>([]);
   allowFocus = input(true);
   kind = input('post');
+  /**
+   * False for a member editing someone else's post or event: they attach only their own new uploads, which aren't
+   * published (no library search, no Public option).
+   */
+  canPublish = input(true);
   finder = viewChild<ElementRef<HTMLDialogElement>>('finderDialog');
   library = signal<PickerDoc[]>([]);
   loading = signal(false);
@@ -109,7 +114,7 @@ export class DocumentPicker {
     this.uploading.set(true); this.err.set('');
     try {
       for (const f of files) {
-        const d = await this.api.upload('/api/documents', f, this.uploadPublic ? { title: f.name, isPublic: true, visibility: 1 } : { title: f.name });
+        const d = await this.api.upload('/api/documents', f, this.uploadPublic && this.canPublish() ? { title: f.name, isPublic: true, visibility: 1 } : { title: f.name });
         this.attach(d);
       }
     } catch (e) { this.err.set(errorText(e)); }

@@ -38,14 +38,15 @@ import { LICENSE_NAME } from './pages/license';
       <button class="menu-btn" (click)="menuOpen.set(!menuOpen())" [attr.aria-label]="menuOpen() ? 'Close menu' : 'Menu'"
         [attr.aria-expanded]="menuOpen()" aria-controls="main-menu">
         {{ menuOpen() ? '✕' : '☰' }}
-        @if (!menuOpen() && messaging.unread()) { <span class="menu-dot" aria-hidden="true"></span> }
+        @if (!menuOpen() && (messaging.unread() || messaging.mentions())) { <span class="menu-dot" aria-hidden="true"></span> }
       </button>
       <nav id="main-menu" [class.open]="menuOpen()" (click)="menuOpen.set(false)">
         @if (auth.approved()) {
           <a routerLink="/events" routerLinkActive="active">Events</a>
           <a routerLink="/posts" routerLinkActive="active">Posts</a>
           <ng-container *ngTemplateOutlet="pagesMenu" />
-          @if (branding.messagingFor(auth.me()?.userType)) { <a routerLink="/channels" routerLinkActive="active">Messages @if (messaging.unread()) { <span class="badge red" [attr.aria-label]="messaging.unread() + ' unread'">{{ messaging.unread() }}</span> }</a> }
+          @if (branding.messagingFor(auth.me()?.userType)) { <a routerLink="/channels" routerLinkActive="active">Messages @if (messaging.mentions()) { <span class="badge mention" [attr.aria-label]="messaging.mentions() + ' with a mention of you'" title="Someone @mentioned you">@{{ messaging.mentions() }}</span> }
+            @if (messaging.unread()) { <span class="badge red" [attr.aria-label]="messaging.unread() + ' unread'">{{ messaging.unread() }}</span> }</a> }
           <a routerLink="/documents" routerLinkActive="active">Documents</a>
           @if (auth.has(auth.roles.EventManager)) { <a routerLink="/lists" routerLinkActive="active">Lists</a> }
           @if (branding.equipmentEnabled()) { <a routerLink="/equipment" routerLinkActive="active">Equipment</a> }

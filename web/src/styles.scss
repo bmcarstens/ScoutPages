@@ -113,6 +113,8 @@ button:disabled { opacity: .55; cursor: default; }
 /* A title or label on the left and its .badges on the right; wraps cleanly on narrow screens. */
 .title-row { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem .6rem; }
 .badge.green { background: #dcefe0; color: var(--green); } .badge.red { background: #fdecea; color: var(--red); } .badge.amber { background: #fff1d6; color: var(--amber); }
+/* Someone @mentioned you: important unread, stronger than the red unread count. */
+.badge.mention { background: var(--red); color: #fff; font-weight: 700; }
 table { width: 100%; border-collapse: collapse; background: var(--card); }
 th, td { text-align: left; padding: .45rem .5rem; border-bottom: 1px solid var(--line); font-size: .92rem; vertical-align: top; }
 th { background: #efeadf; font-weight: 600; }

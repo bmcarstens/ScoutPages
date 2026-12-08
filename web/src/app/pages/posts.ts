@@ -37,6 +37,7 @@ import { isScheduled, scheduleLabel } from '../core/schedule';
           @if (p.isPage) { <span class="badge" title="Only Content Writers see pages in this list">{{ p.pageSlug ? 'Page: /pages/' + p.pageSlug : 'Home page content' }}</span> }
           <span class="badge" [title]="'Audience: ' + aud(p.audience)">For {{ aud(p.audience) }}</span>
           @if (p.isPublic) { <span class="badge">Public</span> }
+          @if (p.canEdit && !writer()) { <span class="badge green" title="A Content Writer made you an editor of this post">You can edit</span> }
           @if (p.hasQuestions) { <span class="badge" [class.green]="p.read" [class.amber]="!p.read">{{ p.read ? 'Answered' : 'Please answer' }}</span> }
           @else if (p.readRsvpRequired) { <span class="badge" [class.green]="p.read" [class.amber]="!p.read">{{ p.read ? 'Read' : 'Please read' }}</span> }</span>
       </div>
@@ -58,7 +59,8 @@ export class PostsPage {
   tabParam = input<string>(undefined, { alias: 'tab' });
   writer = computed(() => this.auth.has(this.auth.roles.ContentWriter));
   tab = computed(() => this.writer() && this.tabParam() === 'pages' ? 'pages' : 'posts');
-  shown = computed(() => this.posts().filter(p => !!p.isPage === (this.tab() === 'pages')));
+  /** Pages are on their own tab for Content Writers; a page's editors find it with the posts. */
+  shown = computed(() => this.writer() ? this.posts().filter(p => !!p.isPage === (this.tab() === 'pages')) : this.posts());
   aud = (v: number) => flagLabels(v, userTypeLabels);
   async ngOnInit() { this.posts.set(await this.api.get('/api/posts')); }
   show(tab: 'posts' | 'pages') { this.router.navigate([], { queryParams: { tab: tab === 'pages' ? 'pages' : null }, replaceUrl: true }); }
@@ -72,9 +74,9 @@ export class PostsPage {
   @if (p(); as p) {
     <div class="card" style="margin-top:.5rem">
       <div class="between"><h1 style="margin:0">{{ p.title }}</h1>
-        @if (auth.has(auth.roles.ContentWriter)) { <a class="btn secondary small" [routerLink]="['/posts', p.id, 'edit']">Edit</a> }</div>
+        @if (p.canEdit) { <a class="btn secondary small" [routerLink]="['/posts', p.id, 'edit']">Edit</a> }</div>
       <div class="small muted">{{ p.createdAt | date: 'medium' }} · {{ p.author }}</div>
-      @if (p.isPublished === false) { <div class="warn small">Draft: only Content Writers can see this post.</div> }
+      @if (p.isPublished === false) { <div class="warn small">Draft: only Content Writers and the post's editors can see this post.</div> }
       @if (scheduled(p)) { <div class="warn small scheduled-note">Published, but not visible to members yet ({{ scheduleLabel(p) }}). Only Content Writers can see it now.</div> }
       @if (p.isPage) {
         <div class="small muted">{{ p.pageSlug ? 'A page at ' : 'A page shown on ' }}<a [routerLink]="p.pageSlug ? ['/pages', p.pageSlug] : ['/']">{{ p.pageSlug ? '/pages/' + p.pageSlug : 'the home page' }}</a></div>

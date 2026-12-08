@@ -48,6 +48,8 @@ public class Event : BaseEntity
     public ICollection<EventRsvp> Rsvps { get; set; } = new List<EventRsvp>();
     public ICollection<EventDocument> Documents { get; set; } = new List<EventDocument>();
     public ICollection<EventEquipment> Equipment { get; set; } = new List<EventEquipment>();
+    /// <summary>Members an Event Manager let edit this event (see <see cref="EventEditor"/>).</summary>
+    public ICollection<EventEditor> Editors { get; set; } = new List<EventEditor>();
 }
 
 public class EventUnit : BaseEntity
@@ -217,4 +219,17 @@ public class EventMessagePhoto : BaseEntity
     public EventMessage EventMessage { get; set; } = null!;
     public int DocumentId { get; set; }
     public Document Document { get; set; } = null!;
+}
+
+/// <summary>
+/// A member an Event Manager let edit one event: its details, costs, questions and attachments. Editing gives nothing
+/// else: not the roster, RSVPs, positions or attendance, and not publishing, deleting or adding other editors.
+/// </summary>
+public class EventEditor : BaseEntity
+{
+    public int EventId { get; set; }
+    public Event Event { get; set; } = null!;
+    public int UserId { get; set; }
+    public User User { get; set; } = null!;
+    public int AddedByUserId { get; set; }
 }

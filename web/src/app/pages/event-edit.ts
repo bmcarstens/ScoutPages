@@ -2,6 +2,8 @@ import { Component, computed, inject, input, signal, viewChild } from '@angular/
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
+import { Auth } from '../core/auth';
+import { EditorsPanel } from '../shared/editors-panel';
 import { BrandingService } from '../core/branding';
 import { LookupService } from '../core/lookups';
 import { MarkdownEditor } from '../shared/markdown';
@@ -14,49 +16,67 @@ import { flip, hasFlag } from '../core/enums';
 import { toIso, toLocal } from '../core/schedule';
 
 @Component({
-  imports: [FormsModule, RouterLink, MarkdownEditor, DocumentPicker, QuestionEditor, IconSelect],
+  imports: [FormsModule, RouterLink, MarkdownEditor, DocumentPicker, QuestionEditor, IconSelect, EditorsPanel],
   template: `
   <h1>{{ id() ? 'Edit event' : 'New event' }}</h1>
   @if (err()) { <div class="error">{{ err() }}</div> }
   @if (m(); as m) {
   <form (ngSubmit)="save()">
     <div class="card">
-      <label>Title * <input name="t" [(ngModel)]="m.title" required></label>
+      <div class="edit-grid wide">
+        <label>Title * <input name="t" [(ngModel)]="m.title" required></label>
+        <label>Location (the full address, for the map) <input name="loc" [(ngModel)]="m.location" maxlength="500"
+          placeholder="Camp Example, 1234 Forest Rd, Springfield, IL 62701"></label>
+      </div>
       <label>Description</label>
       <app-markdown-editor name="d" [(value)]="m.description" />
-      <div class="row">
-        <label>Location <input name="loc" [(ngModel)]="m.location"></label>
-        <label>Starts * <input type="datetime-local" name="s" [ngModel]="m.start" (ngModelChange)="startChanged($event)" required></label>
-        <label>Ends * <input type="datetime-local" name="e" [(ngModel)]="m.end" required></label>
-        <label>RSVP by (blank = until it ends) <input type="datetime-local" name="rb" [(ngModel)]="m.rsvpBy"></label>
-        <label title="A published event stays hidden from members and visitors until then">Show on (blank = when published)
-          <input type="datetime-local" name="so" [(ngModel)]="m.showOn"></label>
+    </div>
+
+    <div class="card">
+      <div class="edit-grid">
+        <section>
+          <h3>When</h3>
+          <label>Starts * <input type="datetime-local" name="s" [ngModel]="m.start" (ngModelChange)="startChanged($event)" required></label>
+          <label>Ends * <input type="datetime-local" name="e" [(ngModel)]="m.end" required></label>
+          <label>RSVP by (blank = until it ends) <input type="datetime-local" name="rb" [(ngModel)]="m.rsvpBy"></label>
+          @if (manage()) {
+            <label title="A published event stays hidden from members and visitors until then">Show on (blank = when published)
+              <input type="datetime-local" name="so" [(ngModel)]="m.showOn"></label>
+          }
+        </section>
+        <section>
+          <h3>Who</h3>
+          <div class="small muted">Who should RSVP</div>
+          @for (o of types; track o.value) { <label class="check"><input type="checkbox" [checked]="hasFlag(m.rsvpUserTypes, o.value)" (change)="m.rsvpUserTypes = flip(m.rsvpUserTypes, o.value)">{{ o.label }}</label> }
+          @if (lookups.data().units.length) {
+            <div class="small muted" style="margin-top:.5rem">Dens / patrols (none = everyone)</div>
+            @for (u of lookups.data().units; track u.id) { <label class="check"><input type="checkbox" [checked]="m.unitIds.includes(u.id)" (change)="toggleUnit(u.id)">{{ u.name }}</label> }
+          }
+        </section>
+        <section>
+          <h3>Requirements</h3>
+          <label>Minimum age <input type="number" name="ma" [(ngModel)]="m.minAge" min="0"></label>
+          <label>Minimum rank
+            <app-icon-select name="mr" [(ngModel)]="m.minRankId" [options]="rankOptions()" placeholder="None" ariaLabel="Minimum rank" /></label>
+          <label>Swim classification
+            <select name="sc" [(ngModel)]="m.swimClassificationId"><option [ngValue]="null">None</option>
+              @for (r of lookups.data().swimClassifications; track r.id) { <option [ngValue]="r.id">{{ r.title }}</option> }
+            </select></label>
+          <label>Drivers needed <input type="number" name="dn" [(ngModel)]="m.driversNeeded" min="0"></label>
+        </section>
+        <section>
+          <h3>Options</h3>
+          @if (manage()) { <label class="check"><input type="checkbox" name="pub" [(ngModel)]="m.isPublic">Public (shown on the public home page)</label> }
+          <label class="check"><input type="checkbox" name="att" [(ngModel)]="m.attendanceEnabled">Take attendance (Event Managers and the Event Master mark who's there)</label>
+          @if (m.attendanceEnabled) {
+            <label class="check" style="margin-left:1.6rem"><input type="checkbox" name="sci" [(ngModel)]="m.selfCheckIn">Members can check themselves in
+              (on the event page or with its QR code, from 2 hours before it starts)</label>
+          }
+          @if (brand.equipmentEnabled()) {
+            <label class="check"><input type="checkbox" name="eq" [(ngModel)]="m.equipmentRequired">Equipment required (the outing needs unit gear such as tents or stoves)</label>
+          }
+        </section>
       </div>
-      <div class="row">
-        <label>Minimum age <input type="number" name="ma" [(ngModel)]="m.minAge" min="0"></label>
-        <label>Minimum rank
-          <app-icon-select name="mr" [(ngModel)]="m.minRankId" [options]="rankOptions()" placeholder="None" ariaLabel="Minimum rank" /></label>
-        <label>Swim classification
-          <select name="sc" [(ngModel)]="m.swimClassificationId"><option [ngValue]="null">None</option>
-            @for (r of lookups.data().swimClassifications; track r.id) { <option [ngValue]="r.id">{{ r.title }}</option> }
-          </select></label>
-        <label>Drivers needed <input type="number" name="dn" [(ngModel)]="m.driversNeeded" min="0"></label>
-      </div>
-      <div><span class="muted small">Who should RSVP:</span>
-        @for (o of types; track o.value) { <label class="check" style="display:inline-flex;margin-right:1rem"><input type="checkbox" [checked]="hasFlag(m.rsvpUserTypes, o.value)" (change)="m.rsvpUserTypes = flip(m.rsvpUserTypes, o.value)">{{ o.label }}</label> }
-      </div>
-      <div><span class="muted small">Dens / patrols (none = everyone):</span>
-        @for (u of lookups.data().units; track u.id) { <label class="check" style="display:inline-flex;margin-right:1rem"><input type="checkbox" [checked]="m.unitIds.includes(u.id)" (change)="toggleUnit(u.id)">{{ u.name }}</label> }
-      </div>
-      <label class="check"><input type="checkbox" name="pub" [(ngModel)]="m.isPublic">Public (shown on the public home page)</label>
-      <label class="check"><input type="checkbox" name="att" [(ngModel)]="m.attendanceEnabled">Take attendance (Event Managers and the Event Master mark who's there)</label>
-      @if (m.attendanceEnabled) {
-        <label class="check" style="margin-left:1.6rem"><input type="checkbox" name="sci" [(ngModel)]="m.selfCheckIn">Members can check themselves in
-          (on the event page or with its QR code, from 2 hours before it starts)</label>
-      }
-      @if (brand.equipmentEnabled()) {
-        <label class="check"><input type="checkbox" name="eq" [(ngModel)]="m.equipmentRequired">Equipment required (the outing needs unit gear such as tents or stoves)</label>
-      }
     </div>
 
     <div class="card">
@@ -80,23 +100,35 @@ import { toIso, toLocal } from '../core/schedule';
 
     <div class="card">
       <h2 style="margin-top:0">Documents</h2>
-      <app-document-picker [(ids)]="m.documentIds" [(focusId)]="m.focusDocumentId" [known]="known()" kind="event" />
+      <app-document-picker [(ids)]="m.documentIds" [(focusId)]="m.focusDocumentId" [known]="known()" kind="event" [canPublish]="manage()" />
     </div>
 
-    @if (m.isPublished) {
+    @if (!manage()) {
+      <button type="submit" [disabled]="busy()">Save event</button>
+    } @else if (m.isPublished) {
       <button type="submit" [disabled]="busy()">Save event</button>
       <button type="button" class="secondary" [disabled]="busy()" (click)="saveAs(false)" title="Hide it again from members">Unpublish (back to draft)</button>
     } @else {
       <button type="button" [disabled]="busy()" (click)="saveAs(true)">Publish</button>
       <button type="submit" class="secondary" [disabled]="busy()">Save draft</button>
     }
-    @if (!m.isPublished) { <p class="small muted">Drafts are only visible to Event Managers and Content Writers. Members are emailed about the event
+    @if (!manage()) { <p class="small muted">You're an editor of this event: an Event Manager publishes it and manages its RSVPs.</p> }
+    @else if (!m.isPublished) { <p class="small muted">Drafts are only visible to Event Managers, Content Writers and the event's editors. Members are emailed about the event
       when it's first published (or on "show on"), unless a System Manager has turned event emails off.</p> }
 
     <a [routerLink]="id() ? ['/events', id()] : ['/events']" style="margin-left:1rem">Cancel</a>
-    @if (id()) { <button type="button" class="danger" style="float:right" (click)="remove()">Delete event</button> }
+    @if (id() && manage()) { <button type="button" class="danger" style="float:right" (click)="remove()">Delete event</button> }
   </form>
+  @if (id() && manage()) { <div style="margin-top:1rem"><app-editors-panel kind="event" [itemId]="id()!" /></div> }
   }`,
+  styles: `
+    .edit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: .4rem 1.4rem; align-items: start; }
+    .edit-grid.wide { grid-template-columns: minmax(220px, 1fr) minmax(300px, 2fr); }
+    @media (max-width: 640px) { .edit-grid.wide { grid-template-columns: 1fr; } }
+    .edit-grid section { display: flex; flex-direction: column; gap: .2rem; min-width: 0; }
+    .edit-grid h3 { margin: 0 0 .3rem; font-size: 1rem; }
+    .edit-grid label { margin: 0 0 .3rem; }
+  `,
 })
 export class EventEditPage {
   brand = inject(BrandingService);
@@ -104,6 +136,9 @@ export class EventEditPage {
   private api = inject(Api);
   private router = inject(Router);
   lookups = inject(LookupService);
+  private auth = inject(Auth);
+  /** Event Managers publish, delete and choose editors; an event's editors change its details only. */
+  manage = () => this.auth.has(this.auth.roles.EventManager);
   id = input<string>();
   m = signal<any>(null);
   /** The event's current attachments, so the picker can name them. */

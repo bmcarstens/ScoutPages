@@ -29,6 +29,7 @@ import { CalendarFeed } from '../shared/calendar-feed';
         <div class="title-row"><a [routerLink]="['/events', e.id]"><strong>{{ e.title }}</strong></a>
           <span class="badges">@if (e.isPublished === false) { <span class="badge draft-badge">DRAFT</span> }
             @if (scheduled(e)) { <span class="badge scheduled-badge">{{ scheduleLabel(e) }}</span> } @if (e.isPublic) { <span class="badge">Public</span> }
+            @if (e.canEdit && !manager()) { <span class="badge green" title="An Event Manager made you an editor of this event">You can edit</span> }
             @if (e.equipmentRequired && brand.equipmentEnabled()) { <span class="badge" title="Unit equipment is needed for this outing">Equipment</span> }</span></div>
         <div class="small muted">{{ e.startDateTime | date: 'EEE MMM d, h:mm a' }} – {{ e.endDateTime | date: 'EEE MMM d, h:mm a' }}</div>
         @if (e.location) { <div class="small">{{ e.location }}</div> }

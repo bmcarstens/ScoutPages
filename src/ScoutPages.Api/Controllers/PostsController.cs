@@ -17,9 +17,11 @@ public partial class PostsController(AppDbContext db, AccessService access, Anno
         var q = db.Posts.AsNoTracking();
         if (Me.Has(SystemRoles.ContentWriter)) return q;
         var t = Me.Type; var me = Me.Id; var now = DateTime.UtcNow;
-        // Unpublished posts, and published ones outside their show-on / hide-after dates, are only for Content Writers (above).
-        return q.Where(p => p.IsPublished && (p.ShowOn == null || p.ShowOn <= now) && (p.HideAfter == null || p.HideAfter > now)
-                            && (p.IsPublic || p.AuthorUserId == me || p.Audience == UserType.None || (p.Audience & t) != 0));
+        // Unpublished posts, and published ones outside their show-on / hide-after dates, are only for Content Writers (above)
+        // and the members they let edit them.
+        return q.Where(p => (p.IsPublished && (p.ShowOn == null || p.ShowOn <= now) && (p.HideAfter == null || p.HideAfter > now)
+                            && (p.IsPublic || p.AuthorUserId == me || p.Audience == UserType.None || (p.Audience & t) != 0))
+                            || p.Editors.Any(e => e.UserId == me));
     }
 
     /// <summary>Posts the signed-in member can see, newest first. Pages are left out, except for Content Writers (who edit them).</summary>
@@ -27,10 +29,12 @@ public partial class PostsController(AppDbContext db, AccessService access, Anno
     public async Task<IActionResult> List()
     {
         var me = Me.Id; var t = Me.Type; var writer = Me.Has(SystemRoles.ContentWriter); var now = DateTime.UtcNow;
-        var posts = await Visible().Where(p => !p.IsPage || writer).OrderByDescending(p => p.CreatedAt).Take(200).Select(p => new
+        var posts = await Visible().Where(p => !p.IsPage || writer || p.Editors.Any(e => e.UserId == me)).OrderByDescending(p => p.CreatedAt).Take(200).Select(p => new
         {
             p.Id, p.Title, p.Description, p.Audience, p.IsPublic, p.ReadRsvpRequired, p.CreatedAt, p.FocusDocumentId, p.IsPublished, author = p.Author.DisplayName,
             p.IsPage, p.PageSlug, p.ShowOn, p.HideAfter,
+            // Content Writers, and members they let edit this post.
+            canEdit = writer || p.Editors.Any(e => e.UserId == me),
             // Published and within its dates (Content Writers also see the rest, marked).
             isVisible = p.IsPublished && (p.ShowOn == null || p.ShowOn <= now) && (p.HideAfter == null || p.HideAfter > now),
             read = p.Rsvps.Any(r => r.UserId == me),
@@ -59,6 +63,8 @@ public partial class PostsController(AppDbContext db, AccessService access, Anno
             documents = p.Documents.Select(d => new { d.Document.Id, d.Document.Title, d.Document.FileName, d.Document.DocumentType, d.Document.ContentType })
         }).FirstOrDefaultAsync();
         if (p == null) return NotFound();
+        var writer = Me.Has(SystemRoles.ContentWriter);
+        var canEdit = writer || await access.IsPostEditorAsync(id);
         var questions = await LoadQuestionsAsync(id);
         var itemIds = questions.SelectMany(q => q.Options).Where(o => o.ListItemId != null).Select(o => o.ListItemId!.Value).Distinct().ToList();
         var icons = (await db.ItemListItems.AsNoTracking().Where(i => itemIds.Contains(i.Id) && i.IconVersion != null).Select(i => new { i.Id, i.IconVersion }).ToListAsync())
@@ -69,6 +75,8 @@ public partial class PostsController(AppDbContext db, AccessService access, Anno
         {
             p.Id, p.Title, p.Description, p.Audience, p.IsPublic, p.ReadRsvpRequired, p.CreatedAt, p.AuthorUserId, p.FocusDocumentId, p.IsPublished,
             p.PublishedAt, p.IsPage, p.PageSlug, p.ShowOn, p.HideAfter, p.isVisible, p.author, p.read, p.readAt, p.documents,
+            // canEdit: Content Writers and the post's editors. canManage (publish, delete, answers, editors): Content Writers.
+            canEdit, canManage = writer,
             questions = questions.Select(q => new
             {
                 q.Id, q.Text, q.Type, q.IsRequired, q.SortOrder, q.ChoiceCount, q.ListId, q.ForUserTypes,
@@ -224,13 +232,29 @@ public partial class PostsController(AppDbContext db, AccessService access, Anno
         return Ok(new { post.Id });
     }
 
-    /// <summary>Content Writer: updates a post.</summary>
+    /// <summary>
+    /// Content Writer, or a member they let edit this post: updates it. An editor changes its text, audience, questions
+    /// and attachments; publishing, where it shows (public, page, show-on and hide-after) and emails stay with Content
+    /// Writers, and new attachments must be the editor's own uploads.
+    /// </summary>
     [HttpPut("{id:int}")]
     public async Task<IActionResult> Update(int id, [FromBody] PostRequest req)
     {
-        if (!Me.Has(SystemRoles.ContentWriter)) return Forbidden();
+        var writer = Me.Has(SystemRoles.ContentWriter);
+        if (!writer && !await access.CanEditPostAsync(id)) return Forbidden();
         var post = await db.Posts.FirstOrDefaultAsync(p => p.Id == id);
         if (post == null) return NotFound();
+        if (!writer)
+        {
+            req = req with
+            {
+                IsPublished = post.IsPublished, IsPublic = post.IsPublic, IsPage = post.IsPage, PageSlug = post.PageSlug,
+                ShowOn = post.ShowOn, HideAfter = post.HideAfter, Notify = false,
+            };
+            var attached = await db.PostDocuments.Where(d => d.PostId == id).Select(d => d.DocumentId).ToListAsync();
+            if (await NotOwnUploadsAsync((req.DocumentIds ?? []).Except(attached).ToList())) return Problem400("Attach documents you uploaded yourself.");
+            await audit.LogAsync("PostEditedByEditor", "Post", id);
+        }
         if (await FocusImage.ValidateAsync(db, req.FocusDocumentId, req.DocumentIds) is { } focusError) return Problem400(focusError);
         if (ValidateQuestions(req.Questions) is { } qError) return Problem400(qError);
         var (pageSlug, slugError) = await PageSlugAsync(req, id);
@@ -317,6 +341,57 @@ public partial class PostsController(AppDbContext db, AccessService access, Anno
             }
         }
         await db.SaveChangesAsync();
+    }
+
+    /// <summary>Some of these documents weren't uploaded by the signed-in member (editors attach only their own).</summary>
+    private async Task<bool> NotOwnUploadsAsync(List<int> ids)
+    {
+        ids = ids.Distinct().ToList();
+        return ids.Count > 0 && await db.Documents.CountAsync(d => ids.Contains(d.Id) && d.UploadedByUserId == Me.Id) != ids.Count;
+    }
+
+    // ───────────── Editors ─────────────
+
+    /// <summary>Content Writer: the members allowed to edit this post.</summary>
+    [HttpGet("{id:int}/editors")]
+    public async Task<IActionResult> Editors(int id)
+    {
+        if (!Me.Has(SystemRoles.ContentWriter)) return Forbidden();
+        return Ok(await db.PostEditors.AsNoTracking().Where(e => e.PostId == id).OrderBy(e => e.User.DisplayName)
+            .Select(e => new { e.UserId, e.User.DisplayName, e.User.UserType, e.CreatedAt }).ToListAsync());
+    }
+
+    /// <summary>
+    /// Content Writer: lets a member edit this post (its text, audience, questions and attachments). They don't see its
+    /// answers or who has read it, and can't publish or delete it.
+    /// </summary>
+    [HttpPost("{id:int}/editors/{userId:int}")]
+    public async Task<IActionResult> AddEditor(int id, int userId)
+    {
+        if (!Me.Has(SystemRoles.ContentWriter)) return Forbidden();
+        if (!await db.Posts.AnyAsync(p => p.Id == id)) return NotFound();
+        if (!await db.Users.AnyAsync(u => u.Id == userId && u.IsActive && !u.IsDeleted && u.ApprovedAt != null && !u.IsContactOnly))
+            return Problem400("Choose an active member.");
+        if (!await db.PostEditors.AnyAsync(e => e.PostId == id && e.UserId == userId))
+        {
+            db.PostEditors.Add(new PostEditor { PostId = id, UserId = userId, AddedByUserId = Me.Id });
+            await db.SaveChangesAsync();
+            await audit.LogAsync("PostEditorAdded", "Post", id, userId.ToString());
+        }
+        return NoContent();
+    }
+
+    /// <summary>Content Writer: stops a member editing this post.</summary>
+    [HttpDelete("{id:int}/editors/{userId:int}")]
+    public async Task<IActionResult> RemoveEditor(int id, int userId)
+    {
+        if (!Me.Has(SystemRoles.ContentWriter)) return Forbidden();
+        var rows = await db.PostEditors.Where(e => e.PostId == id && e.UserId == userId).ToListAsync();
+        if (rows.Count == 0) return NotFound();
+        db.PostEditors.RemoveRange(rows); // soft delete
+        await db.SaveChangesAsync();
+        await audit.LogAsync("PostEditorRemoved", "Post", id, userId.ToString());
+        return NoContent();
     }
 
     /// <summary>Content Writer: deletes a post (hidden, not erased).</summary>

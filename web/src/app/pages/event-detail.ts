@@ -2,6 +2,7 @@ import { Component, inject, input, signal, viewChild } from '@angular/core';
 import { CurrencyPipe, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { Api, errorText } from '../core/api';
 import { Auth } from '../core/auth';
 import { LookupService } from '../core/lookups';
@@ -21,15 +22,13 @@ import { EventQr } from '../shared/event-qr';
   imports: [RouterLink, DatePipe, CurrencyPipe, FormsModule, MarkdownView, MarkdownEditor, Attachments, FocusImage, CheckinDialog, CheckoutDialog, QuestionForm, EventQr],
   template: `
   @if (ev(); as e) {
-    @if (e.isPublished === false) { <div class="warn">Draft: only Content Writers and Event Managers can see this event. Publish it from Edit.</div> }
+    @if (e.isPublished === false) { <div class="warn">Draft: only Content Writers, Event Managers and the event's editors can see this event. Publish it from Edit.</div> }
     @if (scheduled(e)) { <div class="warn scheduled-note">Published, but not visible to members yet ({{ scheduleLabel(e) }}). Only Content Writers and Event Managers can see it now.</div> }
     <div class="between">
       <h1>{{ e.title }}</h1>
       <div class="actions">
-        @if (e.permissions.manage) {
-          <a class="btn secondary small" [routerLink]="['/events', e.id, 'edit']">Edit</a>
-          <a class="btn secondary small" [routerLink]="['/events', e.id, 'manage']">RSVPs & positions</a>
-        }
+        @if (e.permissions.edit) { <a class="btn secondary small" [routerLink]="['/events', e.id, 'edit']">Edit</a> }
+        @if (e.permissions.manage) { <a class="btn secondary small" [routerLink]="['/events', e.id, 'manage']">RSVPs & positions</a> }
         @if (e.permissions.roster) { <a class="btn secondary small" [routerLink]="['/events', e.id, 'roster']">Roster</a> }
         @if (e.canTakeAttendance) { <a class="btn secondary small" [routerLink]="['/events', e.id, 'attendance']">Attendance ({{ e.attendedCount }})</a> }
         <app-event-qr [eventId]="e.id" [title]="e.title" [checkIn]="e.selfCheckIn" />
@@ -50,6 +49,8 @@ import { EventQr } from '../shared/event-qr';
         }
       </div>
     }
+    <div class="event-main" [class.with-map]="!!e.location">
+    <div class="event-left">
     @if (e.description || e.focusDocumentId) {
       <div class="card focus-wrap">
         @if (e.focusDocumentId) { <app-focus-image [docId]="e.focusDocumentId" [alt]="e.title" /> }
@@ -92,6 +93,14 @@ import { EventQr } from '../shared/event-qr';
           @for (a of e.assignments; track a.id) { <div>{{ a.title }}: {{ a.displayName }}</div> }
         }
       </div>
+    </div>
+    </div>
+    @if (e.location) {
+      <div class="card map-card">
+        <iframe [src]="mapEmbed(e.location)" [title]="'Map of ' + e.location" loading="lazy" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>
+        <a class="small" [href]="googleMaps(e.location)" target="_blank" rel="noopener noreferrer">Open in Google Maps</a>
+      </div>
+    }
     </div>
 
     @if (e.ended) { <h2>RSVP</h2><p class="muted">This event has ended, so RSVPs are closed.</p> } @else {
@@ -243,9 +252,17 @@ import { EventQr } from '../shared/event-qr';
     <app-checkin-dialog #checkinDlg (done)="load()" />
     <app-checkout-dialog (done)="load()" />
   } @else { <p class="muted">Loading…</p> }`,
+  styles: `
+    /* With a location: the details on the left, its map on the right (below them on narrow screens). */
+    .event-main.with-map { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 38%); gap: 1rem; align-items: start; }
+    @media (max-width: 800px) { .event-main.with-map { grid-template-columns: 1fr; } }
+    .map-card { padding: .5rem; display: flex; flex-direction: column; gap: .3rem; position: sticky; top: 1rem; }
+    .map-card iframe { width: 100%; aspect-ratio: 4 / 3; min-height: 260px; border: 0; border-radius: 6px; }
+  `,
 })
 export class EventDetailPage {
   scheduled = isScheduled; scheduleLabel = scheduleLabel;
+  private sanitizer = inject(DomSanitizer);
   api = inject(Api);
   auth = inject(Auth);
   lookups = inject(LookupService);
@@ -266,6 +283,16 @@ export class EventDetailPage {
   acceptDocs = acceptDocuments; acceptImgs = acceptImages;
   /** Directions: Apple Maps on Apple devices, Google Maps elsewhere. */
   appleMaps = (where: string) => `https://maps.apple.com/?q=${encodeURIComponent(where)}`;
+  /** The location on an embedded Google map (no API key needed), kept per address so the frame isn't reloaded on every check. */
+  private embeds = new Map<string, SafeResourceUrl>();
+  mapEmbed(where: string) {
+    let url = this.embeds.get(where);
+    if (!url) {
+      url = this.sanitizer.bypassSecurityTrustResourceUrl(`https://maps.google.com/maps?q=${encodeURIComponent(where)}&output=embed`);
+      this.embeds.set(where, url);
+    }
+    return url;
+  }
   googleMaps = (where: string) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(where)}`;
   mapUrl = (where: string) => /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) ? this.appleMaps(where) : this.googleMaps(where);
   copied = signal(false);

@@ -18,6 +18,8 @@ export class Messaging {
   readonly toasts = signal<Toast[]>([]);
   /** Unread messages across the user's channels (menu badge). */
   readonly unread = signal(0);
+  /** Channels where someone @mentioned the user since they last opened them (important unread). */
+  readonly mentions = signal(0);
   readonly messages$ = new Subject<any>();
   readonly events$ = new Subject<{ type: string; data: any }>();
   /** Channel currently on screen: its messages don't pop up. */
@@ -35,8 +37,10 @@ export class Messaging {
       this.events$.next({ type: 'notify', data: n });
       if (n.channelId === this.openChannelId && document.visibilityState === 'visible') return;
       this.refreshUnread();
-      this.toast(`${n.from} in ${n.channelName}`, n.preview || 'sent an attachment', n.channelId);
+      this.toast(n.mention ? `${n.from} mentioned you in ${n.channelName}` : `${n.from} in ${n.channelName}`, n.preview || 'sent an attachment', n.channelId);
     });
+    // A message edited or marked deleted.
+    this.conn.on('messageUpdated', m => this.events$.next({ type: 'messageUpdated', data: m }));
     this.conn.on('relationshipRequested', d => { this.events$.next({ type: 'relationship', data: d }); this.toast('Please confirm', d.text, undefined, '/'); });
     this.conn.on('relationshipAnswered', d => { this.events$.next({ type: 'relationship', data: d }); this.toast(d.accepted ? 'Confirmed' : 'Declined', d.text); });
     for (const type of ['channelStatus', 'membersChanged', 'channelAdded', 'channelRemoved'])
@@ -54,10 +58,13 @@ export class Messaging {
     this.refreshUnread();
   }
 
-  async stop() { await this.conn?.stop(); this.unread.set(0); }
+  async stop() { await this.conn?.stop(); this.unread.set(0); this.mentions.set(0); }
 
   async refreshUnread() {
-    try { this.unread.set((await this.api.get<{ total: number }>('/api/channels/unread')).total); } catch { /* signed out */ }
+    try {
+      const r = await this.api.get<{ total: number; mentions: number }>('/api/channels/unread');
+      this.unread.set(r.total); this.mentions.set(r.mentions ?? 0);
+    } catch { /* signed out */ }
   }
 
   /** Records that the open channel has been seen. */

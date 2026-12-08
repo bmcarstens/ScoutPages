@@ -913,6 +913,7 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         var ids = channels.Select(c => c.Id).ToList();
         db.ChannelMessages.RemoveRange(await db.ChannelMessages.Where(m => ids.Contains(m.ChannelId)).ToListAsync());
         db.ChannelMembers.RemoveRange(await db.ChannelMembers.Where(m => ids.Contains(m.ChannelId)).ToListAsync());
+        db.ChannelGroups.RemoveRange(await db.ChannelGroups.Where(g => ids.Contains(g.ChannelId)).ToListAsync());
         db.Channels.RemoveRange(channels); // soft delete
         await db.SaveChangesAsync();
         await audit.LogAsync("SampleChannelsRemoved", detail: $"channels={channels.Count}");
@@ -964,6 +965,7 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
             await db.EventAttendances.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
             await db.EventDocuments.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
             await db.EventEquipment.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
+            await db.EventEditors.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
             await db.EquipmentCheckouts.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
             counts["events"] = await db.Events.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
             counts["equipment"] = await db.Equipment.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
@@ -973,9 +975,12 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
             await db.PostQuestions.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
             await db.PostDocuments.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
             await db.PostRsvps.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
+            await db.PostEditors.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
             counts["posts"] = await db.Posts.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
             await db.ChannelMessagePhotos.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
             await db.ChannelMessageDocuments.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
+            await db.ChannelMessageEdits.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
+            await db.ChannelGroups.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
             await db.ChannelMessages.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
             await db.ChannelMembers.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
             counts["channels"] = await db.Channels.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();

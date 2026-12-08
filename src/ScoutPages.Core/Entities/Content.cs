@@ -36,6 +36,21 @@ public class Post : BaseEntity
     public ICollection<PostDocument> Documents { get; set; } = new List<PostDocument>();
     public ICollection<PostRsvp> Rsvps { get; set; } = new List<PostRsvp>();
     public ICollection<PostQuestion> Questions { get; set; } = new List<PostQuestion>();
+    /// <summary>Members a Content Writer let edit this post (see <see cref="PostEditor"/>).</summary>
+    public ICollection<PostEditor> Editors { get; set; } = new List<PostEditor>();
+}
+
+/// <summary>
+/// A member a Content Writer let edit one post: its text, audience, questions and attachments. Editing gives nothing
+/// else: not the answers or who has read it, and not publishing, deleting or adding other editors.
+/// </summary>
+public class PostEditor : BaseEntity
+{
+    public int PostId { get; set; }
+    public Post Post { get; set; } = null!;
+    public int UserId { get; set; }
+    public User User { get; set; } = null!;
+    public int AddedByUserId { get; set; }
 }
 
 /// <summary>A question on a post (a survey). Like event RSVP questions, without costs. Answering counts as reading the post.</summary>
@@ -208,6 +223,25 @@ public class Channel : BaseEntity
     public bool IsDisabled { get; set; }
     public ICollection<ChannelMember> Members { get; set; } = new List<ChannelMember>();
     public ICollection<ChannelMessage> Messages { get; set; } = new List<ChannelMessage>();
+    /// <summary>Whole dens/patrols or member types in the channel (only Youth Protection Officers add or remove them).</summary>
+    public ICollection<ChannelGroup> Groups { get; set; } = new List<ChannelGroup>();
+}
+
+/// <summary>
+/// A den/patrol (UnitId) or a member type (UserType) whose members are all in a channel. Members join and leave it as
+/// they join or leave the group (see ChannelGroups); only Youth Protection Officers add or remove groups, and only they
+/// can delete a channel that has any.
+/// </summary>
+public class ChannelGroup : BaseEntity
+{
+    public int ChannelId { get; set; }
+    public Channel Channel { get; set; } = null!;
+    /// <summary>A den or patrol; null for a member type.</summary>
+    public int? UnitId { get; set; }
+    public Unit? Unit { get; set; }
+    /// <summary>A member type (one flag); None for a den or patrol.</summary>
+    public UserType UserType { get; set; }
+    public int AddedByUserId { get; set; }
 }
 
 public class ChannelMember : BaseEntity
@@ -221,6 +255,10 @@ public class ChannelMember : BaseEntity
     /// <summary>When the member last had the channel open; later messages from others are unread.</summary>
     public DateTime? LastReadAt { get; set; }
     public bool IsFavorite { get; set; }
+    /// <summary>In the channel only through one of its groups (a den/patrol or member type), not added by name.</summary>
+    public bool ViaGroup { get; set; }
+    /// <summary>Someone @mentioned the member since they last opened the channel: important until they do.</summary>
+    public DateTime? MentionedAt { get; set; }
 }
 
 public class ChannelMessage : BaseEntity
@@ -231,8 +269,27 @@ public class ChannelMessage : BaseEntity
     public User User { get; set; } = null!;
     public string Message { get; set; } = string.Empty;
     public DateTime SentAt { get; set; } = DateTime.UtcNow;
+    /// <summary>When the sender last changed the text (earlier text is kept in <see cref="Edits"/>).</summary>
+    public DateTime? EditedAt { get; set; }
+    /// <summary>
+    /// Marked deleted by the sender or a Youth Protection Officer: members see that it was deleted, not what it said.
+    /// The message itself is kept for Youth Protection Officers (youth protection records).
+    /// </summary>
+    public DateTime? RemovedAt { get; set; }
+    public int? RemovedByUserId { get; set; }
+    public User? RemovedBy { get; set; }
     public ICollection<ChannelMessagePhoto> Photos { get; set; } = new List<ChannelMessagePhoto>();
     public ICollection<ChannelMessageDocument> Documents { get; set; } = new List<ChannelMessageDocument>();
+    public ICollection<ChannelMessageEdit> Edits { get; set; } = new List<ChannelMessageEdit>();
+}
+
+/// <summary>A message's text before an edit (youth protection: what was said is never lost).</summary>
+public class ChannelMessageEdit : BaseEntity
+{
+    public int ChannelMessageId { get; set; }
+    public ChannelMessage ChannelMessage { get; set; } = null!;
+    public string PreviousMessage { get; set; } = string.Empty;
+    public DateTime EditedAt { get; set; } = DateTime.UtcNow;
 }
 
 public class ChannelMessagePhoto : BaseEntity

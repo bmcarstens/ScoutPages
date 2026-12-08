@@ -317,10 +317,13 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         if (req.Allergies?.Trim().Length > 1000) return Problem400("Allergies can be at most 1000 characters.");
         if (req.ScoutAccountId?.Trim().Length > 50) return Problem400($"{branding.Current.MemberIdLabel} can be at most 50 characters.");
         u.DisplayName = req.DisplayName.Trim(); u.Phone = req.Phone; u.Address = req.Address; u.TimeZone = req.TimeZone;
+        var unitChanged = u.UnitId != req.UnitId;
         u.DateOfBirth = req.DateOfBirth; u.Gender = string.IsNullOrWhiteSpace(req.Gender) ? null : req.Gender.Trim(); u.UnitId = req.UnitId;
         u.Allergies = string.IsNullOrWhiteSpace(req.Allergies) ? null : req.Allergies.Trim();
         u.ScoutAccountId = string.IsNullOrWhiteSpace(req.ScoutAccountId) ? null : req.ScoutAccountId.Trim();
         await db.SaveChangesAsync();
+        // A new den/patrol: its channels.
+        if (unitChanged) await RefreshChannels(id);
         return NoContent();
     }
 
@@ -545,6 +548,7 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         u.ApprovedAt = DateTime.UtcNow; u.ApprovedByUserId = Me.Id;
         await db.SaveChangesAsync();
         await audit.LogAsync("UserApproved", "User", id);
+        await RefreshChannels(id);
         notifier.Send([u.Email], "Your account is approved",
             $"Hi {u.DisplayName}, a User Manager approved your account. You now have full access for a {UserTypeNames.Of(u.UserType)}.", "/");
         return NoContent();
@@ -704,8 +708,25 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         return null;
     }
 
+    /// <summary>
+    /// After a member changes (type, den/patrol, active, approved, guardians): joins or leaves the channels of the
+    /// dens/patrols and member types they're in, then re-checks youth protection in every channel affected.
+    /// </summary>
     private async Task RefreshChannels(int userId)
     {
+        var (joined, left) = await ChannelGroups.SyncForUserAsync(db, userId);
+        foreach (var c in joined)
+        {
+            await hub.Clients.Group(MessagingHub.UserGroup(userId)).SendAsync("channelAdded", new { channelId = c.Id, c.Name });
+            await hub.Clients.Group(MessagingHub.ChannelGroup(c.Id)).SendAsync("membersChanged", new { channelId = c.Id });
+        }
+        foreach (var c in left)
+        {
+            await MessagingHub.RemoveUserFromChannelAsync(hub, userId, c.Id);
+            await hub.Clients.Group(MessagingHub.ChannelGroup(c.Id)).SendAsync("membersChanged", new { channelId = c.Id });
+            if (await ChannelRules.RefreshAsync(db, c))
+                await hub.Clients.Group(MessagingHub.ChannelGroup(c.Id)).SendAsync("channelStatus", new { channelId = c.Id, c.IsDisabled });
+        }
         foreach (var c in await ChannelRules.RefreshForUserAsync(db, userId))
             await hub.Clients.Group(MessagingHub.ChannelGroup(c.Id)).SendAsync("channelStatus", new { channelId = c.Id, c.IsDisabled });
     }

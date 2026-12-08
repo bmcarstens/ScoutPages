@@ -87,8 +87,10 @@ public class AccessService(AppDbContext db, CurrentUser cu)
         // Event attachments: anyone signed in, but a draft's only for Event Managers and its creator.
         var seesDraftEvents = cu.Has(SystemRoles.EventManager) || cu.Has(SystemRoles.ContentWriter) || cu.Has(SystemRoles.HealthOfficer);
         var now = DateTime.UtcNow;
+        var me = cu.Id;
         if (await db.EventDocuments.AnyAsync(d => d.DocumentId == docId
-                && ((d.Event.IsPublished && (d.Event.ShowOn == null || d.Event.ShowOn <= now)) || seesDraftEvents))) return true;
+                && ((d.Event.IsPublished && (d.Event.ShowOn == null || d.Event.ShowOn <= now)) || seesDraftEvents
+                    || d.Event.Editors.Any(x => x.UserId == me)))) return true;
         if (await db.EventMessagePhotos.AnyAsync(p => p.DocumentId == docId)) return true;
 
         // Posts the user can see.
@@ -96,12 +98,13 @@ public class AccessService(AppDbContext db, CurrentUser cu)
         foreach (var pid in postIds)
         {
             var post = await db.Posts.FindAsync(pid);
-            if (post != null && CanViewPost(post)) return true;
+            if (post != null && (CanViewPost(post) || await IsPostEditorAsync(pid))) return true;
         }
 
-        // Channel attachments: members and the Youth Protection Officer.
-        var channelIds = await db.ChannelMessageDocuments.Where(d => d.DocumentId == docId).Select(d => d.ChannelMessage.ChannelId)
-            .Concat(db.ChannelMessagePhotos.Where(d => d.DocumentId == docId).Select(d => d.ChannelMessage.ChannelId)).ToListAsync();
+        // Channel attachments: members and the Youth Protection Officer (a message marked deleted: only the officer).
+        var ypo = cu.Has(SystemRoles.YouthProtectionOfficer);
+        var channelIds = await db.ChannelMessageDocuments.Where(d => d.DocumentId == docId && (d.ChannelMessage.RemovedAt == null || ypo)).Select(d => d.ChannelMessage.ChannelId)
+            .Concat(db.ChannelMessagePhotos.Where(d => d.DocumentId == docId && (d.ChannelMessage.RemovedAt == null || ypo)).Select(d => d.ChannelMessage.ChannelId)).ToListAsync();
         foreach (var cid in channelIds.Distinct())
             if (await CanViewChannelAsync(cid)) return true;
 
@@ -129,7 +132,23 @@ public class AccessService(AppDbContext db, CurrentUser cu)
         return p.Audience == UserType.None || (p.Audience & cu.Type) != 0;
     }
 
+    /// <summary>A Content Writer let this member edit the post (they edit it; they don't see its answers).</summary>
+    public Task<bool> IsPostEditorAsync(int postId) =>
+        cu.IsAuthenticated ? db.PostEditors.AnyAsync(e => e.PostId == postId && e.UserId == cu.Id) : Task.FromResult(false);
+
+    /// <summary>Content Writers, and the members they let edit this post.</summary>
+    public async Task<bool> CanEditPostAsync(int postId) =>
+        cu.IsAuthenticated && cu.IsApproved && (cu.Has(SystemRoles.ContentWriter) || await IsPostEditorAsync(postId));
+
     // ───────────── Events ─────────────
+    /// <summary>An Event Manager let this member edit the event (its details only: no roster, RSVPs or attendance).</summary>
+    public Task<bool> IsEventEditorAsync(int eventId) =>
+        cu.IsAuthenticated ? db.EventEditors.AnyAsync(e => e.EventId == eventId && e.UserId == cu.Id) : Task.FromResult(false);
+
+    /// <summary>Event Managers, and the members they let edit this event.</summary>
+    public async Task<bool> CanEditEventAsync(int eventId) =>
+        cu.IsAuthenticated && cu.IsApproved && (cu.Has(SystemRoles.EventManager) || await IsEventEditorAsync(eventId));
+
     public Task<bool> HasEventPositionAsync(int eventId, EventPosition position) =>
         db.EventAssignments.AnyAsync(a => a.EventId == eventId && a.UserId == cu.Id && a.PositionType.Builtin == position);
 

@@ -49,7 +49,8 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         var meId = Me.Id;
         var family = (await access.MyScoutIdsAsync()).Append(meId).ToList();
         var seesDrafts = SeesDrafts;
-        var q = db.Events.AsNoTracking().Where(e => (e.IsPublished && (e.ShowOn == null || e.ShowOn <= now)) || seesDrafts);
+        // Drafts: also the ones an Event Manager let you edit.
+        var q = db.Events.AsNoTracking().Where(e => (e.IsPublished && (e.ShowOn == null || e.ShowOn <= now)) || seesDrafts || e.Editors.Any(x => x.UserId == meId));
         var cutoff = now - UpcomingGrace;
         q = past ? q.Where(e => e.EndDateTime < cutoff).OrderByDescending(e => e.StartDateTime)
                  : q.Where(e => e.EndDateTime >= cutoff).OrderBy(e => e.StartDateTime);
@@ -57,6 +58,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         {
             e.Id, e.Title, e.Location, e.StartDateTime, e.EndDateTime, e.IsPublic, e.RsvpBy, e.RsvpUserTypes, e.FocusDocumentId, e.IsPublished, e.EquipmentRequired,
             e.ShowOn, isVisible = e.IsPublished && (e.ShowOn == null || e.ShowOn <= now),
+            canEdit = e.Editors.Any(x => x.UserId == meId),
             hasRequiredQuestions = e.Questions.Any(x => x.IsRequired),
             hasQuestions = e.Questions.Any(),
             units = e.Units.Select(u => u.Unit.Name),
@@ -78,6 +80,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         {
             e.Id, e.Title, e.Location, e.StartDateTime, e.EndDateTime, e.IsPublic, e.RsvpBy, e.RsvpUserTypes, e.FocusDocumentId, e.IsPublished, e.EquipmentRequired,
             e.ShowOn, e.isVisible, e.units, e.attending, e.myStatus, e.rsvps, e.hasRequiredQuestions, e.hasQuestions,
+            canEdit = IsManager || e.canEdit,
             rsvpOpen = now <= (e.RsvpBy ?? e.EndDateTime) && now <= e.EndDateTime,
             // Over: nobody can RSVP any more (still listed as upcoming for a few hours).
             ended = now > e.EndDateTime,
@@ -100,7 +103,8 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
     public async Task<IActionResult> Get(int id)
     {
         var ev = await LoadEvent(id);
-        if (ev == null || !CanSee(ev)) return NotFound();
+        var isEditor = await access.IsEventEditorAsync(id);
+        if (ev == null || !(CanSee(ev) || isEditor)) return NotFound();
         var scoutIds = await access.MyScoutIdsAsync();
         var family = await db.Users.AsNoTracking().Include(u => u.Rank).Include(u => u.SwimClassification)
             .Where(u => u.Id == Me.Id || scoutIds.Contains(u.Id)).ToListAsync();
@@ -188,6 +192,8 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             permissions = new
             {
                 manage = IsManager,
+                // Edit the event's details only (Event Managers, and members they let edit it).
+                edit = IsManager || isEditor,
                 roster = await access.CanViewEventRosterAsync(id),
                 healthForms = Me.Has(SystemRoles.HealthOfficer) || myAssignments.Contains(EventPosition.HealthOfficer),
                 postMessage = await CanPostMessageAsync(ev),
@@ -240,13 +246,26 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         return Ok(new { ev.Id });
     }
 
-    /// <summary>Event Manager: updates an event. Removed questions keep the answers already given.</summary>
+    /// <summary>
+    /// Event Manager, or a member they let edit this event: updates it. Removed questions keep the answers already given.
+    /// An editor changes its details, costs, questions and attachments; publishing, show-on and public stay with Event
+    /// Managers, and new attachments must be the editor's own uploads.
+    /// </summary>
     [HttpPut("{id:int}")]
     public async Task<IActionResult> Update(int id, [FromBody] EventRequest req)
     {
-        if (!IsManager) return Forbidden();
+        if (!IsManager && !await access.CanEditEventAsync(id)) return Forbidden();
         var ev = await LoadEvent(id);
         if (ev == null) return NotFound();
+        if (!IsManager)
+        {
+            req = req with { IsPublished = ev.IsPublished, IsPublic = ev.IsPublic, ShowOn = ev.ShowOn };
+            var attached = await db.EventDocuments.Where(d => d.EventId == id).Select(d => d.DocumentId).ToListAsync();
+            var added = (req.DocumentIds ?? []).Except(attached).Distinct().ToList();
+            if (added.Count > 0 && await db.Documents.CountAsync(d => added.Contains(d.Id) && d.UploadedByUserId == Me.Id) != added.Count)
+                return Problem400("Attach documents you uploaded yourself.");
+            await audit.LogAsync("EventEditedByEditor", "Event", id);
+        }
         var firstPublish = ev.PublishedAt == null && req.IsPublished;
         var err = Apply(ev, req) ?? await FocusImage.ValidateAsync(db, req.FocusDocumentId, req.DocumentIds);
         if (err != null) return Problem400(err);
@@ -336,6 +355,50 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             if (await db.Documents.AnyAsync(d => d.Id == did && (d.DocumentType & DocumentType.Health) == 0))
                 db.EventDocuments.Add(new EventDocument { EventId = ev.Id, DocumentId = did });
         await db.SaveChangesAsync();
+    }
+
+    // ───────────── Editors ─────────────
+
+    /// <summary>Event Manager: the members allowed to edit this event.</summary>
+    [HttpGet("{id:int}/editors")]
+    public async Task<IActionResult> Editors(int id)
+    {
+        if (!IsManager) return Forbidden();
+        return Ok(await db.EventEditors.AsNoTracking().Where(e => e.EventId == id).OrderBy(e => e.User.DisplayName)
+            .Select(e => new { e.UserId, e.User.DisplayName, e.User.UserType, e.CreatedAt }).ToListAsync());
+    }
+
+    /// <summary>
+    /// Event Manager: lets a member edit this event's details, costs, questions and attachments. It gives nothing else:
+    /// not the roster, RSVPs, positions or attendance, and not publishing or deleting it.
+    /// </summary>
+    [HttpPost("{id:int}/editors/{userId:int}")]
+    public async Task<IActionResult> AddEditor(int id, int userId)
+    {
+        if (!IsManager) return Forbidden();
+        if (!await db.Events.AnyAsync(e => e.Id == id)) return NotFound();
+        if (!await db.Users.AnyAsync(u => u.Id == userId && u.IsActive && !u.IsDeleted && u.ApprovedAt != null && !u.IsContactOnly))
+            return Problem400("Choose an active member.");
+        if (!await db.EventEditors.AnyAsync(e => e.EventId == id && e.UserId == userId))
+        {
+            db.EventEditors.Add(new EventEditor { EventId = id, UserId = userId, AddedByUserId = Me.Id });
+            await db.SaveChangesAsync();
+            await audit.LogAsync("EventEditorAdded", "Event", id, userId.ToString());
+        }
+        return NoContent();
+    }
+
+    /// <summary>Event Manager: stops a member editing this event.</summary>
+    [HttpDelete("{id:int}/editors/{userId:int}")]
+    public async Task<IActionResult> RemoveEditor(int id, int userId)
+    {
+        if (!IsManager) return Forbidden();
+        var rows = await db.EventEditors.Where(e => e.EventId == id && e.UserId == userId).ToListAsync();
+        if (rows.Count == 0) return NotFound();
+        db.EventEditors.RemoveRange(rows); // soft delete
+        await db.SaveChangesAsync();
+        await audit.LogAsync("EventEditorRemoved", "Event", id, userId.ToString());
+        return NoContent();
     }
 
     /// <summary>Event Manager: deletes an event (hidden, not erased).</summary>

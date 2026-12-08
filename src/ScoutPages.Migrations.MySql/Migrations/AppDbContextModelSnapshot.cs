@@ -210,6 +210,50 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.ToTable("Channels");
                 });
 
+            modelBuilder.Entity("ScoutPages.Core.Entities.ChannelGroup", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    b.Property<int>("AddedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ChannelId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<int>("OrganizationId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("UnitId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("UserType")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChannelId");
+
+                    b.HasIndex("OrganizationId");
+
+                    b.HasIndex("UnitId");
+
+                    b.ToTable("ChannelGroups");
+                });
+
             modelBuilder.Entity("ScoutPages.Core.Entities.ChannelMember", b =>
                 {
                     b.Property<int>("Id")
@@ -240,6 +284,9 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.Property<DateTime?>("LastReadAt")
                         .HasColumnType("datetime(6)");
 
+                    b.Property<DateTime?>("MentionedAt")
+                        .HasColumnType("datetime(6)");
+
                     b.Property<int>("OrganizationId")
                         .HasColumnType("int");
 
@@ -248,6 +295,9 @@ namespace ScoutPages.Migrations.MySql.Migrations
 
                     b.Property<int>("UserId")
                         .HasColumnType("int");
+
+                    b.Property<bool>("ViaGroup")
+                        .HasColumnType("tinyint(1)");
 
                     b.HasKey("Id");
 
@@ -275,6 +325,9 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("datetime(6)");
 
+                    b.Property<DateTime?>("EditedAt")
+                        .HasColumnType("datetime(6)");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("tinyint(1)");
 
@@ -283,6 +336,12 @@ namespace ScoutPages.Migrations.MySql.Migrations
                         .HasColumnType("longtext");
 
                     b.Property<int>("OrganizationId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("RemovedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int?>("RemovedByUserId")
                         .HasColumnType("int");
 
                     b.Property<DateTime>("SentAt")
@@ -297,6 +356,8 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("OrganizationId");
+
+                    b.HasIndex("RemovedByUserId");
 
                     b.HasIndex("UserId");
 
@@ -341,6 +402,46 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.HasIndex("OrganizationId");
 
                     b.ToTable("ChannelMessageDocuments");
+                });
+
+            modelBuilder.Entity("ScoutPages.Core.Entities.ChannelMessageEdit", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    b.Property<int>("ChannelMessageId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime>("EditedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<int>("OrganizationId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("PreviousMessage")
+                        .IsRequired()
+                        .HasColumnType("longtext");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChannelMessageId");
+
+                    b.HasIndex("OrganizationId");
+
+                    b.ToTable("ChannelMessageEdits");
                 });
 
             modelBuilder.Entity("ScoutPages.Core.Entities.ChannelMessagePhoto", b =>
@@ -907,6 +1008,47 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.HasIndex("OrganizationId");
 
                     b.ToTable("EventDocuments");
+                });
+
+            modelBuilder.Entity("ScoutPages.Core.Entities.EventEditor", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    b.Property<int>("AddedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("EventId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<int>("OrganizationId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("EventId", "UserId");
+
+                    b.ToTable("EventEditors");
                 });
 
             modelBuilder.Entity("ScoutPages.Core.Entities.EventEquipment", b =>
@@ -1886,6 +2028,47 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.ToTable("PostDocuments");
                 });
 
+            modelBuilder.Entity("ScoutPages.Core.Entities.PostEditor", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    b.Property<int>("AddedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<int>("OrganizationId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PostId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("PostId", "UserId");
+
+                    b.ToTable("PostEditors");
+                });
+
             modelBuilder.Entity("ScoutPages.Core.Entities.PostQuestion", b =>
                 {
                     b.Property<int>("Id")
@@ -2734,6 +2917,30 @@ namespace ScoutPages.Migrations.MySql.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("ScoutPages.Core.Entities.ChannelGroup", b =>
+                {
+                    b.HasOne("ScoutPages.Core.Entities.Channel", "Channel")
+                        .WithMany("Groups")
+                        .HasForeignKey("ChannelId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ScoutPages.Core.Entities.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ScoutPages.Core.Entities.Unit", "Unit")
+                        .WithMany()
+                        .HasForeignKey("UnitId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Channel");
+
+                    b.Navigation("Unit");
+                });
+
             modelBuilder.Entity("ScoutPages.Core.Entities.ChannelMember", b =>
                 {
                     b.HasOne("ScoutPages.Core.Entities.Channel", "Channel")
@@ -2773,6 +2980,11 @@ namespace ScoutPages.Migrations.MySql.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("ScoutPages.Core.Entities.User", "RemovedBy")
+                        .WithMany()
+                        .HasForeignKey("RemovedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("ScoutPages.Core.Entities.User", "User")
                         .WithMany()
                         .HasForeignKey("UserId")
@@ -2780,6 +2992,8 @@ namespace ScoutPages.Migrations.MySql.Migrations
                         .IsRequired();
 
                     b.Navigation("Channel");
+
+                    b.Navigation("RemovedBy");
 
                     b.Navigation("User");
                 });
@@ -2807,6 +3021,23 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.Navigation("ChannelMessage");
 
                     b.Navigation("Document");
+                });
+
+            modelBuilder.Entity("ScoutPages.Core.Entities.ChannelMessageEdit", b =>
+                {
+                    b.HasOne("ScoutPages.Core.Entities.ChannelMessage", "ChannelMessage")
+                        .WithMany("Edits")
+                        .HasForeignKey("ChannelMessageId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ScoutPages.Core.Entities.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ChannelMessage");
                 });
 
             modelBuilder.Entity("ScoutPages.Core.Entities.ChannelMessagePhoto", b =>
@@ -3043,6 +3274,31 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.Navigation("Document");
 
                     b.Navigation("Event");
+                });
+
+            modelBuilder.Entity("ScoutPages.Core.Entities.EventEditor", b =>
+                {
+                    b.HasOne("ScoutPages.Core.Entities.Event", "Event")
+                        .WithMany("Editors")
+                        .HasForeignKey("EventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ScoutPages.Core.Entities.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ScoutPages.Core.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Event");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("ScoutPages.Core.Entities.EventEquipment", b =>
@@ -3427,6 +3683,31 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.Navigation("Post");
                 });
 
+            modelBuilder.Entity("ScoutPages.Core.Entities.PostEditor", b =>
+                {
+                    b.HasOne("ScoutPages.Core.Entities.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ScoutPages.Core.Entities.Post", "Post")
+                        .WithMany("Editors")
+                        .HasForeignKey("PostId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ScoutPages.Core.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Post");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("ScoutPages.Core.Entities.PostQuestion", b =>
                 {
                     b.HasOne("ScoutPages.Core.Entities.ItemList", null)
@@ -3741,6 +4022,8 @@ namespace ScoutPages.Migrations.MySql.Migrations
 
             modelBuilder.Entity("ScoutPages.Core.Entities.Channel", b =>
                 {
+                    b.Navigation("Groups");
+
                     b.Navigation("Members");
 
                     b.Navigation("Messages");
@@ -3749,6 +4032,8 @@ namespace ScoutPages.Migrations.MySql.Migrations
             modelBuilder.Entity("ScoutPages.Core.Entities.ChannelMessage", b =>
                 {
                     b.Navigation("Documents");
+
+                    b.Navigation("Edits");
 
                     b.Navigation("Photos");
                 });
@@ -3768,6 +4053,8 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.Navigation("Costs");
 
                     b.Navigation("Documents");
+
+                    b.Navigation("Editors");
 
                     b.Navigation("Equipment");
 
@@ -3803,6 +4090,8 @@ namespace ScoutPages.Migrations.MySql.Migrations
             modelBuilder.Entity("ScoutPages.Core.Entities.Post", b =>
                 {
                     b.Navigation("Documents");
+
+                    b.Navigation("Editors");
 
                     b.Navigation("Questions");
 

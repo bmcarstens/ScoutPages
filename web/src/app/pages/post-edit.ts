@@ -2,6 +2,8 @@ import { Component, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
+import { Auth } from '../core/auth';
+import { EditorsPanel } from '../shared/editors-panel';
 import { userTypeOptions } from '../core/enums';
 import { MarkdownEditor } from '../shared/markdown';
 import { DocumentPicker } from '../shared/document-picker';
@@ -10,7 +12,7 @@ import { flip, hasFlag } from '../core/enums';
 import { toIso, toLocal } from '../core/schedule';
 
 @Component({
-  imports: [FormsModule, RouterLink, MarkdownEditor, DocumentPicker, QuestionEditor],
+  imports: [FormsModule, RouterLink, MarkdownEditor, DocumentPicker, QuestionEditor, EditorsPanel],
   template: `
   <h1>{{ id() ? (m.isPage ? 'Edit page' : 'Edit post') : (m.isPage ? 'New page' : 'New post') }}</h1>
   @if (err()) { <div class="error">{{ err() }}</div> }
@@ -21,22 +23,26 @@ import { toIso, toLocal } from '../core/schedule';
     <div><span class="muted small">Audience (none checked = everyone):</span>
       @for (o of types; track o.value) { <label class="check" style="display:inline-flex;margin-right:1rem"><input type="checkbox" [checked]="hasFlag(m.audience, o.value)" (change)="m.audience = flip(m.audience, o.value)">{{ o.label }}</label> }
     </div>
+    @if (manage()) {
     <label class="check"><input type="checkbox" name="pub" [(ngModel)]="m.isPublic">Public (visible without signing in)</label>
     <label class="check"><input type="checkbox" name="pg" [(ngModel)]="m.isPage">Show as a page (not in the list of posts)</label>
-    @if (m.isPage) {
+    }
+    @if (manage() && m.isPage) {
       <label>Page address <span class="row" style="align-items:center;gap:.3rem;margin:0"><span class="muted" style="flex:0 0 auto">/pages/</span>
         <input name="ps" [(ngModel)]="m.pageSlug" maxlength="80" pattern="[a-z0-9-]*" placeholder="about-us"></span></label>
       <p class="small muted" style="margin-top:-.4rem">Lowercase letters, digits and hyphens. Leave it blank to show the page at the top of the home
         page, above events and posts.</p>
     }
+    @if (manage()) {
     <div class="row">
       <label>Show on (blank = when published) <input type="datetime-local" name="so" [(ngModel)]="m.showOnLocal"></label>
       <label>Hide after (blank = never) <input type="datetime-local" name="ha" [(ngModel)]="m.hideAfterLocal"></label>
     </div>
     <p class="small muted" style="margin-top:-.4rem">Once published, it's hidden from members and visitors before "show on" and after "hide after";
       Content Writers still see it, marked. The audience email waits for "show on".</p>
+    }
     <label class="check"><input type="checkbox" name="rr" [(ngModel)]="m.readRsvpRequired">Members must confirm they've read it</label>
-    @if (!m.publishedAt) {
+    @if (manage() && !m.publishedAt) {
       @if (m.isPage) { <label class="check"><input type="checkbox" name="n" [(ngModel)]="m.notify">Email the audience when it's published</label> }
       @else { <p class="small muted">Its audience is emailed when it's published (or on "show on"), unless a System Manager has turned post emails off.</p> }
     }
@@ -44,10 +50,12 @@ import { toIso, toLocal } from '../core/schedule';
       <app-question-editor [questions]="m.questions" intro="Optional. Members answer on the post; answering confirms they've read it (instead of the &quot;I have read this&quot; button)." />
     }
     <h2>Documents</h2>
-    <app-document-picker [(ids)]="m.documentIds" [(focusId)]="m.focusDocumentId" [known]="known()" kind="post" />
+    <app-document-picker [(ids)]="m.documentIds" [(focusId)]="m.focusDocumentId" [known]="known()" kind="post" [canPublish]="manage()" />
     @if (m.isPublic) { <p class="small muted">On a public post, all attachments are made public when you save.</p> }
     <div class="actions">
-      @if (m.isPublished) {
+      @if (!manage()) {
+        <button type="submit">Save</button>
+      } @else if (m.isPublished) {
         <button type="submit">Save</button>
         <button type="button" class="secondary" (click)="saveAs(false)" title="Hide it again from members">Unpublish (back to draft)</button>
       } @else {
@@ -56,14 +64,19 @@ import { toIso, toLocal } from '../core/schedule';
       }
       <a [routerLink]="['/posts']" [queryParams]="m.isPage ? { tab: 'pages' } : {}">Cancel</a>
     </div>
-    @if (!m.isPublished) { <p class="small muted">Drafts are only visible to Content Writers.</p> }
-    @if (id()) { <button type="button" class="danger" style="float:right" (click)="remove()">Delete</button> }
-  </form>`,
+    @if (!manage()) { <p class="small muted">You're an editor of this {{ m.isPage ? 'page' : 'post' }}: a Content Writer publishes it and decides where it shows.</p> }
+    @else if (!m.isPublished) { <p class="small muted">Drafts are only visible to Content Writers and the post's editors.</p> }
+    @if (id() && manage()) { <button type="button" class="danger" style="float:right" (click)="remove()">Delete</button> }
+  </form>
+  @if (id() && manage()) { <app-editors-panel kind="post" [itemId]="id()!" /> }`,
 })
 export class PostEditPage {
   hasFlag = hasFlag; flip = flip;
   private api = inject(Api);
   private router = inject(Router);
+  private auth = inject(Auth);
+  /** Content Writers publish, delete and choose editors; a post's editors change its content only. */
+  manage = () => this.auth.has(this.auth.roles.ContentWriter);
   id = input<string>();
   /** ?page=1: a new page (from the Pages tab). */
   page = input<string>();

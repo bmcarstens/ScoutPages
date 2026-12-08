@@ -63,6 +63,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ScoutPages.Cor
     public DbSet<EventMessage> EventMessages => Set<EventMessage>();
     public DbSet<EventMessagePhoto> EventMessagePhotos => Set<EventMessagePhoto>();
     public DbSet<EventEquipment> EventEquipment => Set<EventEquipment>();
+    public DbSet<EventEditor> EventEditors => Set<EventEditor>();
 
     public DbSet<Post> Posts => Set<Post>();
     public DbSet<PostDocument> PostDocuments => Set<PostDocument>();
@@ -71,6 +72,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ScoutPages.Cor
     public DbSet<PostQuestionOption> PostQuestionOptions => Set<PostQuestionOption>();
     public DbSet<PostResponse> PostResponses => Set<PostResponse>();
     public DbSet<PostAnswer> PostAnswers => Set<PostAnswer>();
+    public DbSet<PostEditor> PostEditors => Set<PostEditor>();
     public DbSet<Document> Documents => Set<Document>();
     public DbSet<DocumentSharedWith> DocumentSharedWith => Set<DocumentSharedWith>();
     public DbSet<Equipment> Equipment => Set<Equipment>();
@@ -81,6 +83,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ScoutPages.Cor
     public DbSet<SentEmail> SentEmails => Set<SentEmail>();
     public DbSet<ChannelMessagePhoto> ChannelMessagePhotos => Set<ChannelMessagePhoto>();
     public DbSet<ChannelMessageDocument> ChannelMessageDocuments => Set<ChannelMessageDocument>();
+    public DbSet<ChannelGroup> ChannelGroups => Set<ChannelGroup>();
+    public DbSet<ChannelMessageEdit> ChannelMessageEdits => Set<ChannelMessageEdit>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder b)
     {
@@ -213,6 +217,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ScoutPages.Cor
         b.Entity<Equipment>().Property(e => e.Type).HasMaxLength(EquipmentTypeMaxLength);
         b.Entity<ChannelMember>().HasIndex(m => new { m.ChannelId, m.UserId });
         b.Entity<ChannelMessage>().HasIndex(m => new { m.ChannelId, m.SentAt });
+        b.Entity<ChannelMessage>().HasOne(m => m.User).WithMany().HasForeignKey(m => m.UserId);
+        b.Entity<ChannelMessage>().HasOne(m => m.RemovedBy).WithMany().HasForeignKey(m => m.RemovedByUserId);
+        b.Entity<ChannelGroup>().HasIndex(g => g.ChannelId);
+        b.Entity<ChannelMessageEdit>().HasIndex(e => e.ChannelMessageId);
+        b.Entity<PostEditor>().HasIndex(e => new { e.PostId, e.UserId });
+        b.Entity<EventEditor>().HasIndex(e => new { e.EventId, e.UserId });
         b.Entity<SentEmail>(e =>
         {
             e.HasOne(m => m.Sender).WithMany().HasForeignKey(m => m.SenderUserId);

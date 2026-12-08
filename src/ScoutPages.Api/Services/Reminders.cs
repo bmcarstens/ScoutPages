@@ -94,7 +94,7 @@ public class Reminders(AppDbContext db, Notifier notifier, MemberEmails memberEm
             var allowed = users.Where(u => brand.MessagingFor(u.UserType)).Select(u => u.Id).ToHashSet();
             var unread = from m in db.ChannelMembers.AsNoTracking()
                          join msg in db.ChannelMessages.AsNoTracking() on m.ChannelId equals msg.ChannelId
-                         where msg.UserId != m.UserId && (m.LastReadAt == null || msg.SentAt > m.LastReadAt)
+                         where msg.UserId != m.UserId && msg.RemovedAt == null && (m.LastReadAt == null || msg.SentAt > m.LastReadAt)
                          select new { m.UserId, m.ChannelId, msg.SentAt, Sender = msg.User.DisplayName, msg.Message };
             var counts = await unread.GroupBy(x => new { x.UserId, x.ChannelId })
                 .Select(g => new { g.Key.UserId, g.Key.ChannelId, Count = g.Count(), Latest = g.Max(x => x.SentAt) }).ToListAsync(ct);
