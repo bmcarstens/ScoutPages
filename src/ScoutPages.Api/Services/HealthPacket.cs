@@ -17,6 +17,9 @@ public static class HealthPacket
 {
     public record Item(string Label, string ContentType, Func<Task<Stream>> Open);
     public record Member(string Name, List<Item> Items);
+    /// <summary>One attendee's line in the summary table on the first page(s).</summary>
+    public record Summary(string Name, string? FormType, DateOnly? FormDate, bool HealthAttached, bool InsuranceAttached,
+        string? Swim, DateOnly? SwimDate, string? Allergies);
 
     private const double Letter_W = 612, Letter_H = 792, Margin = 36, StampBand = 26;
 
@@ -26,7 +29,7 @@ public static class HealthPacket
     }
 
     /// <param name="downloaded">Bottom-right stamp text: who downloaded it and when.</param>
-    public static async Task<Stream> BuildAsync(string eventTitle, IReadOnlyList<Member> members, IReadOnlyList<string> missing,
+    public static async Task<Stream> BuildAsync(string eventTitle, IReadOnlyList<Member> members, IReadOnlyList<Summary> summary,
         string downloaded, Action<string, string, Exception>? failed = null)
     {
         var pdf = new PdfDocument();
@@ -34,10 +37,8 @@ public static class HealthPacket
         pdf.Info.Creator = "ScoutPages";
         var stamps = new List<(PdfPage Page, string Top)>();
 
-        // Contents: who's in it, in order, and who has nothing on file.
-        var contents = pdf.AddPage();
-        stamps.Add((contents, $"{eventTitle} · health records"));
-        DrawContents(contents, eventTitle, members, missing);
+        // Summary: every attendee, with what's on file (landscape, as many pages as it takes).
+        foreach (var page in DrawSummary(pdf, eventTitle, summary)) stamps.Add((page, $"{eventTitle} · health records"));
 
         foreach (var m in members)
             foreach (var item in m.Items)
@@ -93,26 +94,86 @@ public static class HealthPacket
         return tmp;
     }
 
-    private static void DrawContents(PdfPage page, string eventTitle, IReadOnlyList<Member> members, IReadOnlyList<string> missing)
+    /// <summary>The summary table: name, form type and date, whether the form and insurance card are attached, swim
+    /// classification and date, and allergies (wrapped). Landscape pages; the header row repeats on each.</summary>
+    private static List<PdfPage> DrawSummary(PdfDocument pdf, string eventTitle, IReadOnlyList<Summary> rows)
     {
-        using var g = XGraphics.FromPdfPage(page);
-        var y = Margin + StampBand + 24;
-        void Line(string text, XFont font, double after = 16)
+        string[] heads = ["Name", "Health form", "Completed", "Form attached", "Insurance attached", "Swim classification", "Swim test", "Allergies"];
+        double[] widths = [130, 110, 62, 52, 58, 82, 62, 0];
+        var pages = new List<PdfPage>();
+        var font = Font(8.5); var bold = Font(8.5, true);
+        const double pad = 3, lineH = 11;
+        PdfPage? page = null; XGraphics? g = null; double y = 0, bottom = 0;
+        double[] xs = [];
+
+        List<string> Wrap(string? text, double width, XFont f)
         {
-            if (y > page.Height.Point - Margin - StampBand - 10) return;
-            g.DrawString(text, font, XBrushes.Black, new XPoint(Margin, y));
-            y += after;
+            var lines = new List<string>();
+            foreach (var para in (text ?? "").Replace("\r", "").Split('\n'))
+            {
+                var line = "";
+                foreach (var word in para.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var next = line.Length == 0 ? word : line + " " + word;
+                    if (line.Length > 0 && g!.MeasureString(next, f).Width > width) { lines.Add(line); line = word; }
+                    else line = next;
+                    while (g!.MeasureString(line, f).Width > width && line.Length > 1)
+                    {
+                        var cut = line.Length - 1;
+                        while (cut > 1 && g.MeasureString(line[..cut], f).Width > width) cut--;
+                        lines.Add(line[..cut]); line = line[cut..];
+                    }
+                }
+                lines.Add(line);
+            }
+            return lines.Count == 0 ? [""] : lines;
         }
-        Line(eventTitle, Font(18, true), 22);
-        Line("Health forms and insurance cards: confidential medical information. Destroy copies after the event.", Font(9), 22);
-        Line($"Included ({members.Count})", Font(12, true), 18);
-        foreach (var m in members) Line($"{m.Name}: {string.Join(", ", m.Items.Select(i => i.Label))}", Font(10), 14);
-        if (missing.Count > 0)
+
+        void Row(string?[] cells, XFont f, bool header)
         {
-            y += 8;
-            Line($"Nothing on file ({missing.Count})", Font(12, true), 18);
-            foreach (var name in missing) Line(name, Font(10), 14);
+            if (page == null) NewPage(); // measuring needs the page's graphics and column widths
+            var wrapped = cells.Select((c, i) => Wrap(c, widths[i] - 2 * pad, f)).ToList();
+            var h = wrapped.Max(w => w.Count) * lineH + 2 * pad;
+            if (y + h > bottom) NewPage();
+            if (header) g!.DrawRectangle(new XSolidBrush(XColor.FromArgb(235, 235, 235)), xs[0], y, xs[^1] + widths[^1] - xs[0], h);
+            for (var i = 0; i < cells.Length; i++)
+                for (var l = 0; l < wrapped[i].Count; l++)
+                    g!.DrawString(wrapped[i][l], f, XBrushes.Black, new XRect(xs[i] + pad, y + pad + l * lineH, widths[i] - 2 * pad, lineH), XStringFormats.TopLeft);
+            y += h;
+            g!.DrawLine(new XPen(XColor.FromArgb(200, 200, 200), 0.5), xs[0], y, xs[^1] + widths[^1], y);
         }
+
+        void NewPage()
+        {
+            g?.Dispose();
+            page = pdf.AddPage();
+            page.Width = XUnit.FromPoint(Letter_H); page.Height = XUnit.FromPoint(Letter_W);
+            pages.Add(page);
+            g = XGraphics.FromPdfPage(page);
+            var usable = page.Width.Point - 2 * Margin;
+            widths[^1] = usable - widths[..^1].Sum();
+            xs = new double[widths.Length];
+            for (var i = 1; i < widths.Length; i++) xs[i] = xs[i - 1] + widths[i - 1];
+            for (var i = 0; i < xs.Length; i++) xs[i] += Margin;
+            y = Margin + StampBand;
+            bottom = page.Height.Point - Margin - StampBand;
+            if (pages.Count == 1)
+            {
+                g.DrawString(eventTitle, Font(16, true), XBrushes.Black, new XRect(Margin, y, usable, 20), XStringFormats.TopLeft);
+                y += 22;
+                g.DrawString($"Attending: {rows.Count}. Health forms, insurance cards and allergies are confidential medical information. Destroy copies after the event.",
+                    Font(8.5), XBrushes.Black, new XRect(Margin, y, usable, 12), XStringFormats.TopLeft);
+                y += 18;
+            }
+            Row(heads, bold, true);
+        }
+
+        if (rows.Count == 0) { NewPage(); Row(["No one is attending.", null, null, null, null, null, null, null], font, false); }
+        foreach (var r in rows)
+            Row([r.Name, r.FormType ?? "—", r.FormDate?.ToString("yyyy-MM-dd") ?? "—", r.HealthAttached ? "Yes" : "No",
+                r.InsuranceAttached ? "Yes" : "No", r.Swim ?? "—", r.SwimDate?.ToString("yyyy-MM-dd") ?? "—", r.Allergies ?? ""], font, false);
+        g?.Dispose();
+        return pages;
     }
 
     /// <summary>A page holding a photo (turned upright), fitted inside the margins; landscape for wide photos.</summary>

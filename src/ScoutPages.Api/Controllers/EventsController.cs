@@ -804,10 +804,15 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         var ev = await db.Events.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id);
         if (ev == null) return NotFound();
         var attendees = await db.EventRsvps.Where(r => r.EventId == id && r.IsCurrent && r.Status == RsvpStatus.Yes)
-            .Select(r => new { r.UserId, r.User.DisplayName, r.User.HealthDocumentId, r.User.InsuranceDocumentId })
+            .Select(r => new
+            {
+                r.UserId, r.User.DisplayName, r.User.HealthDocumentId, r.User.InsuranceDocumentId, r.User.Allergies,
+                formType = r.User.HealthFormType == null ? null : (r.User.HealthFormType.ShortTitle ?? r.User.HealthFormType.Title),
+                r.User.HealthDocumentDate, swim = r.User.SwimClassification == null ? null : r.User.SwimClassification.Title, r.User.SwimClassificationDate
+            })
             .OrderBy(r => r.DisplayName).ToListAsync();
         var members = new List<HealthPacket.Member>();
-        var missing = new List<string>();
+        var summary = new List<HealthPacket.Summary>();
         foreach (var a in attendees.DistinctBy(a => a.UserId))
         {
             var items = new List<HealthPacket.Item>();
@@ -821,16 +826,17 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
                     await audit.LogAsync("HealthDocumentViewed", "Document", doc.Id, $"subject={a.UserId} via event {id} health packet ({label.ToLowerInvariant()})");
                 }
             if (items.Count > 0) members.Add(new(a.DisplayName, items));
-            else missing.Add(a.DisplayName);
+            summary.Add(new(a.DisplayName, a.formType, a.HealthDocumentDate, items.Any(i => i.Label == "Health form"),
+                items.Any(i => i.Label == "Insurance card"), a.swim, a.SwimClassificationDate, a.Allergies));
         }
         var zone = (await NotificationSettings.LoadAsync(db)).Zone;
         var now = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, zone);
         var zoneName = zone.IsDaylightSavingTime(now) ? zone.DaylightName : zone.StandardName;
         var stamp = $"Downloaded by {Me.User!.DisplayName} on {now:yyyy-MM-dd HH:mm:ss} ({zoneName})";
         var log = HttpContext.RequestServices.GetRequiredService<ILogger<EventsController>>();
-        var pdf = await HealthPacket.BuildAsync(ev.Title, members, missing, stamp,
+        var pdf = await HealthPacket.BuildAsync(ev.Title, members, summary, stamp,
             (name, label, ex) => log.LogWarning(ex, "Couldn't add {Label} for {Member} to the event {EventId} health packet", label, name, id));
-        await audit.LogAsync("HealthPacketDownloaded", "Event", id, $"members={members.Count} missing={missing.Count}");
+        await audit.LogAsync("HealthPacketDownloaded", "Event", id, $"attending={summary.Count} with files={members.Count}");
         Response.Headers.CacheControl = "no-store";
         return File(pdf, "application/pdf", $"{await FileBaseAsync(ev)} health records.pdf");
     }

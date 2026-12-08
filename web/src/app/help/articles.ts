@@ -502,7 +502,8 @@ member's page; events can require a swim level.
 
 You see every event, including ones not yet published, whether or not you're attending. Open an event's
 **Roster** to check that attendees' forms are current, open each one, or **Download health records (PDF)**: one locked PDF with
-every attendee's health form and insurance card, member by member, each page stamped with the member, the event, and who
+a summary table first (each attendee's form type and date, whether the form and insurance card are
+attached, swim classification and date, and allergies), then every attendee's health form and insurance card, member by member, each page stamped with the member, the event, and who
 downloaded it and when.
 
 The Health Officer assigned to a particular event can open the forms of its attendees until 7 days after it ends.
