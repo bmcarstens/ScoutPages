@@ -541,11 +541,18 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                     b.Property<string>("Location")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("MemberCheckout")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("OrganizationId")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Title")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Type")
+                        .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime?>("UpdatedAt")
@@ -1475,6 +1482,9 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                     b.Property<bool>("AutoApprove")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("ClaimUserId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("TEXT");
 
@@ -2363,6 +2373,9 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<bool>("IsActive")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsContactOnly")
                         .HasColumnType("INTEGER");
 
                     b.Property<bool>("IsDeleted")

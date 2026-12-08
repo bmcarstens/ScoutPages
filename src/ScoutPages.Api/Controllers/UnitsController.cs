@@ -213,7 +213,7 @@ public class UnitsController(AppDbContext db, AppSettings settings, OrgDirectory
         await db.SaveChangesAsync();
         notifier.Send([user.Email], "A site administrator signed in as you",
             $"Hi {user.DisplayName}, {me.DisplayName} from the site's System Admin unit signed in as you on {unit.Name} at {when:u} " +
-            "to help look after the unit. It lasts up to 60 minutes, and everything done is recorded in your unit's audit log.");
+            "to help look after the unit. It lasts up to 60 minutes, and everything done is recorded in your unit's audit log.", account: true);
         return Ok(new { token = tokens.Create(user, emulatedBy: me.Id), user.DisplayName, unit = Dto(unit) });
     }
 }

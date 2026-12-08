@@ -568,12 +568,19 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.Property<string>("Location")
                         .HasColumnType("text");
 
+                    b.Property<bool>("MemberCheckout")
+                        .HasColumnType("boolean");
+
                     b.Property<int>("OrganizationId")
                         .HasColumnType("integer");
 
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<string>("Type")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -1540,6 +1547,9 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.Property<bool>("AutoApprove")
                         .HasColumnType("boolean");
 
+                    b.Property<int?>("ClaimUserId")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -2462,6 +2472,9 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                         .HasColumnType("integer");
 
                     b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsContactOnly")
                         .HasColumnType("boolean");
 
                     b.Property<bool>("IsDeleted")

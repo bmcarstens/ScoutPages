@@ -15,9 +15,11 @@ import { EmailPreferences } from '../shared/email-preferences';
 import { Roles, UserType, entries, genderOptions, needsGender, relationshipLabels, userTypeLabels, userTypeOptions } from '../core/enums';
 import { ProviderLogo } from '../shared/provider-logo';
 import { DeleteAccount } from '../shared/delete-account';
+import { TimeZoneSelect } from '../shared/time-zone-select';
+import { ChatButton } from '../shared/chat-button';
 
 @Component({
-  imports: [ProviderLogo, DeleteAccount, FormsModule, DatePipe, RouterLink, IconSelect, MfaSettings, EmailPreferences],
+  imports: [TimeZoneSelect, ProviderLogo, DeleteAccount, FormsModule, DatePipe, RouterLink, IconSelect, MfaSettings, EmailPreferences, ChatButton],
   template: `
   @if (err()) { <div class="error">{{ err() }}</div> }
   @if (msg()) { <div class="ok">{{ msg() }}</div> }
@@ -26,7 +28,9 @@ import { DeleteAccount } from '../shared/delete-account';
       <div style="display:flex;gap:1rem;align-items:center">
         @if (photo()) { <img [src]="photo()" class="avatar" style="width:64px;height:64px" alt=""> }
         @else if (u.positionIconUrl) { <img [src]="u.positionIconUrl" class="avatar position-avatar" style="width:64px;height:64px" alt="" title="No photo: their highest position's icon"> }
-        <div><h1 class="title-row" style="margin:0">{{ u.displayName }} @if (!u.isActive) { <span class="badges"><span class="badge red">Inactive</span></span> }</h1><div class="muted">{{ types[u.userType] }}
+        <div><h1 class="title-row" style="margin:0">{{ u.displayName }} @if (!u.isActive) { <span class="badges"><span class="badge red">Inactive</span></span> }
+          @if (u.isContactOnly) { <span class="badges"><span class="badge amber" title="Added as someone's emergency contact; hasn't claimed an account">Emergency contact only</span></span> }</h1><div class="muted">{{ types[u.userType] }}
+          @if (u.userType === UT.Scout && u.age != null) { · age {{ u.age }} }
           @if (u.rank) { · @if (u.rankIconUrl) { <img class="patch" [src]="u.rankIconUrl" alt=""> }{{ u.rank }} }
           @if (u.unit) { · @if (u.unitIconUrl) { <img class="patch" [src]="u.unitIconUrl" alt=""> }{{ u.unit }} }
           </div>
@@ -40,6 +44,7 @@ import { DeleteAccount } from '../shared/delete-account';
           }
         </div>
       </div>
+      @if (u.isActive && u.isApproved && !u.isContactOnly) { <app-chat-button [userId]="u.id" [userType]="u.userType" /> }
       @if (canEmulate()) { <button class="small secondary" (click)="emulate()">Emulate</button> }
       @if (u.canEdit) {
         <label class="btn secondary small">{{ u.photoDocumentId ? 'Change photo' : 'Add photo' }}<input type="file" accept=".jpg,.jpeg,.png,.gif,.webp" hidden (change)="uploadPhoto($any($event.target).files[0]); $any($event.target).value = ''"></label>
@@ -64,7 +69,7 @@ import { DeleteAccount } from '../shared/delete-account';
             @if (brand.healthUploadsEnabled() || u.hasHealthForm) { <div>File: {{ u.hasHealthForm ? 'on file' : 'none uploaded' }}</div> }
             @if (blankForms().length) {
               <div class="small" style="margin-top:.4rem">Blank {{ blankForms().length === 1 ? 'form' : 'forms' }}:
-                @for (f of blankForms(); track f.id; let last = $last) { <a [href]="f.url" target="_blank" rel="noopener">{{ f.title }}</a>{{ last ? '' : ' · ' }} }</div>
+                @for (f of blankForms(); track f.url; let last = $last) { <a [href]="f.url" target="_blank" rel="noopener">{{ f.title }}</a>{{ last ? '' : ' · ' }} }</div>
             }
             <div class="actions" style="margin-top:.4rem">
               @if (u.canViewHealth) { <button class="small secondary" (click)="health.open('/api/users/' + u.id + '/health-document', 'view', u.displayName + ': health form')">Open health form</button> }
@@ -234,30 +239,59 @@ import { DeleteAccount } from '../shared/delete-account';
             <h2 style="margin-top:0">Profile</h2>
             @if (u.canEdit) {
               <label>Display name <input [(ngModel)]="p.displayName"></label>
-              <div class="row"><label>Phone <input [(ngModel)]="p.phone"></label><label>Time zone <input [(ngModel)]="p.timeZone"></label></div>
+              <div class="row"><label>Phone <input [(ngModel)]="p.phone"></label><label>Time zone <app-time-zone-select [(value)]="p.timeZone" blankLabel="Not set (the unit's time zone)" /></label></div>
               <div class="row"><label>Date of birth <input type="date" [(ngModel)]="p.dateOfBirth"></label>
                 <label>Gender {{ needsGender(u.userType) ? '*' : '' }} <select [(ngModel)]="p.gender"><option value="">—</option>@for (g of genders; track g) { <option [value]="g">{{ g }}</option> }</select></label></div>
+              @if (u.userType === UT.Scout) { <p class="small muted" style="margin-top:0">A youth member's email and phone are only used for system notifications; other members don't have access to them. All communication with youth happens through two-deep leadership chats.</p> }
+              <p class="small muted" style="margin-top:0">Gender and a youth member's phone are only used for youth safety protocols, and only the Youth Protection Officer (and User Managers, who keep member records) can see them, to ensure proper leadership coverage and youth grouping during events.</p>
               <label>{{ lookups.groupWord() }} <app-icon-select [(ngModel)]="p.unitId" [options]="unitOptions()" [ariaLabel]="lookups.groupWord()" /></label>
               <label>Address <textarea [(ngModel)]="p.address" style="min-height:60px"></textarea></label>
-              <label>Scout Account ID (optional) <input [(ngModel)]="p.scoutAccountId" maxlength="50"></label>
+              <label>{{ brand.memberIdLabel() }} (optional) <input [(ngModel)]="p.scoutAccountId" maxlength="50"></label>
               <button (click)="saveProfile()">Save profile</button>
             } @else {
-              <div>Email: {{ u.email }}</div><div>Phone: {{ u.phone }}</div>
+              @if (u.contactHidden) {
+                <p class="small muted">Youth protection: a youth member's email, phone and birthday are only shown to User Managers and Youth Protection Officers.</p>
+              } @else {
+                @if (u.email) { <div>Email: {{ u.email }}</div> }
+                @if (u.phone) { <div>Phone: {{ u.phone }}</div> }
+              }
               @if (u.address) { <div>Address: {{ u.address }}</div> }
-              @if (u.scoutAccountId) { <div>Scout Account ID: {{ u.scoutAccountId }}</div> }
+              @if (u.scoutAccountId) { <div>{{ brand.memberIdLabel() }}: {{ u.scoutAccountId }}</div> }
               @if (u.dateOfBirth) { <div>DOB: {{ u.dateOfBirth | date: 'mediumDate' }}</div> }
+              @else if (u.age != null) { <div>Age: {{ u.age }}</div> }
             }
-            <div style="margin-top:.6rem" class="small muted">Email: {{ u.email }} · Swim: {{ u.swimClassification || '—' }} {{ u.swimClassificationDate ? '(' + (u.swimClassificationDate | date: 'shortDate') + ')' : '' }}</div>
+            <div style="margin-top:.6rem" class="small muted">@if (u.email) { Email: {{ u.email }}@if (u.emailConfirmed === false) { (not confirmed yet)} · }Swim: {{ u.swimClassification || '—' }} {{ u.swimClassificationDate ? '(' + (u.swimClassificationDate | date: 'shortDate') + ')' : '' }}</div>
             @if (u.roles.length) { <div class="small">Roles: {{ names(u.roles) }}</div> }
             @if (u.positions.length) { <div class="small">Positions: {{ names(u.positions) }}</div> }
           </div>
+          @if (u.canEdit && !u.isContactOnly) {
+            <div class="card">
+              <h2 style="margin-top:0">Username and email</h2>
+              <label>Username <input [(ngModel)]="acct.userName" maxlength="256" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+              <p class="small muted" style="margin-top:0">{{ isSelf() ? 'What you sign in with' : 'What they sign in with' }} (with a password). Letters, numbers, dots,
+                dashes and underscores, or an email address; it must be different from everyone else's here.</p>
+              <label>Email {{ u.userType === UT.Scout ? '(optional for youth)' : '' }} <input type="email" [(ngModel)]="acct.email" autocomplete="email"></label>
+              @if (u.email) {
+                <p class="small" style="margin-top:0">@if (u.emailConfirmed) { <span class="badge green">Confirmed</span> }
+                  @else { <span class="badge amber">Not confirmed</span> No email notifications go to it until the link we sent is opened.
+                    @if (isSelf()) { <a href="" (click)="$event.preventDefault(); resendConfirmation()">Send the link again</a> }
+                    @if (isUm() && !auth.me()?.emulatedBy) { <button class="small secondary" (click)="markEmailConfirmed()">Mark as confirmed</button> } }</p>
+              }
+              <p class="small muted" style="margin-top:0">A new email must be confirmed from the link we send to it; notifications stop until then.</p>
+              <button (click)="saveAccount()" [disabled]="acct.userName.trim() === (u.userName ?? '') && acct.email.trim() === (u.email ?? '')">Save</button>
+            </div>
+          }
           <div class="card">
             <h2 style="margin-top:0">Family & contacts</h2>
             @if (guardianView()) { <div class="ok small">You're updating {{ u.displayName }}'s profile as their guardian.</div> }
             @if (u.guardians.length) { <div class="title-row"><strong>Guardians:</strong> <span class="badges">@for (g of u.guardians; track g.id) { <span class="badge" [class.green]="g.userId === u.primaryContactUserId">@if (g.userId === u.primaryContactUserId) { <span title="Primary emergency contact">★</span> }<a [routerLink]="['/members', g.userId]">{{ g.name }}</a> @if (isUm()) { <a href="" (click)="$event.preventDefault(); removeRel(g.id)">×</a> }</span> }</span></div> }
             @if (u.scouts.length) { <div class="title-row"><strong>Youth:</strong> <span class="badges">@for (s of u.scouts; track s.id) { <span class="badge"><a [routerLink]="['/members', s.userId]">{{ s.name }}</a></span> }</span></div> }
             <div><strong>Emergency contacts:</strong>
-              @for (c of u.emergencyContacts; track c.id) { <div>@if (c.userId === u.primaryContactUserId) { <span class="badge green">★ Primary</span> }{{ c.name }} · {{ c.phone }} · {{ c.email }} @if (u.canEdit) { <a href="" (click)="$event.preventDefault(); removeRel(c.id)">remove</a> }</div> }
+              @for (c of u.emergencyContacts; track c.id) {
+                <div>@if (c.userId === u.primaryContactUserId) { <span class="badge green">★ Primary</span> }{{ c.name }}@if (c.phone) { · {{ c.phone }} }@if (c.email) { · {{ c.email }} }
+                  @if (c.isContactOnly) { <span class="badge" title="Not a member here. With an email, they were invited to claim an account.">not a member</span> }
+                  @if (u.canEdit) { <a href="" (click)="$event.preventDefault(); removeRel(c.id)">remove</a> }</div>
+              }
               @empty { <span class="muted">none</span> }
             </div>
             @if (u.canEdit && (u.guardians.length || u.emergencyContacts.length)) {
@@ -303,6 +337,19 @@ import { DeleteAccount } from '../shared/delete-account';
               </div>
               <p class="small muted">{{ isUm() ? 'Links you add as a User Manager count straight away; the person named is told by email.'
                 : 'The person you add gets a request and must confirm it before the link counts. Guardian links are added by a User Manager.' }}</p>
+            }
+            @if (u.canEdit && auth.approved() && !u.isContactOnly) {
+              <details style="margin-top:.6rem">
+                <summary class="small">Add an emergency contact who isn't a member here</summary>
+                <label>Name * <input [(ngModel)]="ec.displayName" maxlength="200"></label>
+                <div class="row">
+                  <label>Email <input type="email" [(ngModel)]="ec.email" autocomplete="off"></label>
+                  <label>Phone <input type="tel" [(ngModel)]="ec.phone" maxlength="50" autocomplete="off"></label>
+                </div>
+                <p class="small muted" style="margin-top:0">An email, a phone number, or both. With an email, they're invited to claim an account here (they don't have
+                  to). If they're already a member, they're asked to confirm instead.</p>
+                <button class="small" (click)="addContact()" [disabled]="!ec.displayName.trim() || (!ec.email.trim() && !ec.phone.trim())">Add emergency contact</button>
+              </details>
             }
           </div>
           @if (isUm() || u.awards?.length) {
@@ -358,7 +405,15 @@ export class MemberDetailPage {
   }
   /** The unit's health forms (Admin → Health forms), and the ones with a blank form to download. */
   healthForms = computed(() => this.lookups.data().healthFormTypes);
-  blankForms = computed(() => this.healthForms().filter(f => !!f.url));
+  /**
+   * Blank form links, once per link: form types that share a download (Part A/B and A/B/C are one PDF) show one link,
+   * named by what their titles have in common.
+   */
+  blankForms = computed(() => {
+    const byUrl = new Map<string, string[]>();
+    for (const f of this.healthForms()) if (f.url) byUrl.set(f.url, [...(byUrl.get(f.url) ?? []), f.title]);
+    return [...byUrl].map(([url, titles]) => ({ url, title: titles.length === 1 ? titles[0] : sharedTitle(titles) }));
+  });
   /** A date, and the form when the unit has any. */
   healthReady = () => !!this.h.completedOn && (!this.healthForms().length || !!this.h.typeId);
   /** Social sign-in providers this site has turned on. */
@@ -369,6 +424,9 @@ export class MemberDetailPage {
   err = signal(''); msg = signal('');
   p: any = {}; a: any = {}; sw: any = {}; h: any = { typeId: null, completedOn: '', file: undefined };
   aw: any = { awardId: null, dateEarned: '', notes: '' }; UT = UserType; rel: any = { relatedUserId: null, type: 2 };
+  /** The username and email card; a new emergency contact who isn't a member. */
+  acct = { userName: '', email: '' };
+  ec = { displayName: '', email: '', phone: '' };
   roleIds: number[] = []; positionIds: number[] = [];
   types = userTypeLabels; typeOpts = userTypeOptions; rels = entries(relationshipLabels);
   genders = genderOptions; needsGender = needsGender;
@@ -437,6 +495,7 @@ export class MemberDetailPage {
       this.u.set(u);
       this.p = { displayName: u.displayName, phone: u.phone, address: u.address, timeZone: u.timeZone, dateOfBirth: u.dateOfBirth, gender: u.gender ?? '', unitId: u.unitId, allergies: u.allergies ?? '', scoutAccountId: u.scoutAccountId ?? '' };
       this.a = { userType: u.userType, email: u.email, rankId: u.rankId, isActive: u.isActive };
+      this.acct = { userName: u.userName ?? '', email: u.email ?? '' };
       this.allergies = u.allergies ?? '';
       this.sw = { swimClassificationId: u.swimClassificationId ?? null, swimClassificationDate: u.swimClassificationDate ?? '' };
       this.h = { ...this.h, completedOn: u.healthDocumentDate ?? '', typeId: u.healthFormTypeId ?? this.h.typeId };
@@ -485,6 +544,33 @@ export class MemberDetailPage {
       const r = await this.api.post(`/api/users/${this.u().id}/relationships`, this.rel);
       this.msg.set(r.pending ? 'Request sent. They need to confirm it before it counts.' : 'Added.');
       this.rel = { relatedUserId: null, type: 2 };
+      await this.load();
+    } catch (e) { this.err.set(errorText(e)); }
+  }
+  saveAccount() {
+    const emailChanged = this.acct.email.trim() !== (this.u().email ?? '');
+    this.run(() => this.api.put(`/api/users/${this.u().id}/account`, { userName: this.acct.userName.trim(), email: this.acct.email.trim() }),
+      emailChanged && this.acct.email.trim() ? `Saved. We sent a link to ${this.acct.email.trim()}: notifications go there once it's opened.` : 'Saved.');
+  }
+  /** User Manager: confirms the member's email without the link (e.g. checked with them in person). */
+  markEmailConfirmed() {
+    const u = this.u();
+    if (!confirm(`Mark ${u.email} as confirmed for ${u.displayName}? Only do this when you know it's their address: notifications start going to it.`)) return;
+    this.run(() => this.api.post(`/api/users/${u.id}/email/confirm`), `${u.email} is confirmed.`);
+  }
+  async resendConfirmation() {
+    this.err.set(''); this.msg.set('');
+    try { const r = await this.api.post<{ sentTo: string }>('/api/auth/confirm-email/send'); this.msg.set(`A new link is on its way to ${r.sentTo}.`); }
+    catch (e) { this.err.set(errorText(e)); }
+  }
+  async addContact() {
+    this.err.set(''); this.msg.set('');
+    try {
+      const r = await this.api.post(`/api/users/${this.u().id}/emergency-contacts`,
+        { displayName: this.ec.displayName.trim(), email: this.ec.email.trim() || null, phone: this.ec.phone.trim() || null });
+      this.msg.set(r.pending ? `${this.ec.displayName.trim()} is already a member here: they've been asked to confirm.`
+        : r.invited ? `Added. ${this.ec.displayName.trim()} was emailed an invitation to claim an account (they don't have to).` : 'Added.');
+      this.ec = { displayName: '', email: '', phone: '' };
       await this.load();
     } catch (e) { this.err.set(errorText(e)); }
   }
@@ -540,4 +626,12 @@ export class MemberDetailPage {
     this.run(() => this.api.put(`/api/users/${this.u().id}/active`, { isActive: active }), active ? `${name} is active again.` : `${name} is deactivated.`);
   }
   deleteUser() { if (confirm('Remove this member? Their account is deactivated and hidden; records are kept.')) this.run(() => this.api.delete(`/api/users/${this.u().id}`), 'Member removed.'); }
+}
+
+/** What several titles start with ("Annual Health and Medical Record (680-001)"), else the first title. */
+function sharedTitle(titles: string[]): string {
+  let prefix = titles[0];
+  for (const t of titles) while (!t.startsWith(prefix)) prefix = prefix.slice(0, -1);
+  prefix = prefix.replace(/[\s,/:;–-]+$/, '').replace(/\s+\S*$/, m => /[)\]]$/.test(m) ? m : '');
+  return prefix.trim().length >= 5 ? prefix.trim() : titles[0];
 }

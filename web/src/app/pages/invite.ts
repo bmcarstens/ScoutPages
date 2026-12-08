@@ -77,7 +77,7 @@ import { Auth } from '../core/auth';
     <tr><th>Email</th><th>Name</th>@if (seesAll()) { <th>Invited by</th> }<th>Sent</th><th>Status</th><th></th></tr>
     @for (i of invites(); track i.id) {
       <tr>
-        <td>{{ i.email }}</td><td>{{ i.displayName }}</td>@if (seesAll()) { <td>{{ i.invitedBy }}</td> }
+        <td>{{ i.email }}</td><td>{{ i.displayName }}@if (i.isContactClaim) { <div><span class="badge" title="Listed as an emergency contact: signing up claims that account">Emergency contact</span></div> }</td>@if (seesAll()) { <td>{{ i.invitedBy }}</td> }
         <td>{{ i.createdAt | date: 'mediumDate' }}</td>
         <td>
           <div class="badges">@switch (i.status) {

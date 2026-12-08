@@ -157,6 +157,13 @@ public class Equipment : BaseEntity
     /// <summary>Created by System > "Add sample …"; removed by the matching "Remove sample …" button.</summary>
     public bool IsSample { get; set; }
     public string? AssetTag { get; set; }
+    /// <summary>What kind of gear it is ("Tent", "Stove"): typed by the Quartermaster, suggested from other items.</summary>
+    public string? Type { get; set; }
+    /// <summary>
+    /// Members can check it out themselves (tents, sleeping pads), and it can be offered on events. Otherwise it's unit
+    /// equipment (trailer, canoes, the big stove): only Quartermasters check it out, and it never shows on events.
+    /// </summary>
+    public bool MemberCheckout { get; set; } = true;
     public EquipmentCondition Condition { get; set; } = EquipmentCondition.Good;
     public string? Location { get; set; }
     public DateOnly? DateAcquired { get; set; }

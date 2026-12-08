@@ -20,9 +20,16 @@ public interface IDocumentStorage
     Task DeleteAsync(string path, CancellationToken ct = default);
 }
 
-/// <summary>An email to send. FromAddress / FromName replace EMAIL_FROM / EMAIL_FROM_NAME when given (a unit's own sender).</summary>
+/// <summary>
+/// An email to send. FromAddress / FromName replace EMAIL_FROM / EMAIL_FROM_NAME when given (a unit's own sender).
+/// Without Cc, each recipient gets their own copy and can't see the others. With Cc (a youth member's guardians), it's one
+/// email: the To and Cc addresses are visible to everyone on it.
+/// </summary>
 public record EmailMessage(IReadOnlyList<string> To, string Subject, string HtmlBody, string? TextBody = null,
-    string? FromAddress = null, string? FromName = null);
+    string? FromAddress = null, string? FromName = null, IReadOnlyList<string>? Cc = null)
+{
+    public bool HasCc => Cc is { Count: > 0 };
+}
 
 public interface IEmailSender
 {

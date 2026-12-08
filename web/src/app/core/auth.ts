@@ -7,7 +7,11 @@ import { Roles, UserType } from './enums';
 import { UnitService, tokenSlug } from './unit';
 
 export interface Me {
-  id: number; email: string; displayName: string; userType: number; photoDocumentId?: number;
+  id: number; email: string | null; displayName: string; userType: number; photoDocumentId?: number;
+  /** What they sign in with (with their password); separate from the email. */
+  userName: string;
+  /** False until they open the link emailed to their address: no email notifications until then. */
+  emailConfirmed: boolean;
   /** No photo: the icon of their highest position, shown in its place. */
   positionIconUrl?: string | null; timeZone?: string;
   rank?: string; unit?: string; roles: string[]; scouts: { id: number; displayName: string }[]; logins: string[]; hasPassword?: boolean;

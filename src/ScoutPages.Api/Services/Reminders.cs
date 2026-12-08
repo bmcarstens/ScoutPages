@@ -9,17 +9,23 @@ namespace ScoutPages.Api.Services;
 
 /// <summary>
 /// Reminder email (Admin > Email > Email notifications): one email per person listing what's still waiting for them and their
-/// Scouts: upcoming events they haven't answered, posts they must confirm and haven't, and equipment to return. Scouts'
-/// reminders go to their guardians as well (in a pack, instead) under MemberEmails' Youth Protection rules.
+/// Scouts: upcoming events they haven't answered, posts they must confirm and haven't, equipment to return, and messages
+/// they haven't seen. A Scout with their own (confirmed) email gets theirs with their guardians copied (Notifier); otherwise
+/// (a Cub Scout, or no email) their items go into their guardians' reminders, under MemberEmails' Youth Protection rules.
 /// </summary>
 public class Reminders(AppDbContext db, Notifier notifier, MemberEmails memberEmails, AppSettings settings, TenantContext tenant,
-    ILogger<Reminders> log)
+    BrandingStore branding, ILogger<Reminders> log)
 {
     /// <summary>Posts stop being reminded about this long after they went live.</summary>
     public static readonly TimeSpan PostWindow = TimeSpan.FromDays(60);
+    /// <summary>Unread messages shown per conversation (the latest), and how long a message is quoted.</summary>
+    public const int MessagesShown = 3, MessageQuoteLength = 140;
+    /// <summary>Unread messages older than this are counted but not quoted.</summary>
+    public static readonly TimeSpan MessageQuoteWindow = TimeSpan.FromDays(30);
 
-    private enum Section { Events, Posts, Equipment }
-    private record Item(Section Section, string Line);
+    private enum Section { Events, Posts, Equipment, Messages }
+    /// <param name="Detail">Indented lines under the item (quoted messages).</param>
+    private record Item(Section Section, string Line, string? Detail = null);
 
     /// <summary>Sends the reminders now and records the time. Returns how many emails went out.</summary>
     public async Task<int> RunAsync(CancellationToken ct = default)
@@ -29,10 +35,10 @@ public class Reminders(AppDbContext db, Notifier notifier, MemberEmails memberEm
         var users = await db.Users.AsNoTracking().Where(u => u.IsActive && u.ApprovedAt != null)
             .Include(u => u.Rank).Include(u => u.SwimClassification).ToListAsync(ct);
         var items = new Dictionary<int, List<Item>>();
-        void Add(int userId, Section section, string line)
+        void Add(int userId, Section section, string line, string? detail = null)
         {
             if (!items.TryGetValue(userId, out var list)) items[userId] = list = [];
-            list.Add(new(section, line));
+            list.Add(new(section, line, detail));
         }
 
         if (s.RemindEvents)
@@ -81,21 +87,61 @@ public class Reminders(AppDbContext db, Notifier notifier, MemberEmails memberEm
                     + $" · checked out {s.Format(c.CheckoutDate)}{(c.eventTitle == null ? "" : $" for {Announcements.Escape(c.eventTitle)}")}");
         }
 
+        var brand = branding.For(tenant.OrganizationId);
+        if (s.RemindMessages && brand.MessagingEnabled)
+        {
+            // Messages from others since the member last had the conversation open (what the unread badge counts).
+            var allowed = users.Where(u => brand.MessagingFor(u.UserType)).Select(u => u.Id).ToHashSet();
+            var unread = from m in db.ChannelMembers.AsNoTracking()
+                         join msg in db.ChannelMessages.AsNoTracking() on m.ChannelId equals msg.ChannelId
+                         where msg.UserId != m.UserId && (m.LastReadAt == null || msg.SentAt > m.LastReadAt)
+                         select new { m.UserId, m.ChannelId, msg.SentAt, Sender = msg.User.DisplayName, msg.Message };
+            var counts = await unread.GroupBy(x => new { x.UserId, x.ChannelId })
+                .Select(g => new { g.Key.UserId, g.Key.ChannelId, Count = g.Count(), Latest = g.Max(x => x.SentAt) }).ToListAsync(ct);
+            counts = counts.Where(c => allowed.Contains(c.UserId)).ToList();
+            if (counts.Count > 0)
+            {
+                var channelIds = counts.Select(c => c.ChannelId).Distinct().ToList();
+                var names = await db.Channels.AsNoTracking().Where(c => channelIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, c => c.Name, ct);
+                var quoteSince = now - MessageQuoteWindow;
+                var quoted = (await unread.Where(x => x.SentAt >= quoteSince).ToListAsync(ct))
+                    .ToLookup(x => (x.UserId, x.ChannelId));
+                foreach (var c in counts.OrderByDescending(c => c.Latest))
+                {
+                    var detail = new StringBuilder();
+                    foreach (var q in quoted[(c.UserId, c.ChannelId)].OrderByDescending(x => x.SentAt).Take(MessagesShown).Reverse())
+                        detail.Append($"    - **{Announcements.Escape(q.Sender)}** ({s.Format(q.SentAt)}): {Quote(q.Message)}\n");
+                    Add(c.UserId, Section.Messages,
+                        $"[{Announcements.Escape(names.GetValueOrDefault(c.ChannelId, "Conversation"))}]({Link($"/channels/{c.ChannelId}")}) · {Plural(c.Count, "unread message")}",
+                        detail.Length == 0 ? null : detail.ToString());
+                }
+            }
+        }
+
         // Who gets each member's reminders, then one email per address with everything for them and their Scouts.
-        var withItems = users.Where(u => items.ContainsKey(u.Id)).Select(u => new MemberEmails.Member(u.Id, u.Email, u.DisplayName, u.UserType)).ToList();
+        var withItems = users.Where(u => items.ContainsKey(u.Id))
+            .Select(u => new MemberEmails.Member(u.Id, u.EmailConfirmed ? u.Email : null, u.DisplayName, u.UserType)).ToList();
         var addressees = await memberEmails.ByMemberAsync(withItems, ct);
         var perAddress = new Dictionary<string, (string Name, List<(Item Item, string? For)> Items)>(StringComparer.OrdinalIgnoreCase);
         foreach (var m in withItems)
-            foreach (var a in addressees[m.Id])
+        {
+            // A Scout emailed themselves: their guardians are copied on that email rather than getting the items again.
+            var own = addressees[m.Id].Where(a => string.Equals(a.Email, m.Email?.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+            var to = m.UserType == UserType.Scout && own.Count > 0 ? own : addressees[m.Id];
+            foreach (var a in to)
             {
                 if (!perAddress.TryGetValue(a.Email, out var entry)) perAddress[a.Email] = entry = (a.Name, []);
                 var forName = string.Equals(a.Email, m.Email?.Trim(), StringComparison.OrdinalIgnoreCase) ? null : m.DisplayName;
                 entry.Items.AddRange(items[m.Id].Select(i => (i, forName)));
             }
+        }
 
         // Each person's own opt-outs (events, posts, equipment) drop those sections from their email.
         var optOuts = await memberEmails.OptOutsAsync(ct);
-        static EmailTopic TopicOf(Section s) => s switch { Section.Events => EmailTopic.Events, Section.Posts => EmailTopic.Posts, _ => EmailTopic.Equipment };
+        static EmailTopic TopicOf(Section s) => s switch
+        {
+            Section.Events => EmailTopic.Events, Section.Posts => EmailTopic.Posts, Section.Messages => EmailTopic.Messages, _ => EmailTopic.Equipment
+        };
         foreach (var email in perAddress.Keys.ToList())
         {
             var off = optOuts.GetValueOrDefault(email);
@@ -106,12 +152,14 @@ public class Reminders(AppDbContext db, Notifier notifier, MemberEmails memberEm
         foreach (var (email, (name, list)) in perAddress)
         {
             var body = new StringBuilder($"Hi {Announcements.Escape(name)},\n\nHere's what's still waiting:\n");
-            foreach (var (section, heading) in new[] { (Section.Events, "Events to RSVP to"), (Section.Posts, "Posts to read and confirm"), (Section.Equipment, "Equipment to return") })
+            foreach (var (section, heading) in new[] { (Section.Messages, "Messages you haven't seen"), (Section.Events, "Events to RSVP to"),
+                         (Section.Posts, "Posts to read and confirm"), (Section.Equipment, "Equipment to return") })
             {
                 var lines = list.Where(x => x.Item.Section == section).ToList();
                 if (lines.Count == 0) continue;
                 body.Append($"\n### {heading}\n\n");
-                foreach (var (item, forName) in lines) body.Append($"- {item.Line}{(forName == null ? "" : $" · for {Announcements.Escape(forName)}")}\n");
+                foreach (var (item, forName) in lines)
+                    body.Append($"- {item.Line}{(forName == null ? "" : $" · for {Announcements.Escape(forName)}")}\n{item.Detail}");
             }
             body.Append($"\n_You'll get this reminder every {Plural(s.ReminderDays, "day")} while something is waiting._");
             notifier.Send([email], $"Reminder: {Plural(list.Count, "thing")} waiting for you", body.ToString(), "/", markdown: true);
@@ -124,6 +172,14 @@ public class Reminders(AppDbContext db, Notifier notifier, MemberEmails memberEm
     }
 
     private string Link(string path) => OrgDirectory.Link(settings, tenant.Org, path);
+
+    /// <summary>A message on one line, shortened, as literal text.</summary>
+    private static string Quote(string message)
+    {
+        var line = System.Text.RegularExpressions.Regex.Replace(message ?? "", @"\s+", " ").Trim();
+        if (line.Length == 0) return "_(a photo or file)_";
+        return Announcements.Escape(line.Length > MessageQuoteLength ? line[..MessageQuoteLength].TrimEnd() + "…" : line);
+    }
     private static string Plural(int n, string word) => $"{n} {word}{(n == 1 ? "" : "s")}";
 }
 
@@ -154,7 +210,7 @@ public class ReminderService(IServiceScopeFactory scopes, OrgDirectory orgs, ILo
         scope.ServiceProvider.GetRequiredService<TenantContext>().Set(org);
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var s = await NotificationSettings.LoadAsync(db, ct);
-        if (s.ReminderDays <= 0 || !(s.RemindEvents || s.RemindPosts || s.RemindEquipment)) return;
+        if (!s.RemindersOn) return;
         var now = DateTime.UtcNow;
         if (TimeZoneInfo.ConvertTimeFromUtc(now, s.Zone).Hour < SendFromHour) return;
         // A little slack, so "every day" doesn't drift later each day.

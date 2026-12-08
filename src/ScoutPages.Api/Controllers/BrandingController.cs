@@ -30,6 +30,8 @@ public partial class BrandingController(AppDbContext db, BrandingStore store, Ap
             b.SiteName, b.CustomSiteName, defaultSiteName = Tenant.Require.Name, b.Colors,
             features = new { messaging = b.MessagingEnabled, equipment = b.EquipmentEnabled, messagingUserTypes = (int)b.MessagingUserTypes,
                 healthUploads = b.HealthUploadsEnabled },
+            // What the unit calls a member's ID (Scoutbook ID by default for packs and troops).
+            b.MemberIdLabel, b.CustomMemberIdLabel, defaultMemberIdLabel = BrandingStore.DefaultMemberIdLabel(Tenant.Require.UnitType),
             logoUrl = b.LogoVersion == null ? null : $"/api/branding/logo?v={b.LogoVersion}&org={Tenant.Require.Slug}",
         });
     }
@@ -100,6 +102,24 @@ public partial class BrandingController(AppDbContext db, BrandingStore store, Ap
             + (f.HealthUploads is bool h ? $" healthUploads={h}" : ""));
         await store.ReloadAsync();
         return NoContent();
+    }
+
+    public record MemberIdLabelRequest(string? Label);
+
+    /// <summary>
+    /// System Manager: what the unit calls a member's ID (shown on profiles, registration and the member list); blank goes
+    /// back to the default for the unit's type (Scoutbook ID for packs and troops, Member ID otherwise).
+    /// </summary>
+    [Authorize, HttpPut("member-id-label")]
+    public async Task<IActionResult> SetMemberIdLabel([FromBody] MemberIdLabelRequest req)
+    {
+        if (!IsSm) return Forbidden();
+        var label = req.Label?.Trim();
+        if (label?.Length > 40) return Problem400("The ID name can be at most 40 characters.");
+        await BrandingStore.SetAsync(db, BrandingStore.MemberIdLabelKey, string.IsNullOrEmpty(label) ? null : label);
+        await db.SaveChangesAsync();
+        await audit.LogAsync("MemberIdLabelChanged", detail: string.IsNullOrEmpty(label) ? "(default)" : label);
+        return Ok(new { memberIdLabel = (await store.ReloadAsync()).MemberIdLabel });
     }
 
     private async Task SetFeaturesAsync(FeaturesRequest f)

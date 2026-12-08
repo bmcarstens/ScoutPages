@@ -25,8 +25,12 @@ import { CheckoutDialog } from '../shared/checkout-dialog';
       <h2 style="margin-top:0">{{ edit.id ? 'Edit item' : 'Add item' }}</h2>
       <div class="row">
         <label>Title <input [(ngModel)]="edit.title"></label><label>Asset tag <input [(ngModel)]="edit.assetTag"></label>
+        <label>Type <input [(ngModel)]="edit.type" list="equipment-types" maxlength="100" placeholder="Pick one or type a new type" autocomplete="off"></label>
+        <datalist id="equipment-types">@for (t of types(); track t) { <option [value]="t"></option> }</datalist>
         <label>Condition <select [(ngModel)]="edit.condition">@for (c of conds; track c.value) { <option [ngValue]="c.value">{{ c.label }}</option> }</select></label>
       </div>
+      <label class="check"><input type="checkbox" [(ngModel)]="edit.memberCheckout">Members can check it out (like tents): it can be offered on events and members check it out themselves.
+        Untick for unit equipment that only a Quartermaster checks out.</label>
       <div class="row">
         <label>Location <input [(ngModel)]="edit.location"></label>
         <label>Acquired <input type="date" [(ngModel)]="edit.dateAcquired"></label><label>Retired <input type="date" [(ngModel)]="edit.dateRetired"></label>
@@ -57,14 +61,20 @@ import { CheckoutDialog } from '../shared/checkout-dialog';
     } @empty { <p class="muted">Nothing is checked out right now.</p> }
   } @else {
   <div class="row" style="align-items:center">
-    <input type="search" placeholder="Search equipment by name, tag or location" [ngModel]="q()" (ngModelChange)="q.set($event)" style="flex:3 1 260px">
+    <input type="search" placeholder="Search equipment by name, type, tag or location" [ngModel]="q()" (ngModelChange)="q.set($event)" style="flex:3 1 260px">
+    @if (types().length) {
+      <select [ngModel]="typeFilter()" (ngModelChange)="typeFilter.set($event)" aria-label="Type" style="flex:1 1 140px">
+        <option value="">All types</option>@for (t of types(); track t) { <option [value]="t">{{ t }}</option> }
+      </select>
+    }
     <label class="check" style="flex:0 0 auto;margin:0"><input type="checkbox" [(ngModel)]="retired" (change)="load()">Show retired</label>
   </div>
   <div class="table-wrap"><table>
-    <tr><th>Item</th><th>Tag</th><th>Condition</th><th>Location</th><th>Status</th><th></th></tr>
+    <tr><th>Item</th><th>Type</th><th>Tag</th><th>Condition</th><th>Location</th><th>Status</th><th></th></tr>
     @for (e of filtered(); track e.id) {
       <tr>
-        <td><div class="title-row"><span>{{ e.title }}</span><span class="badges">@if (e.dateRetired) { <span class="badge">Retired</span> }</span></div></td><td>{{ e.assetTag }}</td><td>{{ cond[e.condition] }}</td><td>{{ e.location }}</td>
+        <td><div class="title-row"><span>{{ e.title }}</span><span class="badges">@if (!e.memberCheckout) { <span class="badge" title="Only a Quartermaster checks it out; not offered on events">Unit equipment</span> }@if (e.dateRetired) { <span class="badge">Retired</span> }</span></div></td>
+        <td>{{ e.type }}</td><td>{{ e.assetTag }}</td><td>{{ cond[e.condition] }}</td><td>{{ e.location }}</td>
         <td>@if (e.checkout) { Out: {{ e.checkout.displayName }} <span class="muted small">{{ e.checkout.checkoutDate | date: 'shortDate' }} {{ e.checkout.eventTitle ?? '' }}</span> } @else { Available }</td>
         <td>
           @if (isQm()) {
@@ -80,13 +90,14 @@ import { CheckoutDialog } from '../shared/checkout-dialog';
         </td>
       </tr>
       @if (history()[e.id]; as h) {
-        <tr><td colspan="6">@for (c of h; track c.id) { <div class="small">{{ c.displayName }}: out {{ c.checkoutDate | date: 'short' }} ({{ cond[c.checkoutCondition] }}) · in {{ (c.checkinDate | date: 'short') || '—' }} {{ c.checkinCondition ? '(' + cond[c.checkinCondition] + ')' : '' }} {{ c.eventTitle ?? '' }}
+        <tr><td colspan="7">@for (c of h; track c.id) { <div class="small">{{ c.displayName }}: out {{ c.checkoutDate | date: 'short' }} ({{ cond[c.checkoutCondition] }}) · in {{ (c.checkinDate | date: 'short') || '—' }} {{ c.checkinCondition ? '(' + cond[c.checkinCondition] + ')' : '' }} {{ c.eventTitle ?? '' }}
           @if (c.checkinNotes) { <div class="muted" style="margin-left:1rem;white-space:pre-wrap">“{{ c.checkinNotes }}”</div> }</div> } @empty { <span class="muted small">No history</span> }</td></tr>
       }
-    } @empty { <tr><td colspan="6" class="muted">{{ q() ? 'No equipment matches “' + q() + '”.' : 'No equipment.' }}</td></tr> }
+    } @empty { <tr><td colspan="7" class="muted">{{ q() ? 'No equipment matches “' + q() + '”.' : 'No equipment.' }}</td></tr> }
   </table></div>
   }
-  <p class="muted small">Equipment assigned to an event can be checked out by attendees from the event page.</p>
+  <p class="muted small">Equipment members can check out, once assigned to an event, can be checked out by attendees from the event page.
+    Unit equipment is checked out by a Quartermaster.</p>
   <app-checkin-dialog #checkinDlg (done)="load()" />
   <app-checkout-dialog #checkoutDlg (done)="load()" />`,
 })
@@ -112,23 +123,29 @@ export class EquipmentPage {
     }
     return [...groups.values()].sort((a, b) => (a.userId === this.myId() ? -1 : b.userId === this.myId() ? 1 : a.name.localeCompare(b.name)));
   });
+  typeFilter = signal('');
+  /** Types already in use, for the type suggestions and filter. */
+  types = signal<string[]>([]);
   filtered = () => {
-    const q = this.q().trim().toLowerCase();
-    return q ? this.items().filter(e => `${e.title} ${e.assetTag ?? ''} ${e.location ?? ''}`.toLowerCase().includes(q)) : this.items();
+    const q = this.q().trim().toLowerCase(), t = this.typeFilter();
+    return this.items().filter(e => (!t || e.type === t)
+      && (!q || `${e.title} ${e.type ?? ''} ${e.assetTag ?? ''} ${e.location ?? ''}`.toLowerCase().includes(q)));
   };
   edit: any = {};
   cond = conditionLabels; conds = entries(conditionLabels);
   isQm = () => this.auth.has(this.auth.roles.Quartermaster);
   ngOnInit() { this.reset(); this.load(); if (this.isQm()) this.lookups.loadDirectory(); }
-  reset() { this.edit = { title: '', assetTag: '', condition: 2, location: '', dateAcquired: '', dateRetired: '' }; }
+  reset() { this.edit = { title: '', assetTag: '', type: '', memberCheckout: true, condition: 2, location: '', dateAcquired: '', dateRetired: '' }; }
   async load() {
-    const [items, mine] = await Promise.all([this.api.get('/api/equipment', { includeRetired: this.retired }), this.api.get('/api/equipment/mine')]);
-    this.items.set(items); this.mine.set(mine);
+    const [items, mine, types] = await Promise.all([this.api.get('/api/equipment', { includeRetired: this.retired }), this.api.get('/api/equipment/mine'),
+      this.api.get<string[]>('/api/equipment/types')]);
+    this.items.set(items); this.mine.set(mine); this.types.set(types);
+    if (this.typeFilter() && !types.includes(this.typeFilter())) this.typeFilter.set('');
   }
   async run(f: () => Promise<any>) { this.err.set(''); try { await f(); await this.load(); } catch (e) { this.err.set(errorText(e)); } }
   startEdit(e: any) { this.edit = { ...e }; window.scrollTo(0, 0); }
   save() {
-    const b = { ...this.edit, dateAcquired: this.edit.dateAcquired || null, dateRetired: this.edit.dateRetired || null };
+    const b = { ...this.edit, type: this.edit.type?.trim() || null, dateAcquired: this.edit.dateAcquired || null, dateRetired: this.edit.dateRetired || null };
     this.run(async () => { this.edit.id ? await this.api.put(`/api/equipment/${this.edit.id}`, b) : await this.api.post('/api/equipment', b); this.reset(); });
   }
   async showHistory(id: number) { const h = await this.api.get(`/api/equipment/${id}/history`); this.history.update(x => ({ ...x, [id]: h })); }

@@ -9,7 +9,7 @@ namespace ScoutPages.Api.Services;
 /// <summary>Site title, colors and logo chosen by a System Manager. Stored in SiteSettings, so a site reset keeps them.</summary>
 public record Branding(string SiteName, string? CustomSiteName, IReadOnlyDictionary<string, string> Colors, string? LogoVersion, string? LogoContentType,
     bool MessagingEnabled = true, bool EquipmentEnabled = true, UserType MessagingUserTypes = BrandingStore.AllMemberTypes,
-    bool HealthUploadsEnabled = true)
+    bool HealthUploadsEnabled = true, string MemberIdLabel = BrandingStore.DefaultMemberIdLabelText, string? CustomMemberIdLabel = null)
 {
     /// <summary>Whether a member of this type can use Messaging (members without a type always can).</summary>
     public bool MessagingFor(UserType type) => MessagingEnabled && (type == UserType.None || (MessagingUserTypes & type) != 0);
@@ -28,6 +28,13 @@ public class BrandingStore(IServiceScopeFactory scopes, IHttpContextAccessor htt
     public const string EquipmentKey = "Features.Equipment";
     /// <summary>"false": the unit doesn't collect health form files (members still record the form type and date).</summary>
     public const string HealthUploadsKey = "Features.HealthUploads";
+    /// <summary>What the unit calls a member's ID in its national organization's system (User.ScoutAccountId); missing = the default for its type.</summary>
+    public const string MemberIdLabelKey = "Members.IdLabel";
+    public const string DefaultMemberIdLabelText = "Member ID";
+
+    /// <summary>The ID label a unit starts with: Scoutbook ID for packs and troops, Member ID otherwise.</summary>
+    public static string DefaultMemberIdLabel(OrgType unitType) =>
+        unitType is OrgType.Pack or OrgType.Troop ? "Scoutbook ID" : DefaultMemberIdLabelText;
     /// <summary>
     /// The member types that can use Messaging (UserType flags). Missing means the default for the unit's type: everyone
     /// in a troop; everyone but Scouts in a pack (Cub Scouts are young for chat).
@@ -78,7 +85,8 @@ public class BrandingStore(IServiceScopeFactory scopes, IHttpContextAccessor htt
     /// <summary>A unit's branding; its name until anything is customized.</summary>
     public Branding For(int? orgId) =>
         orgId is int id && cache.TryGetValue(id, out var b) ? b
-            : new Branding(orgs.ById(orgId ?? 0)?.Name ?? "ScoutPages", null, new Dictionary<string, string>(), null, null);
+            : new Branding(orgs.ById(orgId ?? 0)?.Name ?? "ScoutPages", null, new Dictionary<string, string>(), null, null,
+                MemberIdLabel: orgs.ById(orgId ?? 0) is { } o ? DefaultMemberIdLabel(o.UnitType) : DefaultMemberIdLabelText);
 
     /// <summary>Reads a unit's branding again (the current unit when none is given).</summary>
     public async Task<Branding> ReloadAsync(int? orgId = null, CancellationToken ct = default)
@@ -87,7 +95,7 @@ public class BrandingStore(IServiceScopeFactory scopes, IHttpContextAccessor htt
         using var scope = scopes.CreateScope();
         scope.ServiceProvider.GetRequiredService<TenantContext>().Set(org);
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var keys = new[] { SiteNameKey, ColorsKey, LogoTypeKey, LogoVersionKey, MessagingKey, EquipmentKey, MessagingTypesKey, HealthUploadsKey };
+        var keys = new[] { SiteNameKey, ColorsKey, LogoTypeKey, LogoVersionKey, MessagingKey, EquipmentKey, MessagingTypesKey, HealthUploadsKey, MemberIdLabelKey };
         var rows = await db.SiteSettings.AsNoTracking().Where(s => keys.Contains(s.Key)).ToDictionaryAsync(s => s.Key, s => s.Value, ct);
         var custom = rows.GetValueOrDefault(SiteNameKey);
         Dictionary<string, string> colors;
@@ -99,7 +107,9 @@ public class BrandingStore(IServiceScopeFactory scopes, IHttpContextAccessor htt
             EquipmentEnabled: rows.GetValueOrDefault(EquipmentKey) != "false",
             MessagingUserTypes: int.TryParse(rows.GetValueOrDefault(MessagingTypesKey), out var types)
                 ? (UserType)types & AllMemberTypes : DefaultMessagingTypes(org.UnitType),
-            HealthUploadsEnabled: rows.GetValueOrDefault(HealthUploadsKey) != "false");
+            HealthUploadsEnabled: rows.GetValueOrDefault(HealthUploadsKey) != "false",
+            MemberIdLabel: string.IsNullOrWhiteSpace(rows.GetValueOrDefault(MemberIdLabelKey)) ? DefaultMemberIdLabel(org.UnitType) : rows[MemberIdLabelKey],
+            CustomMemberIdLabel: string.IsNullOrWhiteSpace(rows.GetValueOrDefault(MemberIdLabelKey)) ? null : rows[MemberIdLabelKey]);
         cache[id] = branding;
         return branding;
     }

@@ -21,7 +21,7 @@ public class EquipmentController(AppDbContext db, AccessService access, Equipmen
         if (!includeRetired) q = q.Where(e => e.DateRetired == null);
         return Ok(await q.OrderBy(e => e.Title).Select(e => new
         {
-            e.Id, e.Title, e.AssetTag, e.Condition, e.Location, e.DateAcquired, e.DateRetired,
+            e.Id, e.Title, e.AssetTag, e.Type, e.MemberCheckout, e.Condition, e.Location, e.DateAcquired, e.DateRetired,
             checkout = e.Checkouts.Where(c => c.CheckinDate == null && !c.IsDeleted)
                 .Select(c => new { c.Id, c.UserId, c.User.DisplayName, c.CheckoutDate, c.EventId, eventTitle = c.Event!.Title }).FirstOrDefault()
         }).ToListAsync());
@@ -34,13 +34,23 @@ public class EquipmentController(AppDbContext db, AccessService access, Equipmen
             .Select(c => new { c.Id, c.UserId, c.User.DisplayName, c.CheckoutDate, c.CheckoutCondition, c.CheckinDate, c.CheckinCondition, c.CheckinNotes, c.EventId, eventTitle = c.Event!.Title })
             .ToListAsync());
 
-    public record EquipmentRequest(string Title, string? AssetTag, EquipmentCondition Condition, string? Location, DateOnly? DateAcquired, DateOnly? DateRetired);
+    /// <summary>The equipment types in use (for the type field's suggestions), most used first.</summary>
+    [HttpGet("types")]
+    public async Task<IActionResult> Types() =>
+        Ok(await db.Equipment.AsNoTracking().Where(e => e.Type != null && e.Type != "")
+            .GroupBy(e => e.Type!).OrderByDescending(g => g.Count()).ThenBy(g => g.Key).Select(g => g.Key).ToListAsync());
+
+    /// <param name="Type">Any text: an existing type or a new one.</param>
+    /// <param name="MemberCheckout">Members can check it out themselves and it can be offered on events (default); false for unit equipment.</param>
+    public record EquipmentRequest(string Title, string? AssetTag, EquipmentCondition Condition, string? Location, DateOnly? DateAcquired, DateOnly? DateRetired,
+        string? Type = null, bool MemberCheckout = true);
 
     /// <summary>Quartermaster: adds an item.</summary>
     [HttpPost]
     public async Task<IActionResult> Create([FromBody] EquipmentRequest req)
     {
         if (!IsQm) return Forbidden();
+        if (Invalid(req) is { } error) return Problem400(error);
         var e = new Equipment();
         Apply(e, req);
         db.Equipment.Add(e);
@@ -53,17 +63,25 @@ public class EquipmentController(AppDbContext db, AccessService access, Equipmen
     public async Task<IActionResult> Update(int id, [FromBody] EquipmentRequest req)
     {
         if (!IsQm) return Forbidden();
+        if (Invalid(req) is { } error) return Problem400(error);
         var e = await db.Equipment.FindAsync(id);
         if (e == null) return NotFound();
         Apply(e, req);
+        // Unit equipment isn't offered on events.
+        if (!e.MemberCheckout) db.EventEquipment.RemoveRange(db.EventEquipment.Where(x => x.EquipmentId == id));
         await db.SaveChangesAsync();
         return NoContent();
     }
+
+    private static string? Invalid(EquipmentRequest r) =>
+        string.IsNullOrWhiteSpace(r.Title) ? "Enter a title."
+        : r.Type?.Trim().Length > AppDbContext.EquipmentTypeMaxLength ? $"Keep the type under {AppDbContext.EquipmentTypeMaxLength} characters." : null;
 
     private static void Apply(Equipment e, EquipmentRequest r)
     {
         e.Title = r.Title.Trim(); e.AssetTag = r.AssetTag; e.Condition = r.Condition; e.Location = r.Location;
         e.DateAcquired = r.DateAcquired; e.DateRetired = r.DateRetired;
+        e.Type = string.IsNullOrWhiteSpace(r.Type) ? null : r.Type.Trim(); e.MemberCheckout = r.MemberCheckout;
     }
 
     public record CheckoutRequest(int EquipmentId, int? UserId, int? EventId, EquipmentCondition? Condition);
@@ -79,7 +97,7 @@ public class EquipmentController(AppDbContext db, AccessService access, Equipmen
         || await access.HasEventPositionAsync(eventId, EventPosition.AssistantSeniorPatrolLeader);
 
     /// <summary>
-    /// Quartermasters can check out anything for anyone. For event equipment, any member can check it out
+    /// Quartermasters can check out anything for anyone. For event equipment (members' checkout gear), any member can check it out
     /// for themselves, and the people in CanHandleEventGearAsync can check it out for an attending member.
     /// </summary>
     [HttpPost("checkout")]
@@ -94,6 +112,7 @@ public class EquipmentController(AppDbContext db, AccessService access, Equipmen
             return Problem400("This event doesn't need equipment, so nothing can be checked out for it.");
         if (!IsQm)
         {
+            if (!eq.MemberCheckout) return Forbidden("This is unit equipment: only a Quartermaster can check it out.");
             if (req.EventId == null || !await db.EventEquipment.AnyAsync(x => x.EventId == req.EventId && x.EquipmentId == eq.Id))
                 return Forbidden("Only Quartermasters can check out equipment that isn't assigned to an event.");
             if (target != Me.Id)

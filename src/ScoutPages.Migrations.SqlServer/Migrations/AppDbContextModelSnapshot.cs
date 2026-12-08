@@ -568,12 +568,19 @@ namespace ScoutPages.Migrations.SqlServer.Migrations
                     b.Property<string>("Location")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<bool>("MemberCheckout")
+                        .HasColumnType("bit");
+
                     b.Property<int>("OrganizationId")
                         .HasColumnType("int");
 
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Type")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("datetime2");
@@ -1540,6 +1547,9 @@ namespace ScoutPages.Migrations.SqlServer.Migrations
                     b.Property<bool>("AutoApprove")
                         .HasColumnType("bit");
 
+                    b.Property<int?>("ClaimUserId")
+                        .HasColumnType("int");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
@@ -2463,6 +2473,9 @@ namespace ScoutPages.Migrations.SqlServer.Migrations
                         .HasColumnType("int");
 
                     b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsContactOnly")
                         .HasColumnType("bit");
 
                     b.Property<bool>("IsDeleted")

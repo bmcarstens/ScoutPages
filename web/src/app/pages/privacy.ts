@@ -26,7 +26,7 @@ import { CONTACT_EMAIL } from '../core/site-info';
     <h2>What we collect</h2>
     <ul>
       <li><strong>Membership information</strong> you or a parent or guardian provide when registering: name, email address, phone number, postal address,
-        date of birth, gender, member type (youth or adult), den, patrol or group, and Scout Account ID.</li>
+        date of birth, gender, member type (youth or adult), den, patrol or group, and member ID (such as a Scoutbook ID).</li>
       <li><strong>Family and emergency contacts</strong>: guardians, emergency contacts and the primary emergency contact for a youth member.</li>
       <li><strong>Health and safety information</strong>: Annual Health and Medical Record forms you upload, allergies, and swim classification.</li>
       <li><strong>Program information</strong>: ranks, positions, awards, event RSVPs and answers to event or post questions, event positions,
@@ -50,8 +50,9 @@ import { CONTACT_EMAIL } from '../core/site-info';
       <li>To communicate with you about your membership, events, posts and your account.</li>
       <li>To care for participants' health and safety, including health forms for those responsible at an event, emergency contacts, and
         allergies.</li>
-      <li>To support youth protection, such as requiring two registered adult leaders in every message channel and allowing the
-        unit's Youth Protection Officer to review channels.</li>
+      <li>To support youth protection, such as requiring two registered adult leaders or a youth member's guardian in every message
+        channel with youth, allowing the unit's Youth Protection Officer to review channels, and showing a youth member's email, phone
+        and date of birth only to User Managers and Youth Protection Officers (never in downloads).</li>
       <li>To keep the site secure and to detect and investigate misuse.</li>
     </ul>
 

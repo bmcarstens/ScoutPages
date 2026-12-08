@@ -65,6 +65,8 @@ public enum EmailTopic
     Posts = 2,
     /// <summary>Equipment checkout and check-in receipts, and return reminders.</summary>
     Equipment = 4,
+    /// <summary>Unread messages (Messaging) listed in reminders.</summary>
+    Messages = 8,
 }
 
 public enum RelationshipType

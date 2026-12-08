@@ -1,7 +1,7 @@
 import { Component, ElementRef, HostListener, afterNextRender, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { NgTemplateOutlet } from '@angular/common';
-import { Api } from './core/api';
+import { Api, errorText } from './core/api';
 import { Auth, OtherUnit, UnitLook } from './core/auth';
 import { Messaging } from './core/messaging';
 import { BrandingService, defaultFavicon } from './core/branding';
@@ -107,6 +107,16 @@ import { LICENSE_NAME } from './pages/license';
       <button class="small" (click)="auth.stopEmulating()">Stop emulating</button>
     </div>
   }
+  @if (auth.me(); as me) {
+    @if (me.email && !me.emailConfirmed && !me.emulatedBy) {
+      <div class="warn no-print" style="margin:0;border-radius:0;display:flex;gap:1rem;align-items:center;flex-wrap:wrap">
+        <span>Confirm your email address (<strong>{{ me.email }}</strong>): open the link we sent to it. Until then you won't get any email notifications.</span>
+        <button class="small secondary" (click)="resendConfirmation()" [disabled]="confirmSent()">{{ confirmSent() ? 'Sent' : 'Send the link again' }}</button>
+        <a routerLink="/profile" class="small">Wrong address? Change it</a>
+        @if (confirmError()) { <span class="small">{{ confirmError() }}</span> }
+      </div>
+    }
+  }
   <main><app-deployment-info /><router-outlet /></main>
   <app-health-access />
   <footer #footer class="site-footer no-print">
@@ -143,6 +153,14 @@ export class App {
   /** Pages with an address the visitor can see (public ones when signed out). */
   pages = signal<{ id: number; title: string; pageSlug: string }[]>([]);
   pagesOpen = signal(false);
+  /** The unconfirmed-email banner: a new link was sent, or why it wasn't. */
+  confirmSent = signal(false);
+  confirmError = signal('');
+  async resendConfirmation() {
+    this.confirmError.set('');
+    try { await this.api.post('/api/auth/confirm-email/send'); this.confirmSent.set(true); }
+    catch (e) { this.confirmError.set(errorText(e)); }
+  }
   /** The signed-in member's photo for the header (an object URL), or null for their initials. */
   avatar = signal<string | null>(null);
   initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');

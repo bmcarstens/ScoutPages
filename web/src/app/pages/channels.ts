@@ -20,7 +20,8 @@ import { isRegisteredLeader, userTypeLabels } from '../core/enums';
   </div>
   @if (creating()) {
     <div class="card">
-      <p class="small muted">Youth protection: every channel must include two Unit Registered Leaders, or a Unit Registered Leader and an External Registered Leader.</p>
+      <p class="small muted">Youth protection: a channel with youth members must include two Unit Registered Leaders (or a Unit Registered Leader and an
+        External Registered Leader), or each youth member's guardian. To chat with one member, use Chat on their profile: their guardians are added for you.</p>
       @if (err()) { <div class="error">{{ err() }}</div> }
       <label>Channel name <input [(ngModel)]="name"></label>
       <input placeholder="Filter members" [(ngModel)]="filter">
@@ -48,7 +49,7 @@ import { isRegisteredLeader, userTypeLabels } from '../core/enums';
               <span class="muted small">· {{ c.memberCount }} members</span>
             </span>
             <span class="badges">@if (c.unreadCount) { <span class="badge red">{{ c.unreadCount }} new</span> }
-              @if (c.isDisabled) { <span class="badge red">Disabled: needs 2 adult leaders</span> } @if (!c.isMember) { <span class="badge">Oversight</span> }</span></div>
+              @if (c.isDisabled) { <span class="badge red">Disabled: needs 2 adult leaders or a guardian</span> } @if (!c.isMember) { <span class="badge">Oversight</span> }</span></div>
           @if (c.lastMessage) { <div class="small muted">{{ c.lastMessage }} · {{ c.lastMessageAt | date: 'short' }}</div> }
         </a>
       }

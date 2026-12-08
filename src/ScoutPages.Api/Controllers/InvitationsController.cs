@@ -16,7 +16,7 @@ namespace ScoutPages.Api.Controllers;
 /// new account on sign-up; others leave it waiting for a User Manager like a normal registration.
 /// </summary>
 [Authorize, Route("api/invitations")]
-public class InvitationsController(AppDbContext db, Notifier notifier, BrandingStore branding, Audit audit) : ApiControllerBase
+public class InvitationsController(AppDbContext db, Notifier notifier, BrandingStore branding, Audit audit, ContactInvitations contacts) : ApiControllerBase
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromDays(14);
     /// <summary>Open invitations a member without a managing role may have at once (stops the form being used for spam).</summary>
@@ -28,10 +28,10 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
 
     public static string Hash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
-    private static string NewToken() =>
+    public static string NewToken() =>
         Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).Replace('+', '-').Replace('/', '_').TrimEnd('=');
 
-    private static string LinkPath(string token) => "/register?invite=" + Uri.EscapeDataString(token);
+    public static string LinkPath(string token) => "/register?invite=" + Uri.EscapeDataString(token);
 
     public record InviteRequest(string? Email, string? DisplayName, string? Message);
 
@@ -42,7 +42,9 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
         var email = req.Email?.Trim() ?? "";
         if (!MailAddress.TryCreate(email, out var parsed) || parsed.Address != email) return Problem400("Enter a valid email address.");
         var normalized = email.ToUpperInvariant();
-        if (await db.Users.AnyAsync(u => u.NormalizedEmail == normalized && !u.IsDeleted)) return Problem400($"{email} already has an account.");
+        if (await db.Users.Where(u => u.NormalizedEmail == normalized && !u.IsDeleted).Select(u => (bool?)u.IsContactOnly).FirstOrDefaultAsync() is { } contactOnly)
+            return Problem400(contactOnly ? $"{email} is an emergency contact who hasn't claimed their account yet. Resend their invitation from the list below."
+                : $"{email} already has an account.");
         if (!IsManager && await db.Invitations.CountAsync(i => i.InvitedByUserId == Me.Id && i.AcceptedAt == null && i.ExpiresAt > DateTime.UtcNow) >= MaxOpenPerMember)
             return Problem400($"You have {MaxOpenPerMember} open invitations. Revoke some or wait for them to be used.");
 
@@ -149,7 +151,7 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
                    + (invite.AutoApprove ? "\n\nYour account will be ready to use as soon as you sign up."
                        : "\n\nAfter you sign up, a User Manager will approve your account.")
                    + $"\n\nThe link works for {invite.Email} and expires on {invite.ExpiresAt:MMMM d, yyyy}.";
-        notifier.Send([invite.Email], $"You're invited to {site}", body, LinkPath(token));
+        notifier.Send([invite.Email], $"You're invited to {site}", body, LinkPath(token), account: true);
     }
 
     /// <summary>Managers and Youth Protection Officers see every invitation; other members see their own.</summary>
@@ -163,6 +165,8 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
         return Ok(await q.OrderByDescending(i => i.CreatedAt).Take(200).Select(i => new
         {
             i.Id, i.Email, i.DisplayName, i.AutoApprove, i.CreatedAt, i.ExpiresAt, i.AcceptedAt, i.AcceptedUserId,
+            // An emergency contact's invitation: signing up claims the contact's account.
+            isContactClaim = i.ClaimUserId != null,
             invitedBy = i.InvitedBy.DisplayName, mine = i.InvitedByUserId == Me.Id,
             canManage = manager || i.InvitedByUserId == Me.Id,
             status = i.AcceptedAt != null ? "Accepted" : i.ExpiresAt <= now ? "Expired" : "Open",
@@ -189,7 +193,9 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
         invite.ExpiresAt = DateTime.UtcNow.Add(Lifetime);
         await db.SaveChangesAsync();
         await audit.LogAsync("InvitationResent", "Invitation", id, invite.Email);
-        Send(invite, token, null);
+        if (invite.ClaimUserId != null)
+            await contacts.EmailAsync(invite, token, await db.Users.Where(u => u.Id == invite.InvitedByUserId).Select(u => u.DisplayName).FirstAsync());
+        else Send(invite, token, null);
         return Ok(new { invite.Id, link = LinkPath(token) });
     }
 
@@ -205,15 +211,27 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
         return NoContent();
     }
 
-    /// <summary>Public: the sign-up page shows who sent the invitation.</summary>
+    /// <summary>
+    /// Public: the sign-up page shows who sent the invitation. For an emergency contact's invitation (claim: true), also
+    /// the details the member entered (phone) and whose emergency contact they are, to fill in the form.
+    /// </summary>
     [AllowAnonymous, HttpGet("lookup")]
     public async Task<IActionResult> Lookup([FromQuery] string token)
     {
         var hash = Hash(token ?? "");
         var invite = await db.Invitations.AsNoTracking()
             .Where(i => i.TokenHash == hash && i.AcceptedAt == null && i.ExpiresAt > DateTime.UtcNow)
-            .Select(i => new { i.Email, i.DisplayName, i.AutoApprove, invitedBy = i.InvitedBy.DisplayName, i.ExpiresAt })
+            .Select(i => new { i.Email, i.DisplayName, i.AutoApprove, invitedBy = i.InvitedBy.DisplayName, i.ExpiresAt, i.ClaimUserId })
             .FirstOrDefaultAsync();
-        return invite == null ? NotFound(new { error = "This invitation link is invalid or has expired. Ask for a new one." }) : Ok(invite);
+        if (invite == null) return NotFound(new { error = "This invitation link is invalid or has expired. Ask for a new one." });
+        var contact = invite.ClaimUserId == null ? null : await db.Users.AsNoTracking()
+            .Where(u => u.Id == invite.ClaimUserId && u.IsContactOnly).Select(u => new { u.Id, u.DisplayName, u.Phone, u.UserName }).FirstOrDefaultAsync();
+        var contactFor = contact == null ? [] : await db.UserRelationships.AsNoTracking()
+            .Where(r => r.RelatedUserId == contact.Id && r.Type == RelationshipType.EmergencyContact).Select(r => r.User.DisplayName).ToListAsync();
+        return Ok(new
+        {
+            invite.Email, DisplayName = contact?.DisplayName ?? invite.DisplayName, invite.AutoApprove, invite.invitedBy, invite.ExpiresAt,
+            claim = contact != null, phone = contact?.Phone, userName = contact?.UserName, contactFor,
+        });
     }
 }

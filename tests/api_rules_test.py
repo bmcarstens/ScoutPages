@@ -65,7 +65,15 @@ A = reg("a@x.org", "Leader A", 4)
 s, b = req("POST", "/api/auth/reauth", {"password": "Password1234"}, A)
 check("the unit's only System Manager can't delete their account", req("DELETE", "/api/users/me", token=A, headers={"X-Reauth": b.get("ticket", "")})[0] == 400)
 check("...and not once the first account exists", req("GET", "/api/units/setup")[0] == 404)
+br = req("GET", "/api/branding")[1]
+check("a troop calls a member's ID its Scoutbook ID by default", br["memberIdLabel"] == "Scoutbook ID" and br["customMemberIdLabel"] is None
+      and br["defaultMemberIdLabel"] == "Scoutbook ID", br)
+s, b = req("PUT", "/api/branding/member-id-label", {"label": "  BSA Member ID "}, A)
+check("a System Manager renames it", s == 200 and b["memberIdLabel"] == "BSA Member ID" and req("GET", "/api/branding")[1]["memberIdLabel"] == "BSA Member ID", b)
+check("...within 40 characters", req("PUT", "/api/branding/member-id-label", {"label": "x" * 41}, A)[0] == 400)
+check("...and blank goes back to the default", req("PUT", "/api/branding/member-id-label", {"label": ""}, A)[1]["memberIdLabel"] == "Scoutbook ID")
 Bt = reg("b@x.org", "Leader B", 4)
+check("only System Managers rename the member ID", req("PUT", "/api/branding/member-id-label", {"label": "X"}, Bt)[0] == 403)
 C = reg("c@x.org", "MBC C", 8)
 S = reg("s@x.org", "Scout S", 1, "2012-05-01", tender["id"])
 G = reg("g@x.org", "Guardian G", 2, None)
@@ -140,7 +148,7 @@ check("a guardian updates their scout's profile", req("PUT", f"/api/users/{ids['
 sm_pos = next(x for x in lk["positions"] if x["title"] == "Scoutmaster")
 req("PUT", f"/api/users/{ids['D']}/positions", [sm_pos["id"]], A)
 card = req("GET", f"/api/users/{ids['D']}/card", token=S)
-check("any member can view a profile card", card[0] == 200 and set(card[1]) == {"id", "displayName", "photoDocumentId", "positionIconUrl", "rank", "rankIconUrl", "unit", "unitIconUrl", "positions", "awards"}, card)
+check("any member can view a profile card", card[0] == 200 and set(card[1]) == {"id", "displayName", "photoDocumentId", "isYouth", "age", "positionIconUrl", "rank", "rankIconUrl", "unit", "unitIconUrl", "positions", "awards"}, card)
 check("profile card has no private details", "email" not in card[1] and "phone" not in card[1])
 eagle = next(a["id"] for a in lk["awards"] if a["title"] == "Eagle Scout")
 check("non-UM can't give awards", req("POST", f"/api/users/{ids['D']}/awards", {"awardId": eagle}, S)[0] == 403)
@@ -598,6 +606,26 @@ check("event that no longer needs equipment hides it and refuses check-out",
 check("...and shows it again once it does", req("PUT", f"/api/events/{eid}", ev, A)[0] == 204
       and len(req("GET", f"/api/events/{eid}", token=S)[1]["equipment"]) == 2)
 
+# Equipment types, and unit equipment (only Quartermasters check it out; never on events)
+check("new gear is members' checkout gear by default", next(g for g in req("GET", "/api/equipment", token=A)[1] if g["id"] == eq)["memberCheckout"] is True)
+eq3 = req("POST", "/api/equipment", {"title": "Trailer", "assetTag": "TR1", "condition": 2, "type": " Trailer ", "memberCheckout": False}, A)[1]["id"]
+g3 = next(g for g in req("GET", "/api/equipment", token=S)[1] if g["id"] == eq3)
+check("an item has a type and can be unit equipment", g3["type"] == "Trailer" and g3["memberCheckout"] is False, g3)
+req("PUT", f"/api/equipment/{eq}", {"title": "Tent 1", "assetTag": "T1", "condition": 2, "type": "Tent"}, A)
+check("types in use are suggested", set(req("GET", "/api/equipment/types", token=A)[1]) == {"Tent", "Trailer"})
+check("a type can be at most 100 characters", req("POST", "/api/equipment", {"title": "X", "condition": 2, "type": "x" * 101}, A)[0] == 400)
+s, b = req("POST", f"/api/events/{eid}/equipment/{eq3}", token=A)
+check("unit equipment can't be offered on an event", s == 400 and "unit equipment" in b["error"], b)
+check("...or checked out by a member", req("POST", "/api/equipment/checkout", {"equipmentId": eq3, "eventId": eid}, S)[0] == 403)
+s, b = req("POST", "/api/equipment/checkout", {"equipmentId": eq3, "userId": ids['D']}, A)
+check("a Quartermaster checks it out", s == 200, b)
+req("POST", f"/api/equipment/checkouts/{b['id']}/checkin", {"condition": 2}, A)
+req("PUT", f"/api/equipment/{eq2}", {"title": "Stove", "assetTag": "S1", "condition": 2, "type": "Cooking", "memberCheckout": False}, A)
+check("gear made unit equipment leaves events", [x["id"] for x in req("GET", f"/api/events/{eid}", token=S)[1]["equipment"]] == [eq])
+check("...and members can't check it out there", req("POST", "/api/equipment/checkout", {"equipmentId": eq2, "eventId": eid}, S)[0] == 403)
+req("PUT", f"/api/equipment/{eq2}", {"title": "Stove", "assetTag": "S1", "condition": 2, "type": "Cooking", "memberCheckout": True}, A)
+req("POST", f"/api/events/{eid}/equipment/{eq2}", token=A)
+
 # Questions marked for some member types only
 aev = {**ev, "title": "Leaders' meal", "costs": [], "questions": [
     {"text": "Bringing a vehicle?", "type": 1, "isRequired": True, "yesCost": 0, "choiceCount": 0, "options": [], "forUserTypes": 4},
@@ -734,6 +762,7 @@ check("scouts spread over the patrols", scout_units == {"Eagle Patrol", "Hawk Pa
 emails = {c["email"] for c in t["accounts"]}
 check("test accounts use +Tag addresses", {"a+UserManager@x.org", "a+Youth3@x.org", "a+Youth3Guardian3@x.org", "a+MeritBadgeCounselor2@x.org"} <= emails, emails)
 check("no test System Manager", "a+SystemManager@x.org" not in emails)
+check("test accounts' usernames are their emails", all(c["userName"] == c["email"] for c in t["accounts"]), t["accounts"][:3])
 pw = t["password"]
 check("stored password is shown afterwards", req("GET", "/api/system/test-accounts", token=A)[1]["password"] == pw)
 s3 = next(c for c in t["accounts"] if c["email"] == "a+Youth3@x.org")
@@ -810,7 +839,7 @@ check("it can't be changed while emulating", req("POST", "/api/auth/mfa/authenti
 s1, b1 = req("POST", "/api/auth/forgot-password", {"email": "d@x.org"})
 s2, b2 = req("POST", "/api/auth/forgot-password", {"email": "nobody-here@x.org"})
 check("forgot password answers the same for a member and a stranger", s1 == s2 == 200 and b1 == b2, (b1, b2))
-check("...and needs an email", req("POST", "/api/auth/forgot-password", {"email": "not an email"})[0] == 400)
+check("...and needs a username or email", req("POST", "/api/auth/forgot-password", {"email": "  "})[0] == 400)
 check("a reset with a made-up link is refused", req("POST", "/api/auth/reset-password", {"email": "d@x.org", "token": "made-up", "password": "NewPassword123"})[0] == 400
       and req("POST", "/api/auth/login", {"email": "d@x.org", "password": "Password1234"})[0] == 200)
 
@@ -1034,6 +1063,9 @@ check("sample equipment added and attached to the campout", s == 200 and b == {"
 check("sample equipment isn't duplicated", req("POST", "/api/system/sample-equipment", token=A)[1] == {"items": 0, "attachedToCampout": 0})
 gear = req("GET", "/api/equipment", token=A)[1]
 check("sample equipment listed", sum(1 for g in gear if (g.get("assetTag") or "").startswith("T-0")) == 3, gear[:3])
+sample = {g["assetTag"]: g for g in gear}
+check("sample gear has types; tents are members' checkout gear, the canoe is unit equipment",
+      sample["T-01"]["type"] == "Tent" and sample["T-01"]["memberCheckout"] and sample["CN-01"]["type"] == "Boat" and not sample["CN-01"]["memberCheckout"], sample.get("T-01"))
 
 # Invitations
 import urllib.parse

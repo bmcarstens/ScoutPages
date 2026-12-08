@@ -23,7 +23,8 @@ public static class ExternalAuth
 public class AuthController(
     UserManager<User> users, SignInManager<User> signIn, AppDbContext db, TokenService tokens,
     IMemoryCache cache, IDataProtectionProvider dp, AppSettings settings, IAuthenticationSchemeProvider schemes, BrandingStore branding, Notifier notifier,
-    OrgDirectory orgs, Audit audit, MfaService mfa, LocalLogin localLogin, LinkedAccounts linked, WelcomeMessages welcome, Reauth reauth) : ApiControllerBase
+    OrgDirectory orgs, Audit audit, MfaService mfa, LocalLogin localLogin, LinkedAccounts linked, WelcomeMessages welcome, Reauth reauth,
+    EmailConfirmation confirmation, ContactInvitations contactInvites) : ApiControllerBase
 {
     private ITimeLimitedDataProtector Tickets => dp.CreateProtector("registration-ticket").ToTimeLimitedDataProtector();
     /// <summary>Linking a social login to a signed-in account: "userId:orgId", valid for a few minutes.</summary>
@@ -178,7 +179,7 @@ public class AuthController(
         var ticket = new RegistrationTicket(provider, key, email, p.FindFirstValue(ClaimTypes.Name), p.FindFirstValue("picture"), org.Id);
         var protectedTicket = Tickets.Protect(System.Text.Json.JsonSerializer.Serialize(ticket), TimeSpan.FromMinutes(30));
         // The email already has an account here: sign in to it with its password to link this login (POST link-existing).
-        if (!string.IsNullOrWhiteSpace(email) && await users.FindByEmailAsync(email) is { IsDeleted: false })
+        if (!string.IsNullOrWhiteSpace(email) && await users.FindByEmailAsync(email) is { IsDeleted: false, IsContactOnly: false })
             return Redirect(UnitPath(org, "/login?link=" + Uri.EscapeDataString(protectedTicket)));
         // Otherwise: registration.
         return Redirect(UnitPath(org, "/register?ticket=" + Uri.EscapeDataString(protectedTicket)));
@@ -313,7 +314,7 @@ public class AuthController(
         if (t == null || t.OrgId != Tenant.Org?.Id) return BadRequest(new { error = "Registration link expired. Please sign in again." });
         // Whether the email already has an account here (and a password to confirm it with), for linking instead.
         var existing = string.IsNullOrWhiteSpace(t.Email) ? null : await users.FindByEmailAsync(t.Email);
-        var exists = existing is { IsDeleted: false };
+        var exists = existing is { IsDeleted: false, IsContactOnly: false };
         return Ok(new
         {
             t.Provider, t.Email, t.Name, accountExists = exists,
@@ -321,31 +322,34 @@ public class AuthController(
         });
     }
 
+    /// <param name="Email">The account's username or email.</param>
     public record ForgotPasswordRequest(string Email);
 
     /// <summary>
-    /// Public: emails a link to reset the password of the account with this email in this unit (valid 2 hours). The
-    /// answer is the same whether or not there's such an account, so it can't be used to find out who's a member. At
-    /// most one email every 2 minutes per address.
+    /// Public: emails a link to reset the password of the account with this username or email in this unit (valid 2
+    /// hours), to the account's email. The answer is the same whether or not there's such an account, so it can't be used
+    /// to find out who's a member. At most one email every 2 minutes per name. An account without an email can't reset its
+    /// password this way: a User Manager can help.
     /// </summary>
     [HttpPost("forgot-password")]
     public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordRequest req)
     {
         if (!await localLogin.AllowedAsync()) return NotFound();
-        var email = req.Email?.Trim() ?? "";
-        var sent = Ok(new { message = "If there's an account for that email here, we've sent a link to reset its password. It works for 2 hours." });
-        if (email.Length is 0 or > 256 || !email.Contains('@')) return Problem400("Enter your email address.");
+        var name = req.Email?.Trim() ?? "";
+        var sent = Ok(new { message = "If there's an account with that username or email here, we've sent a link to reset its password to its email address. It works for 2 hours." });
+        if (name.Length is 0 or > 256) return Problem400("Enter your username or email address.");
         var org = Tenant.Require;
-        var throttle = $"pwreset:{org.Id}:{email.ToUpperInvariant()}";
+        var throttle = $"pwreset:{org.Id}:{name.ToUpperInvariant()}";
         if (cache.TryGetValue(throttle, out _)) return sent;
         cache.Set(throttle, true, TimeSpan.FromMinutes(2));
-        var user = await users.FindByEmailAsync(email);
-        if (user == null || !user.IsActive || user.IsDeleted) return sent;
+        var user = await FindForSignInAsync(name);
+        if (user == null || string.IsNullOrWhiteSpace(user.Email)) return sent;
         var token = await users.GeneratePasswordResetTokenAsync(user);
         notifier.Send([user.Email], "Reset your password",
             $"Hi {user.DisplayName}, someone (hopefully you) asked to reset your password for {branding.For(org.Id).SiteName}. " +
             "Open the link below to choose a new one. It works for 2 hours. If you didn't ask, ignore this email: your password stays the same.",
-            $"/reset-password?email={Uri.EscapeDataString(user.Email!)}&token={Uri.EscapeDataString(token)}");
+            $"/reset-password?email={Uri.EscapeDataString(user.Email!)}&token={Uri.EscapeDataString(token)}", account: true,
+            copyGuardians: false); // carries a reset link
         await audit.LogAsync("PasswordResetRequested", "User", user.Id);
         return sent;
     }
@@ -362,10 +366,12 @@ public class AuthController(
         if (!await localLogin.AllowedAsync()) return NotFound();
         const string expired = "This reset link has expired or was already used. Ask for a new one.";
         var user = string.IsNullOrWhiteSpace(req.Email) ? null : await users.FindByEmailAsync(req.Email.Trim());
-        if (user == null || !user.IsActive || user.IsDeleted || string.IsNullOrWhiteSpace(req.Token)) return Problem400(expired);
+        if (user == null || !user.IsActive || user.IsDeleted || user.IsContactOnly || string.IsNullOrWhiteSpace(req.Token)) return Problem400(expired);
         var result = await users.ResetPasswordAsync(user, req.Token, req.Password ?? "");
         if (!result.Succeeded)
             return result.Errors.Any(e => e.Code == "InvalidToken") ? Problem400(expired) : Problem400(result.Errors.Select(e => e.Description).ToArray());
+        // The link was emailed to the account's address: it's theirs.
+        if (!user.EmailConfirmed) { user.EmailConfirmed = true; await users.UpdateAsync(user); await audit.LogAsync("EmailConfirmed", "User", user.Id, "by password reset"); }
         await users.SetLockoutEndDateAsync(user, null);
         await users.ResetAccessFailedCountAsync(user);
         await audit.LogAsync("PasswordReset", "User", user.Id);
@@ -384,7 +390,7 @@ public class AuthController(
         var t = Unprotect(req.Ticket ?? "");
         if (t == null || t.OrgId != Tenant.Org?.Id) return Problem400("The sign-in expired. Please continue with the provider again.");
         var user = string.IsNullOrWhiteSpace(t.Email) ? null : await users.FindByEmailAsync(t.Email);
-        if (user == null || user.IsDeleted) return Problem400("There's no account with that email here. Create one instead.");
+        if (user == null || user.IsDeleted || user.IsContactOnly) return Problem400("There's no account with that email here. Create one instead.");
         if (!user.IsActive) return Unauthorized(new { error = "Your account is inactive. Contact a User Manager." });
         if (!await localLogin.AllowedAsync() || !await users.HasPasswordAsync(user))
             return Problem400($"This account has no password. Sign in the way you did before, then link {t.Provider} on your profile (Sign-in methods).");
@@ -406,7 +412,14 @@ public class AuthController(
     }
 
     // ───────────── Registration ─────────────
-    /// <summary>Creates an account (email + password, social ticket, or invitation). New members wait for a User Manager's approval unless invited by a manager or first on the site.</summary>
+    /// <summary>
+    /// Creates an account (username + password, social ticket, or invitation). The username is what the member signs in
+    /// with (a blank one is made from the email or name); the email is separate, and optional for youth members. Unless the
+    /// address came with the social sign-in or the invitation (both prove it), the member is emailed a link to confirm it
+    /// and gets no notifications until they do. An emergency contact's invitation claims the account the member who listed
+    /// them made (User.IsContactOnly) instead of creating another. New members wait for a User Manager's approval unless
+    /// invited by a manager or first on the site.
+    /// </summary>
     [HttpPost("register")]
     public async Task<IActionResult> Register([FromBody] RegisterRequest req)
     {
@@ -422,7 +435,8 @@ public class AuthController(
 
         var email = (ticket?.Email ?? req.Email)?.Trim();
         if (string.IsNullOrWhiteSpace(email)) email = req.Email?.Trim();
-        if (string.IsNullOrWhiteSpace(email)) return Problem400("Email is required.");
+        if (string.IsNullOrWhiteSpace(email)) email = null;
+        if (email == null && req.UserType != UserType.Scout) return Problem400("Email is required (it's optional only for youth members).");
 
         // An invitation proves the address (the link was emailed to it) and, from a User Manager or System
         // Manager who still holds that role, approves the account. It only works for the invited address.
@@ -440,8 +454,23 @@ public class AuthController(
                 && await db.UserRoleAssignments.AnyAsync(a => a.UserId == invite.InvitedByUserId
                     && (a.Role.Title == SystemRoles.UserManager || a.Role.Title == SystemRoles.SystemManager));
         }
+        // An emergency contact's invitation: their contact-only account becomes theirs.
+        var claim = invite?.ClaimUserId is int claimId
+            ? await db.Users.FirstOrDefaultAsync(u => u.Id == claimId && u.IsContactOnly) : null;
+        // An emergency contact signing up without their invitation: the account made for them is waiting to be claimed.
+        if (claim == null && email != null && await users.FindByEmailAsync(email) is { IsContactOnly: true } contact)
+        {
+            await ResendClaimAsync(contact);
+            return Problem400($"{email} was added here as an emergency contact. We've emailed that address a link to claim the account: open it to finish signing up.");
+        }
 
         var errors = new List<string>();
+        var userName = req.UserName?.Trim();
+        if (!string.IsNullOrEmpty(userName))
+        {
+            if (UserNames.Problem(userName, email) is { } problem) errors.Add(problem);
+            else if (await UserNames.TakenAsync(db, userName, claim?.Id ?? 0)) errors.Add($"The username {userName} is taken. Choose another.");
+        }
         if (string.IsNullOrWhiteSpace(req.DisplayName)) errors.Add("Display name is required.");
         if (req.UserType is not (UserType.Scout or UserType.UnitAdult or UserType.RegisteredLeader or UserType.ExternalRegisteredLeader or UserType.ExternalAdult))
             errors.Add("Choose a member type.");
@@ -450,7 +479,7 @@ public class AuthController(
         if (req.UserType is UserType.Scout or UserType.RegisteredLeader && string.IsNullOrWhiteSpace(req.Gender))
             errors.Add("Gender is required for youth and registered leaders.");
         if (req.Allergies?.Trim().Length > 1000) errors.Add("Allergies can be at most 1000 characters.");
-        if (req.ScoutAccountId?.Trim().Length > 50) errors.Add("Scout Account ID can be at most 50 characters.");
+        if (req.ScoutAccountId?.Trim().Length > 50) errors.Add($"{branding.Current.MemberIdLabel} can be at most 50 characters.");
         if (req.UserType == UserType.Scout && req.RankId == null) errors.Add("Rank is required for youth.");
         else if (req.UserType == UserType.Scout && !await db.Ranks.AnyAsync(r => r.Id == req.RankId && r.OrgType == UnitType))
             errors.Add($"Choose a {UnitType.ToString().ToLowerInvariant()} rank.");
@@ -458,20 +487,29 @@ public class AuthController(
 
         await using var tx = await db.Database.BeginTransactionAsync();
         var isFirst = !await db.Users.AnyAsync();
-        var user = new User
+        if (string.IsNullOrEmpty(userName)) userName = claim?.UserName ?? await UserNames.SuggestAsync(db, email, req.DisplayName);
+        var user = claim ?? new User();
+        user.Email = email; user.UserName = userName;
+        user.EmailConfirmed = email != null && (ticket?.Email != null || invite != null);
+        user.DisplayName = req.DisplayName!.Trim();
+        user.Phone = string.IsNullOrWhiteSpace(req.Phone) ? user.Phone : req.Phone; // a claimed contact keeps the phone they were listed with
+        user.Address = req.Address;
+        user.UserType = req.UserType; user.DateOfBirth = req.DateOfBirth; user.Gender = string.IsNullOrWhiteSpace(req.Gender) ? null : req.Gender.Trim();
+        user.RankId = req.UserType == UserType.Scout ? req.RankId : null;
+        user.UnitId = req.UnitId; user.TimeZone = req.TimeZone;
+        user.Allergies = string.IsNullOrWhiteSpace(req.Allergies) ? null : req.Allergies.Trim();
+        user.ScoutAccountId = string.IsNullOrWhiteSpace(req.ScoutAccountId) ? null : req.ScoutAccountId.Trim();
+        user.ApprovedAt = isFirst || autoApprove ? DateTime.UtcNow : null;
+        user.ApprovedByUserId = autoApprove ? invite!.InvitedByUserId : null;
+        user.SocialProviderId = ticket == null ? null : $"{ticket.Provider}:{ticket.Key}";
+        user.IsContactOnly = false;
+        IdentityResult created;
+        if (claim != null)
         {
-            Email = email, UserName = email, EmailConfirmed = ticket?.Email != null || invite != null,
-            DisplayName = req.DisplayName!.Trim(), Phone = req.Phone, Address = req.Address,
-            UserType = req.UserType, DateOfBirth = req.DateOfBirth, Gender = string.IsNullOrWhiteSpace(req.Gender) ? null : req.Gender.Trim(),
-            RankId = req.UserType == UserType.Scout ? req.RankId : null,
-            UnitId = req.UnitId, TimeZone = req.TimeZone,
-            Allergies = string.IsNullOrWhiteSpace(req.Allergies) ? null : req.Allergies.Trim(),
-            ScoutAccountId = string.IsNullOrWhiteSpace(req.ScoutAccountId) ? null : req.ScoutAccountId.Trim(),
-            ApprovedAt = isFirst || autoApprove ? DateTime.UtcNow : null,
-            ApprovedByUserId = autoApprove ? invite!.InvitedByUserId : null,
-            SocialProviderId = ticket == null ? null : $"{ticket.Provider}:{ticket.Key}"
-        };
-        var created = ticket == null ? await users.CreateAsync(user, req.Password!) : await users.CreateAsync(user);
+            created = await users.UpdateAsync(user);
+            if (created.Succeeded && ticket == null) created = await users.AddPasswordAsync(user, req.Password!);
+        }
+        else created = ticket == null ? await users.CreateAsync(user, req.Password!) : await users.CreateAsync(user);
         if (!created.Succeeded) return Problem400(created.Errors.Select(e => e.Description).ToArray());
         if (ticket != null)
         {
@@ -492,36 +530,99 @@ public class AuthController(
             // Every open invitation for this address is used up.
             foreach (var i in await db.Invitations.Where(i => i.Email == invite.Email && i.AcceptedAt == null).ToListAsync())
             { i.AcceptedAt = DateTime.UtcNow; i.AcceptedUserId = user.Id; }
-            db.AuditLogs.Add(new AuditLog { UserId = user.Id, Action = "InvitationAccepted", EntityType = "User", EntityId = user.Id,
+            db.AuditLogs.Add(new AuditLog { UserId = user.Id, Action = claim != null ? "ContactClaimed" : "InvitationAccepted", EntityType = "User", EntityId = user.Id,
                 Detail = $"invitation={invite.Id} invitedBy={invite.InvitedByUserId} approved={autoApprove}" });
             await db.SaveChangesAsync();
         }
         await tx.CommitAsync();
-        // The unit's welcome email for this member type, if it has one (Admin > Email > Welcome emails).
-        await welcome.SendAsync(user);
+        // The unit's welcome email for this member type, if it has one (Admin > Email > Welcome emails): once the address
+        // is confirmed (see ConfirmEmail); otherwise the link to confirm it.
+        if (user.EmailConfirmed || user.Email == null) await welcome.SendAsync(user);
+        else await confirmation.SendAsync(user);
         if (!isFirst && !autoApprove)
         {
             var managers = await db.UserRoleAssignments.Where(a => a.Role.Title == SystemRoles.UserManager && a.User.IsActive && !a.User.IsDeleted)
                 .Select(a => a.User.Email).Distinct().ToListAsync();
             notifier.Send(managers, "New member waiting for approval",
-                $"{user.DisplayName} ({UserTypeNames.Of(user.UserType)}, {user.Email}) registered"
+                $"{user.DisplayName} ({UserTypeNames.Of(user.UserType)}, {user.Email ?? "username " + user.UserName}) registered"
+                + (claim != null ? " (claiming their emergency contact account)" : "")
                 + (invite != null ? $" (invited by {invite.InvitedBy.DisplayName})" : "")
                 + " and is waiting for approval. Until then they only see public content.",
                 "/members");
         }
-        return Ok(new { token = tokens.Create(user), isFirst, pendingApproval = user.ApprovedAt == null, photoUrl = ticket?.Picture });
+        return Ok(new { token = tokens.Create(user), isFirst, pendingApproval = user.ApprovedAt == null, photoUrl = ticket?.Picture,
+            user.UserName, user.EmailConfirmed });
     }
 
-    /// <summary>Email + password sign-in. Returns the token to send as 'Authorization: Bearer …'.</summary>
+    /// <summary>Emails an unclaimed emergency contact a fresh link to claim their account (at most every 2 minutes).</summary>
+    private async Task ResendClaimAsync(User contact)
+    {
+        var throttle = $"claim-resend:{contact.Id}";
+        if (cache.TryGetValue(throttle, out _)) return;
+        cache.Set(throttle, true, TimeSpan.FromMinutes(2));
+        var last = await db.Invitations.IgnoreQueryFilters(QueryFilters.AllButTenant).Include(i => i.InvitedBy)
+            .Where(i => i.ClaimUserId == contact.Id).OrderByDescending(i => i.CreatedAt).FirstOrDefaultAsync();
+        if (last == null) return;
+        await contactInvites.SendAsync(contact, last.InvitedBy, last.AutoApprove);
+    }
+
+    // ───────────── Email confirmation ─────────────
+
+    public record ConfirmEmailRequest(int UserId, string Token);
+
+    /// <summary>
+    /// Public: confirms a member's email with the link emailed to it (see EmailConfirmation). Notifications start from
+    /// then on. The first confirmation after registering also sends the unit's welcome email.
+    /// </summary>
+    [HttpPost("confirm-email")]
+    public async Task<IActionResult> ConfirmEmail([FromBody] ConfirmEmailRequest req)
+    {
+        const string expired = "This confirmation link has expired, was replaced by a newer one, or is for an address the account no longer uses. Sign in and ask for a new one on your profile.";
+        var user = await users.FindByIdAsync(req.UserId.ToString());
+        if (user == null || user.IsDeleted || user.IsContactOnly || string.IsNullOrWhiteSpace(req.Token)) return Problem400(expired);
+        if (user.EmailConfirmed) return Ok(new { user.Email, alreadyConfirmed = true });
+        if (!await confirmation.VerifyAsync(user, req.Token)) return Problem400(expired);
+        var first = !await db.AuditLogs.AnyAsync(a => a.EntityType == "User" && a.EntityId == user.Id && (a.Action == "EmailConfirmed" || a.Action == "EmailChanged"));
+        user.EmailConfirmed = true;
+        await users.UpdateAsync(user);
+        await audit.LogAsync("EmailConfirmed", "User", user.Id, user.Email);
+        if (first) await welcome.SendAsync(user);
+        return Ok(new { user.Email });
+    }
+
+    /// <summary>Signed in: emails you a new link to confirm your email (at most one a minute).</summary>
+    [Authorize, HttpPost("confirm-email/send")]
+    public async Task<IActionResult> SendConfirmation()
+    {
+        var u = await users.FindByIdAsync(Me.Id.ToString());
+        if (u == null) return NotFound();
+        if (string.IsNullOrWhiteSpace(u.Email)) return Problem400("Add an email address to your profile first.");
+        if (u.EmailConfirmed) return Problem400("Your email is already confirmed.");
+        if (!await confirmation.SendAsync(u)) return Problem400("A link was just sent. Wait a minute before asking for another.");
+        return Ok(new { sentTo = u.Email });
+    }
+
+    /// <summary>
+    /// The account to sign in to with a username or email (usernames first: an older account's username may be an email).
+    /// Null for unknown, inactive and deleted accounts, and emergency contacts who haven't claimed theirs.
+    /// </summary>
+    private async Task<User?> FindForSignInAsync(string name)
+    {
+        var u = await users.FindByNameAsync(name) ?? (name.Contains('@') ? await users.FindByEmailAsync(name) : null);
+        return u is { IsActive: true, IsDeleted: false, IsContactOnly: false } ? u : null;
+    }
+
+    /// <summary>Username (or email) + password sign-in. Returns the token to send as 'Authorization: Bearer …'.</summary>
     [HttpPost("login")]
     public async Task<IActionResult> Login([FromBody] LoginRequest req)
     {
         if (!await localLogin.AllowedAsync()) return NotFound();
-        var user = await users.FindByEmailAsync(req.Email);
-        if (user == null || !user.IsActive || user.IsDeleted) return Unauthorized(new { error = "Invalid email or password." });
-        var result = await signIn.CheckPasswordSignInAsync(user, req.Password, lockoutOnFailure: true);
+        var name = (req.UserName ?? req.Email)?.Trim();
+        var user = string.IsNullOrEmpty(name) ? null : await FindForSignInAsync(name);
+        if (user == null) return Unauthorized(new { error = "Invalid username or password." });
+        var result = await signIn.CheckPasswordSignInAsync(user, req.Password ?? "", lockoutOnFailure: true);
         if (result.IsLockedOut) return Unauthorized(new { error = "Account temporarily locked. Try again later." });
-        if (!result.Succeeded) return Unauthorized(new { error = "Invalid email or password." });
+        if (!result.Succeeded) return Unauthorized(new { error = "Invalid username or password." });
         return await SignedInOrCodeAsync(user);
     }
 
@@ -582,7 +683,7 @@ public class AuthController(
         var logins = await users.GetLoginsAsync(u);
         return Ok(new
         {
-            u.Id, u.Email, u.DisplayName, u.UserType, u.PhotoDocumentId, u.TimeZone, isApproved = u.ApprovedAt != null,
+            u.Id, u.Email, u.UserName, u.EmailConfirmed, u.DisplayName, u.UserType, u.PhotoDocumentId, u.TimeZone, isApproved = u.ApprovedAt != null,
             positionIconUrl = u.PhotoDocumentId == null ? await ImageSniffer.PositionPictureAsync(db, u.Id) : null,
             rank = u.Rank?.Title, unit = u.Unit?.Name,
             roles = Me.Roles.OrderBy(r => r), scouts,
@@ -671,9 +772,10 @@ public class AuthController(
     /// <summary>A page in the unit's web app at this host: no slug on its custom domain or subdomain, else /slug/....</summary>
     private string UnitPath(OrgInfo org, string path) => settings.MultiUnit && !orgs.AtRoot(org, Request.Host.Host) ? $"/{org.Slug}{path}" : path;
     public record CodeRequest(string Code);
-    public record LoginRequest(string Email, string Password);
+    /// <param name="UserName">The username or email (Email is the older name for it).</param>
+    public record LoginRequest(string? Email, string? Password, string? UserName = null);
     public record RegisterRequest(
         string? Ticket, string? Email, string? Password, string? DisplayName, string? Phone, string? Address,
         UserType UserType, DateOnly? DateOfBirth, string? Gender, int? RankId, int? UnitId, string? TimeZone, string? Allergies = null,
-        string? Invite = null, string? ScoutAccountId = null);
+        string? Invite = null, string? ScoutAccountId = null, string? UserName = null);
 }

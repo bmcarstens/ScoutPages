@@ -25,7 +25,8 @@ public class MemberEmails(AppDbContext db, TenantContext tenant)
         var scoutIds = members.Where(m => m.UserType == UserType.Scout).Select(m => m.Id).ToList();
         var guardians = scoutIds.Count == 0 ? [] : await db.UserRelationships.AsNoTracking()
             .Where(r => r.Type == RelationshipType.Guardian && scoutIds.Contains(r.UserId)
-                        && r.RelatedUser.IsActive && !r.RelatedUser.IsDeleted && r.RelatedUser.ApprovedAt != null && r.RelatedUser.Email != null)
+                        && r.RelatedUser.IsActive && !r.RelatedUser.IsDeleted && r.RelatedUser.ApprovedAt != null && r.RelatedUser.Email != null
+                        && r.RelatedUser.EmailConfirmed)
             .Select(r => new { r.UserId, Email = r.RelatedUser.Email!, r.RelatedUser.DisplayName }).ToListAsync(ct);
         var byScout = guardians.ToLookup(g => g.UserId);
         var pack = Pack;
@@ -61,8 +62,11 @@ public class MemberEmails(AppDbContext db, TenantContext tenant)
         return addressees.Where(a => (optOuts.GetValueOrDefault(a.Email) & topic) == 0).ToList();
     }
 
-    /// <summary>The members in a query (approved and active only).</summary>
+    /// <summary>
+    /// The members in a query (approved and active only). A member whose email isn't confirmed yet has none here: they get
+    /// no notifications until they confirm it (their guardians still do).
+    /// </summary>
     public static Task<List<Member>> MembersAsync(IQueryable<User> users, CancellationToken ct = default) =>
         users.Where(u => u.IsActive && u.ApprovedAt != null)
-            .Select(u => new Member(u.Id, u.Email, u.DisplayName, u.UserType)).ToListAsync(ct);
+            .Select(u => new Member(u.Id, u.EmailConfirmed ? u.Email : null, u.DisplayName, u.UserType)).ToListAsync(ct);
 }

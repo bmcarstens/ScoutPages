@@ -100,7 +100,7 @@ own profile. You get an email when you're approved. People invited by a User Man
     body: r => `
 Open **[Profile](/profile)** from the menu under your name. It has tabs:
 
-- **Profile**: your name, phone, address, (optionally) your Scouting America member ID, family and emergency
+- **Profile**: your name, phone, address, (optionally) your member ID (such as your Scoutbook ID), family and emergency
   contacts, awards and which emails you get. Add, change or **remove your photo** at the top; it's shown on your profile
   card, in messages and on event attendee lists. Without a photo, the patch of your highest position is shown instead
   (or your initials if you have none).
@@ -113,15 +113,20 @@ Other members only see your **profile card**: your name, photo, rank and positio
   },
   {
     slug: 'email-preferences', topic: 'Getting started', title: 'Choosing which emails you get',
-    summary: 'Turn automatic emails about events, posts or equipment on or off.',
+    summary: 'Turn automatic emails about events, posts, equipment or unread messages on or off.',
     body: () => `
 On **[Profile](/profile)**, the **Email notifications** card lets you choose which automatic emails you get:
 
 - **Events**: when a new event you can attend is published, and reminders to RSVP.
 - **Posts**: when a new post is shared with you, and reminders to read posts that need confirming.
 - **Equipment**: receipts when gear is checked out to you or returned, and reminders to bring it back.
+- **Messages**: reminders list the messages you haven't seen yet, the latest few from each conversation.
 
-Messages that leaders send you, invitations, and account emails (like password resets and approval) always arrive.`,
+Messages that leaders send you, invitations, and account emails (like password resets and approval) always arrive.
+
+**Youth members:** every email to a youth member is sent with their parents and guardians copied, so they see everything
+the unit sends. The only exceptions are sign-in codes, password reset links and email confirmation links, which go to
+the youth member alone.`,
   },
   {
     slug: 'invite-someone', topic: 'Getting started', title: 'Inviting someone to join',
@@ -468,8 +473,14 @@ answered yet, or **Download responses** for a CSV.`,
     roles: [Roles.Quartermaster], feature: 'equipment',
     body: () => `
 On **[Equipment](/equipment)** you can add items with asset tags, check anything out to anyone and check it back in with
-its condition. Each item keeps its full history. Gear can be set aside for events marked **Equipment required**, where
-attendees can check it out for themselves. Members get an email receipt each time, and reminders until gear comes back.`,
+its condition. Each item keeps its full history. Members get an email receipt each time, and reminders until gear comes back.
+
+**Type:** give each item a type (Tent, Stove, Water…). Pick one already in use or type a new one; the list can be
+filtered by type.
+
+**Members can check it out:** tick this for gear like tents. It can be set aside for events marked **Equipment required**,
+where attendees check it out for themselves. Untick it for **unit equipment** (the trailer, canoes, the big stove): only
+a Quartermaster checks it out, and it never shows on events.`,
   },
 
   // ───────────── Health Officer ─────────────

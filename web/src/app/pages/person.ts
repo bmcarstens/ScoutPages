@@ -3,10 +3,15 @@ import { DatePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
 import { Auth } from '../core/auth';
+import { ChatButton } from '../shared/chat-button';
 
-/** A member's profile card: name, photo, rank and positions. Any signed-in, approved member can view it. */
+/**
+ * A member's profile card: name, photo, rank and positions, and a button to chat with them (a youth member's guardians
+ * are added to the chat). A youth member's age is shown, never their birthday or contact details. Any signed-in,
+ * approved member can view it.
+ */
 @Component({
-  imports: [RouterLink, DatePipe],
+  imports: [RouterLink, DatePipe, ChatButton],
   template: `
   @if (err()) { <div class="error">{{ err() }}</div> }
   @if (p(); as p) {
@@ -15,6 +20,8 @@ import { Auth } from '../core/auth';
       @else if (p.positionIconUrl) { <img [src]="p.positionIconUrl" [alt]="p.displayName" class="avatar position-avatar" style="width:140px;height:140px"> }
       @else { <div class="avatar" style="width:140px;height:140px;margin:0 auto;display:flex;align-items:center;justify-content:center;font-size:3rem;color:var(--muted)">{{ initials(p.displayName) }}</div> }
       <h1 style="margin:.6rem 0 .2rem">{{ p.displayName }}</h1>
+      @if (p.isYouth && p.age != null) { <div class="muted">Age {{ p.age }}</div> }
+      <div style="margin:.5rem 0"><app-chat-button [userId]="p.id" [userType]="p.isYouth ? 1 : undefined" /></div>
       @if (p.rank) { <div class="muted">@if (p.rankIconUrl) { <img class="patch lg" [src]="p.rankIconUrl" alt=""> }{{ p.rank }}</div> }
       @if (p.unit) { <div class="muted">@if (p.unitIconUrl) { <img class="patch lg" [src]="p.unitIconUrl" alt=""> }{{ p.unit }}</div> }
       @if (p.positions.length) {
@@ -35,7 +42,7 @@ export class PersonPage implements OnDestroy {
   private api = inject(Api);
   private auth = inject(Auth);
   id = input.required<string>();
-  p = signal<{ id: number; displayName: string; photoDocumentId?: number; positionIconUrl?: string | null; rank?: string; rankIconUrl?: string; unit?: string; unitIconUrl?: string;
+  p = signal<{ id: number; displayName: string; photoDocumentId?: number; isYouth?: boolean; age?: number | null; positionIconUrl?: string | null; rank?: string; rankIconUrl?: string; unit?: string; unitIconUrl?: string;
     positions: { title: string; iconUrl?: string }[]; awards?: { title: string; dateEarned?: string; iconUrl?: string }[] } | null>(null);
   photo = signal<string | null>(null);
   err = signal('');

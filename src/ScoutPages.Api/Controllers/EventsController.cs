@@ -143,7 +143,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             .ToDictionary(i => i.Id, i => ImageSniffer.IconUrl(ListsController.IconKind, i.Id, i.IconVersion));
         var docs = await db.EventDocuments.Where(d => d.EventId == id)
             .Select(d => new { d.Document.Id, d.Document.Title, d.Document.FileName, d.Document.DocumentType, d.Document.ContentType }).ToListAsync();
-        var equipment = await db.EventEquipment.Where(x => x.EventId == id).Select(x => new
+        var equipment = await db.EventEquipment.Where(x => x.EventId == id && x.Equipment.MemberCheckout).Select(x => new
         {
             x.Equipment.Id, x.Equipment.Title, x.Equipment.AssetTag, x.Equipment.Condition,
             checkedOutTo = x.Equipment.Checkouts.Where(c => c.CheckinDate == null && !c.IsDeleted).Select(c => new { c.Id, c.UserId, c.User.DisplayName }).FirstOrDefault()
@@ -359,13 +359,14 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         var rels = await db.UserRelationships.AsNoTracking()
             .Where(r => r.UserId == userId && (r.Type == RelationshipType.Guardian || r.Type == RelationshipType.EmergencyContact)
                         && r.RelatedUser.IsActive && !r.RelatedUser.IsDeleted)
-            .Select(r => new { r.RelatedUserId, r.RelatedUser.DisplayName, r.RelatedUser.Phone, r.Type })
+            .Select(r => new { r.RelatedUserId, r.RelatedUser.DisplayName, r.RelatedUser.Phone, r.Type, r.RelatedUser.UserType })
             .ToListAsync();
         // Someone who is both is listed once, as a guardian.
         return rels.GroupBy(r => r.RelatedUserId)
             .Select(g => g.OrderBy(r => r.Type).First())
             .OrderBy(r => r.Type).ThenBy(r => r.DisplayName)
-            .Select(r => new ContactOption(r.RelatedUserId, r.DisplayName, r.Phone, r.Type == RelationshipType.Guardian ? "Guardian" : "Emergency contact"))
+            .Select(r => new ContactOption(r.RelatedUserId, r.DisplayName, YouthPrivacy.Shown(Me, r.UserType, r.Phone),
+                r.Type == RelationshipType.Guardian ? "Guardian" : "Emergency contact"))
             .ToList();
     }
 
@@ -617,7 +618,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             .Select(r => new { r.UserId, r.Type, r.RelatedUserId }).ToListAsync();
         var contactIds = rsvps.Select(r => r.ecId).Where(x => x != null).Select(x => x!.Value).Concat(rels.Select(r => r.RelatedUserId)).Distinct().ToList();
         var contacts = await db.Users.AsNoTracking().Where(u => contactIds.Contains(u.Id))
-            .ToDictionaryAsync(u => u.Id, u => new { u.DisplayName, u.Phone, u.Email });
+            .ToDictionaryAsync(u => u.Id, u => new { u.DisplayName, u.Phone, u.Email, u.UserType });
         var positions = await db.EventAssignments.Where(a => a.EventId == id).ToListAsync();
         var titles = await PositionTitlesAsync();
         // Answers to the event's questions; options removed since keep their text.
@@ -633,6 +634,11 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             answerRows.Where(a => a.RsvpId == rsvpId && a.QuestionId == q.Id).Select(a => (a.BoolValue, a.OptionId, a.Rank)),
             o => optionText.TryGetValue(o, out var t) ? t : null)).ToList();
 
+        // Youth Protection: a youth member's email and phone are on screen only for User Managers and Youth Protection
+        // Officers, and never in the CSV.
+        var csv = format == "csv";
+        var seesYouth = YouthPrivacy.SeesYouthContact(Me) && !csv;
+        string? Contact(UserType type, string? value) => type == UserType.Scout && !seesYouth ? null : value;
         var rows = rsvps.Select(r =>
         {
             var cid = r.ecId
@@ -642,9 +648,10 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             var c = cid != null && contacts.TryGetValue(cid.Value, out var cc) ? cc : null;
             return new
             {
-                r.UserId, name = r.DisplayName, r.Email, r.Phone, r.UserType, r.rank, r.Allergies,
+                r.UserId, name = r.DisplayName, Email = Contact(r.UserType, r.Email), Phone = Contact(r.UserType, r.Phone), r.UserType, r.rank, r.Allergies,
                 swimClassification = r.swim, r.SwimClassificationDate, r.healthFormType, healthFormDate = r.HealthDocumentDate,
-                emergencyContactName = c?.DisplayName, emergencyContactPhone = c?.Phone, emergencyContactEmail = c?.Email,
+                emergencyContactName = c?.DisplayName, emergencyContactPhone = c == null ? null : Contact(c.UserType, c.Phone),
+                emergencyContactEmail = c == null ? null : Contact(c.UserType, c.Email),
                 positions = positions.Where(p => p.UserId == r.UserId).Select(p => titles[p.PositionTypeId]).ToList(),
                 answers = AnswersFor(r.Id),
                 r.needsConfirmation, canDownloadHealth = canHealth && r.hasHealth
@@ -652,7 +659,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         }).ToList();
 
         await audit.LogAsync("EventRosterViewed", "Event", id, format);
-        if (format == "csv")
+        if (csv)
         {
             var sb = new StringBuilder(string.Join(",", new[] { "Name", "Type", "Rank", "Email", "Phone", "Swim Classification", "Swim Date",
                 "Health Form Type", "Health Form Date", "Allergies", "Emergency Contact", "EC Phone", "EC Email", "Positions" }
@@ -757,6 +764,9 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         var ev = await db.Events.FirstOrDefaultAsync(e => e.Id == id);
         if (ev == null) return NotFound();
         if (!ev.EquipmentRequired) return Problem400("This event isn't marked as needing equipment. Edit the event and tick \"Equipment required\" first.");
+        var item = await db.Equipment.Where(e => e.Id == equipmentId).Select(e => new { e.MemberCheckout }).FirstOrDefaultAsync();
+        if (item == null) return NotFound();
+        if (!item.MemberCheckout) return Problem400("That's unit equipment. Only equipment members can check out can be offered on an event.");
         if (!await db.EventEquipment.AnyAsync(x => x.EventId == id && x.EquipmentId == equipmentId))
         {
             db.EventEquipment.Add(new EventEquipment { EventId = id, EquipmentId = equipmentId });

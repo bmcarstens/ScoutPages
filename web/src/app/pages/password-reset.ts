@@ -4,7 +4,7 @@ import { Router, RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
 import { Auth } from '../core/auth';
 
-/** "Forgot password?": emails a link to reset it (the answer doesn't say whether the email has an account). */
+/** "Forgot password?": emails a link to reset it to the account's email (the answer doesn't say whether there's an account). */
 @Component({
   imports: [FormsModule, RouterLink],
   template: `
@@ -13,11 +13,12 @@ import { Auth } from '../core/auth';
     @if (err()) { <div class="error">{{ err() }}</div> }
     @if (sent(); as message) {
       <div class="ok">{{ message }}</div>
-      <p class="small muted">No email? Check your spam folder, make sure it's the address you signed up with, and try again in a few minutes.</p>
+      <p class="small muted">No email? Check your spam folder, make sure it's your username or the address on your account, and try again in a few
+        minutes. An account without an email address can't reset its password this way: ask a guardian or a User Manager for help.</p>
     } @else {
-      <p class="small">Enter the email you sign in with. We'll email you a link to choose a new password.</p>
+      <p class="small">Enter your username or email. We'll email a link to choose a new password to the address on your account.</p>
       <form (ngSubmit)="send()">
-        <label>Email <input name="email" type="email" [(ngModel)]="email" required autocomplete="username"></label>
+        <label>Username or email <input name="email" [(ngModel)]="email" required autocomplete="username" autocapitalize="none" spellcheck="false"></label>
         <button type="submit" [disabled]="busy() || !email.trim()">Email me a reset link</button>
       </form>
     }

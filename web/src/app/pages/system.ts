@@ -9,13 +9,14 @@ import { Auth } from '../core/auth';
 import { UnitService } from '../core/unit';
 import { LookupService } from '../core/lookups';
 import { userTypeLabels, userTypeOptions } from '../core/enums';
+import { TimeZoneSelect } from '../shared/time-zone-select';
 
 /**
  * System Manager only, three Admin tabs: Unit (name, address, type, sign-in and features), Email (welcome emails,
  * notifications and a test email) and Tools (test accounts, sample content and site reset).
  */
 @Component({
-  imports: [RouterLink, FormsModule, AdminTabs, MarkdownEditor],
+  imports: [TimeZoneSelect, RouterLink, FormsModule, AdminTabs, MarkdownEditor],
   template: `
   <app-admin-tabs [active]="section()" />
   @if (err()) { <div class="error">{{ err() }}</div> }
@@ -95,6 +96,15 @@ import { userTypeLabels, userTypeOptions } from '../core/enums';
       turning it back on brings everything back.</p>
     <button class="small" (click)="saveFeatures()" [disabled]="busy()">Save features</button>
   </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Member ID</h2>
+    <p class="small muted">What the unit calls a member's ID in its national organization's system. It's an optional field on profiles and
+      registration, and a column on the member list.</p>
+    <label>Name for the ID <input [(ngModel)]="memberIdLabel" maxlength="40" [placeholder]="brand.branding().defaultMemberIdLabel || 'Member ID'"></label>
+    <p class="small muted" style="margin-top:-.3rem">Leave it blank for the default for {{ unitTypeName() }}: <strong>{{ brand.branding().defaultMemberIdLabel }}</strong>.</p>
+    <button class="small" (click)="saveMemberIdLabel()" [disabled]="busy() || memberIdLabel.trim() === (brand.branding().customMemberIdLabel ?? '')">Save</button>
+  </div>
   }
 
   @if (section() === 'email') {
@@ -141,17 +151,16 @@ import { userTypeLabels, userTypeOptions } from '../core/enums';
       <label style="flex:0 0 12rem">Send every (days, 0 = off)
         <input type="number" min="0" [max]="notifyMax()" [(ngModel)]="n.reminderDays"></label>
       <label>Unit time zone
-        <select [(ngModel)]="n.timeZone">
-          <option [ngValue]="null">UTC (not set)</option>
-          @for (z of zones; track z) { <option [ngValue]="z">{{ z }}</option> }
-        </select></label>
+        <app-time-zone-select [(value)]="n.timeZone" blankLabel="UTC (not set)" /></label>
     </div>
     <div [style.opacity]="n.reminderDays > 0 ? 1 : .5">
+      <label class="check"><input type="checkbox" [(ngModel)]="n.remindMessages" [disabled]="!(n.reminderDays > 0)">Messages they haven't seen yet (the latest few from each conversation, when Messaging is on)</label>
       <label class="check"><input type="checkbox" [(ngModel)]="n.remindEvents" [disabled]="!(n.reminderDays > 0)">Upcoming events the member hasn't RSVP'd to</label>
       <label class="check"><input type="checkbox" [(ngModel)]="n.remindPosts" [disabled]="!(n.reminderDays > 0)">Posts they must read and haven't confirmed (for 60 days after the post goes live)</label>
       <label class="check"><input type="checkbox" [(ngModel)]="n.remindEquipment" [disabled]="!(n.reminderDays > 0)">Equipment to return (event gear after the event ends; other gear after it's been out a reminder period)</label>
     </div>
     <p class="small muted">Each person gets one email listing everything waiting for them and their Scouts, sent after 8 AM in the unit's time zone.
+      A youth member's reminder goes to them with their guardians copied.
       Event times in all email use this time zone.
       @if (notifyInfo()?.lastReminderRun; as last) { Last sent {{ fmt(last) }}. }
       @if (notifyInfo()?.nextReminderRun; as next) { Next: about {{ fmt(next) }}. }</p>
@@ -288,8 +297,6 @@ export class SystemPage {
   notify = signal<any>(null);
   notifyInfo = signal<any>(null);
   notifyMax = computed(() => this.notifyInfo()?.maxReminderDays ?? 60);
-  /** Time zones this browser knows (IANA names, as the server uses). */
-  readonly zones: string[] = (Intl as any).supportedValuesOf?.('timeZone') ?? [Intl.DateTimeFormat().resolvedOptions().timeZone];
   /** The site operator can test any address; other units' System Managers only their own. */
   canSendAnywhere = computed(() => { const i = this.info(); return !!i && (!i.multiUnit || i.unit.isSystemAdmin); });
   unitWord = () => this.lookups.groupWord().toLowerCase();
@@ -312,6 +319,7 @@ export class SystemPage {
         const f = this.brand.branding().features;
         this.features = { messaging: f?.messaging !== false, equipment: f?.equipment !== false,
           messagingUserTypes: f?.messagingUserTypes ?? 31, healthUploads: f?.healthUploads !== false };
+        this.memberIdLabel = this.brand.branding().customMemberIdLabel ?? '';
       }
       if (this.section() === 'email') {
         this.resetMailForm();
@@ -324,6 +332,18 @@ export class SystemPage {
 
   messagingFor(t: number) { return (this.features.messagingUserTypes & t) !== 0; }
   toggleMessaging(t: number) { this.features.messagingUserTypes ^= t; }
+
+  /** The unit's own name for a member's ID; blank = the default for its type. */
+  memberIdLabel = '';
+  unitTypeName = () => ({ 1: 'a troop', 2: 'a pack', 4: 'a custom unit' } as Record<number, string>)[this.info()?.unit?.unitType] ?? 'this unit';
+  saveMemberIdLabel() {
+    this.run(async () => {
+      const r = await this.api.put<{ memberIdLabel: string }>('/api/branding/member-id-label', { label: this.memberIdLabel.trim() || null });
+      await this.brand.load();
+      this.memberIdLabel = this.brand.branding().customMemberIdLabel ?? '';
+      return `Members' ID is now called "${r.memberIdLabel}".`;
+    });
+  }
 
   saveFeatures() {
     this.run(async () => {

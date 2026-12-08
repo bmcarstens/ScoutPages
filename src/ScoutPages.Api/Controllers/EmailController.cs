@@ -114,10 +114,23 @@ public class EmailController(AppDbContext db, Notifier notifier, EmailTemplates 
         if (m == null) return NotFound();
         if (m.SenderUserId != Me.Id && !IsYpo) return Forbidden();
         if (m.SenderUserId != Me.Id) await audit.LogAsync("SentEmailViewed", nameof(SentEmail), m.Id);
+        var recipients = m.Recipients.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        // Youth Protection: youth members' addresses are for User Managers and Youth Protection Officers; others see the name.
+        if (!YouthPrivacy.SeesYouthContact(Me))
+        {
+            var youth = (await db.Users.AsNoTracking().Where(u => u.UserType == UserType.Scout && u.Email != null).Select(u => u.Email!).ToListAsync())
+                .Select(e => e.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            recipients = recipients.Select(r =>
+            {
+                var lt = r.LastIndexOf('<');
+                var address = lt >= 0 && r.EndsWith('>') ? r[(lt + 1)..^1] : r;
+                return !youth.Contains(address.Trim()) ? r : lt > 0 ? r[..lt].Trim() + " (youth member: address hidden)" : "Youth member (address hidden)";
+            }).ToArray();
+        }
         return Ok(new
         {
             m.Id, m.SentAt, m.Subject, m.Audience, m.Body, m.Html, m.RecipientCount, m.SenderUserId, m.sender, m.senderEmail,
-            recipients = m.Recipients.Split('\n', StringSplitOptions.RemoveEmptyEntries),
+            recipients,
         });
     }
 

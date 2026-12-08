@@ -10,6 +10,10 @@ export interface Branding {
   logoUrl: string | null;
   /** Turned on/off on Admin > Unit (all on by default). */
   features?: { messaging: boolean; equipment: boolean; messagingUserTypes?: number; healthUploads?: boolean };
+  /** What the unit calls a member's ID (Admin > Unit; Scoutbook ID by default for packs and troops). */
+  memberIdLabel?: string;
+  customMemberIdLabel?: string | null;
+  defaultMemberIdLabel?: string;
 }
 
 /** Brandable colors: key stored by the API, CSS variable in styles.scss, default value and label. */
@@ -66,6 +70,8 @@ export class BrandingService {
   readonly equipmentEnabled = computed(() => this.branding().features?.equipment !== false);
   /** The unit collects health form files (off: members only record the form type and date). */
   readonly healthUploadsEnabled = computed(() => this.branding().features?.healthUploads !== false);
+  /** What the unit calls a member's ID: Scoutbook ID (packs and troops) unless changed on Admin > Unit. */
+  readonly memberIdLabel = computed(() => this.branding().memberIdLabel || 'Member ID');
   /** Messaging is on and turned on for this member type (members without a type always have it). */
   messagingFor(userType: number | undefined) {
     const types = this.branding().features?.messagingUserTypes ?? 31;

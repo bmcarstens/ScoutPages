@@ -22,7 +22,9 @@ public class LogOnlyEmailSender(ILogger<LogOnlyEmailSender> log) : IEmailSender
 {
     public Task SendAsync(EmailMessage m, CancellationToken ct = default)
     {
-        log.LogInformation("Email (not sent, EMAIL_PROVIDER=none) to {Count} recipient(s): {Subject}", m.To.Count, m.Subject);
+        log.LogInformation("Email (not sent, EMAIL_PROVIDER=none) to {Count} recipient(s){Cc}: {Subject}", m.To.Count,
+            m.HasCc ? $" cc {m.Cc!.Count}" : "", m.Subject);
+        log.LogDebug("Email recipients: {To}{Cc}", string.Join(", ", m.To), m.HasCc ? " cc " + string.Join(", ", m.Cc!) : "");
         // For trying things out without email (invitation and password reset links): only with Debug logging turned on.
         log.LogDebug("Email text: {Text}", m.TextBody);
         return Task.CompletedTask;
@@ -36,10 +38,19 @@ public class SmtpEmailSender(EmailSettings s) : IEmailSender
         var (fromAddress, fromName) = Sender.Of(m, s);
         var msg = new MimeMessage();
         msg.From.Add(new MailboxAddress(fromName, fromAddress));
-        // Recipients are BCC so member addresses aren't exposed to each other. The To header is an empty group, which is
-        // never a recipient: addressing the sender instead made the relay deliver (or refuse) a copy to noreply.
-        msg.To.Add(new GroupAddress("undisclosed-recipients"));
-        foreach (var to in m.To) msg.Bcc.Add(MailboxAddress.Parse(to));
+        if (m.HasCc)
+        {
+            // A youth member's email with their guardians copied: everyone on it sees who else is.
+            foreach (var to in m.To) msg.To.Add(MailboxAddress.Parse(to));
+            foreach (var cc in m.Cc!) msg.Cc.Add(MailboxAddress.Parse(cc));
+        }
+        else
+        {
+            // Recipients are BCC so member addresses aren't exposed to each other. The To header is an empty group, which is
+            // never a recipient: addressing the sender instead made the relay deliver (or refuse) a copy to noreply.
+            msg.To.Add(new GroupAddress("undisclosed-recipients"));
+            foreach (var to in m.To) msg.Bcc.Add(MailboxAddress.Parse(to));
+        }
         msg.Subject = m.Subject;
         msg.Body = new BodyBuilder { HtmlBody = m.HtmlBody, TextBody = m.TextBody }.ToMessageBody();
 
@@ -68,8 +79,10 @@ public class SendGridEmailSender(HttpClient http, EmailSettings s) : IEmailSende
         if (m.TextBody != null) content.Insert(0, new { type = "text/plain", value = m.TextBody });
         var payload = new
         {
-            // One personalization per recipient keeps addresses private.
-            personalizations = m.To.Select(t => new { to = new[] { new { email = t } } }).ToArray(),
+            // One personalization per recipient keeps addresses private; a copied email is one personalization with cc.
+            personalizations = m.HasCc
+                ? new object[] { new { to = m.To.Select(t => new { email = t }).ToArray(), cc = m.Cc!.Select(c => new { email = c }).ToArray() } }
+                : m.To.Select(t => (object)new { to = new[] { new { email = t } } }).ToArray(),
             from = new { email = fromAddress, name = fromName },
             subject = m.Subject,
             content
@@ -91,7 +104,9 @@ public class MailgunEmailSender(HttpClient http, EmailSettings s) : IEmailSender
         var (fromAddress, fromName) = Sender.Of(m, s);
         var from = new MailboxAddress(fromName, fromAddress).ToString(true);
         var baseUrl = string.IsNullOrWhiteSpace(s.ApiBaseUrl) ? "https://api.mailgun.net" : s.ApiBaseUrl.TrimEnd('/');
-        foreach (var to in m.To)
+        // Each recipient separately, or (copied email) one message to all of them with the Cc.
+        var sends = m.HasCc ? [string.Join(",", m.To)] : m.To;
+        foreach (var to in sends)
         {
             var form = new List<KeyValuePair<string, string>>
             {
@@ -100,6 +115,7 @@ public class MailgunEmailSender(HttpClient http, EmailSettings s) : IEmailSender
                 new("subject", m.Subject),
                 new("html", m.HtmlBody)
             };
+            if (m.HasCc) form.Add(new("cc", string.Join(",", m.Cc!)));
             if (m.TextBody != null) form.Add(new("text", m.TextBody));
             using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/v3/{s.ApiDomain}/messages")
             {

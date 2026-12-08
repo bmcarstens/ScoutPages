@@ -47,7 +47,7 @@ public class MfaService(UserManager<User> users, IDataProtectionProvider dp, Not
         var site = branding.For(u.OrganizationId).SiteName;
         notifier.Send([u.Email], $"Your code: {code}",
             $"Your {site} code is {code}. Use it to {why}. It works for about 10 minutes.\n\n" +
-            "If you didn't ask for it, someone may know your password: change it.");
+            "If you didn't ask for it, someone may know your password: change it.", account: true, copyGuardians: false); // a sign-in code
         return true;
     }
 
@@ -117,5 +117,5 @@ public class MfaService(UserManager<User> users, IDataProtectionProvider dp, Not
         return at < 1 ? email ?? "" : email![0] + new string('*', Math.Min(at - 1, 6)) + email[at..];
     }
 
-    private void Notice(User u, string subject, string text) => notifier.Send([u.Email], subject, $"Hi {u.DisplayName}, {char.ToLower(text[0])}{text[1..]}", "/profile");
+    private void Notice(User u, string subject, string text) => notifier.Send([u.Email], subject, $"Hi {u.DisplayName}, {char.ToLower(text[0])}{text[1..]}", "/profile", account: true);
 }

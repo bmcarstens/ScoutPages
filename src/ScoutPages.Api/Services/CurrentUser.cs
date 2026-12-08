@@ -99,6 +99,8 @@ public partial class CurrentUserMiddleware(RequestDelegate next)
         var me = $"/api/users/{myId}";
         if (isGet && path.Equals(me, StringComparison.OrdinalIgnoreCase)) return true;
         if (HttpMethods.IsPut(req.Method) && path.Equals(me + "/profile", StringComparison.OrdinalIgnoreCase)) return true;
+        // Their username and email (and confirming it: /api/auth/confirm-email).
+        if (HttpMethods.IsPut(req.Method) && path.Equals(me + "/account", StringComparison.OrdinalIgnoreCase)) return true;
         return false;
     }
 }

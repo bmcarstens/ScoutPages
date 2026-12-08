@@ -15,6 +15,7 @@ export const routes: Routes = [
   { path: 'forgot-password', loadComponent: () => import('./pages/password-reset').then(m => m.ForgotPasswordPage) },
   { path: 'reset-password', loadComponent: () => import('./pages/password-reset').then(m => m.ResetPasswordPage) },
   { path: 'register', loadComponent: () => import('./pages/register').then(m => m.RegisterPage) },
+  { path: 'confirm-email', loadComponent: () => import('./pages/confirm-email').then(m => m.ConfirmEmailPage) },
   { path: 'pages/:slug', loadComponent: () => import('./pages/page-view').then(m => m.PageViewPage) },
   { path: 'auth/callback', loadComponent: () => import('./pages/login').then(m => m.AuthCallbackPage) },
   {

@@ -543,12 +543,19 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.Property<string>("Location")
                         .HasColumnType("longtext");
 
+                    b.Property<bool>("MemberCheckout")
+                        .HasColumnType("tinyint(1)");
+
                     b.Property<int>("OrganizationId")
                         .HasColumnType("int");
 
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasColumnType("longtext");
+
+                    b.Property<string>("Type")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("datetime(6)");
@@ -1477,6 +1484,9 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.Property<bool>("AutoApprove")
                         .HasColumnType("tinyint(1)");
 
+                    b.Property<int?>("ClaimUserId")
+                        .HasColumnType("int");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime(6)");
 
@@ -2365,6 +2375,9 @@ namespace ScoutPages.Migrations.MySql.Migrations
                         .HasColumnType("int");
 
                     b.Property<bool>("IsActive")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<bool>("IsContactOnly")
                         .HasColumnType("tinyint(1)");
 
                     b.Property<bool>("IsDeleted")

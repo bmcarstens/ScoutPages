@@ -25,6 +25,7 @@ public static class QueryFilters
 public class AppDbContext(DbContextOptions<AppDbContext> options, ScoutPages.Core.Interfaces.ITenantProvider? tenant = null)
     : IdentityUserContext<User, int>(options)
 {
+    public const int EquipmentTypeMaxLength = 100;
     /// <summary>The current unit, or -1 (matches nothing) when none is chosen.</summary>
     public int TenantId => tenant?.OrganizationId ?? -1;
 
@@ -209,6 +210,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ScoutPages.Cor
         });
         b.Entity<EventQuestionOption>().HasOne<ItemListItem>().WithMany().HasForeignKey(o => o.ListItemId);
         b.Entity<EquipmentCheckout>().Property(c => c.CheckinNotes).HasMaxLength(1000);
+        b.Entity<Equipment>().Property(e => e.Type).HasMaxLength(EquipmentTypeMaxLength);
         b.Entity<ChannelMember>().HasIndex(m => new { m.ChannelId, m.UserId });
         b.Entity<ChannelMessage>().HasIndex(m => new { m.ChannelId, m.SentAt });
         b.Entity<SentEmail>(e =>

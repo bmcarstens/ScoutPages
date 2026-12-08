@@ -39,11 +39,15 @@ builder.Services.AddDbContext<AppDbContext>(o => o.UseConfiguredDatabase(setting
 // ─── Identity (users, password hashing, external logins) ───────────────────
 builder.Services.AddIdentityCore<User>(o =>
     {
-        o.User.RequireUniqueEmail = true;
+        // Emails are optional (youth and emergency contacts may have none) and unique per unit: UnitUserValidator checks them.
+        o.User.RequireUniqueEmail = false;
+        // Usernames are checked by UserNames.Problem (plain names, or any email address, which can use more characters).
+        o.User.AllowedUserNameCharacters = "";
         o.Password.RequiredLength = 10;
         o.Password.RequireNonAlphanumeric = false;
         o.Lockout.MaxFailedAccessAttempts = 5;
     })
+    .AddUserValidator<UnitUserValidator>()
     .AddEntityFrameworkStores<AppDbContext>()
     .AddSignInManager()
     .AddDefaultTokenProviders();
@@ -162,6 +166,8 @@ builder.Services.AddScoped<AccessService>();
 builder.Services.AddScoped<Reauth>();
 builder.Services.AddScoped<Audit>();
 builder.Services.AddScoped<Notifier>();
+builder.Services.AddScoped<EmailConfirmation>();
+builder.Services.AddScoped<ContactInvitations>();
 builder.Services.AddSingleton<EmailTemplates>();
 builder.Services.AddScoped<MemberEmails>();
 builder.Services.AddScoped<LocalLogin>();

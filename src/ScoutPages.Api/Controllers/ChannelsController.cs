@@ -107,15 +107,14 @@ public class ChannelsController(AppDbContext db, AccessService access, Audit aud
 
     public record CreateChannelRequest(string Name, List<int> MemberIds);
 
-    /// <summary>Any user can create a channel, but it must start with two qualifying adult leaders.</summary>
+    /// <summary>Any user can create a channel, but it must meet youth protection from the start (see ChannelRules).</summary>
     [HttpPost]
     public async Task<IActionResult> Create([FromBody] CreateChannelRequest req)
     {
         if (string.IsNullOrWhiteSpace(req.Name)) return Problem400("Channel name is required.");
         var ids = req.MemberIds.Append(Me.Id).Distinct().ToList();
         var users = await db.Users.Where(u => ids.Contains(u.Id) && !u.IsDeleted && u.IsActive && u.ApprovedAt != null).ToListAsync();
-        if (!ChannelRules.Qualifies(users))
-            return Problem400("Youth protection: a channel must include two Unit Registered Leaders, or a Unit Registered Leader and an External Registered Leader.");
+        if (!await ChannelRules.QualifiesAsync(db, users)) return Problem400(ChannelRules.Requirement);
         var channel = new Channel { Name = req.Name.Trim(), CreatedByUserId = Me.Id };
         db.Channels.Add(channel);
         await db.SaveChangesAsync();
@@ -125,6 +124,52 @@ public class ChannelsController(AppDbContext db, AccessService access, Audit aud
         foreach (var u in users)
             await hub.Clients.Group(MessagingHub.UserGroup(u.Id)).SendAsync("channelAdded", new { channelId = channel.Id, channel.Name });
         return Ok(new { channel.Id });
+    }
+
+    /// <summary>
+    /// Starts a chat with a member (from their profile), or opens the one you already have with exactly the same people.
+    /// Youth protection: every youth member in it (them, or you) brings their guardians, so no youth is in a conversation
+    /// without a parent or guardian. Refused when a youth member has no guardian here and there aren't two adult leaders.
+    /// </summary>
+    [HttpPost("direct/{userId:int}")]
+    public async Task<IActionResult> Direct(int userId)
+    {
+        if (userId == Me.Id) return Problem400("Choose someone else to chat with.");
+        var other = await db.Users.FirstOrDefaultAsync(u => u.Id == userId && !u.IsDeleted && u.IsActive && u.ApprovedAt != null);
+        if (other == null) return NotFound();
+        var me = await db.Users.FirstAsync(u => u.Id == Me.Id);
+        var youth = new[] { me, other }.Where(u => u.UserType == UserType.Scout).Select(u => u.Id).ToList();
+        var links = youth.Count == 0 ? [] : await db.UserRelationships
+            .Where(r => r.Type == RelationshipType.Guardian && youth.Contains(r.UserId)
+                        && r.RelatedUser.IsActive && !r.RelatedUser.IsDeleted && r.RelatedUser.ApprovedAt != null)
+            .Select(r => new { r.UserId, Guardian = r.RelatedUser }).ToListAsync();
+        var guardians = links.Select(l => l.Guardian).DistinctBy(g => g.Id).ToList();
+        var people = new[] { me, other }.Concat(guardians).DistinctBy(u => u.Id).ToList();
+        if (!await ChannelRules.QualifiesAsync(db, people))
+        {
+            var missing = new[] { me, other }.Where(u => u.UserType == UserType.Scout && links.All(l => l.UserId != u.Id)).ToList();
+            return Problem400($"Youth protection: {string.Join(" and ", missing.Select(u => u.Id == Me.Id ? "you" : u.DisplayName))} "
+                + $"{(missing.Count > 1 || missing.Any(u => u.Id == Me.Id) ? "need" : "needs")} a guardian linked here before a chat can start. Ask a User Manager to add one.");
+        }
+        var ids = people.Select(u => u.Id).ToList();
+        // The chat you already have with exactly these people.
+        var existingId = await db.Channels
+            .Where(c => c.Members.Count == ids.Count && c.Members.All(m => ids.Contains(m.UserId)))
+            .OrderByDescending(c => c.CreatedAt).Select(c => (int?)c.Id).FirstOrDefaultAsync();
+        if (existingId is int found) return Ok(new { id = found, existing = true });
+
+        var names = new[] { me, other }.Select(u => u.DisplayName).Concat(guardians.Where(g => g.Id != me.Id && g.Id != other.Id).Select(g => g.DisplayName));
+        var name = string.Join(", ", names);
+        if (name.Length > 200) name = name[..197] + "…";
+        var channel = new Channel { Name = name, CreatedByUserId = Me.Id };
+        db.Channels.Add(channel);
+        await db.SaveChangesAsync();
+        foreach (var u in people) db.ChannelMembers.Add(new ChannelMember { ChannelId = channel.Id, UserId = u.Id, AddedByUserId = Me.Id });
+        await db.SaveChangesAsync();
+        await audit.LogAsync("ChannelCreated", "Channel", channel.Id, $"chat with {userId}; members {string.Join(",", ids)}");
+        foreach (var u in people)
+            await hub.Clients.Group(MessagingHub.UserGroup(u.Id)).SendAsync("channelAdded", new { channelId = channel.Id, channel.Name });
+        return Ok(new { id = channel.Id, existing = false });
     }
 
     /// <summary>
@@ -161,8 +206,8 @@ public class ChannelsController(AppDbContext db, AccessService access, Audit aud
         if (member == null) return NotFound();
         var remaining = await db.ChannelMembers.Where(m => m.ChannelId == id && m.UserId != userId).Select(m => m.User).ToListAsync();
         var channel = await db.Channels.FirstAsync(c => c.Id == id);
-        if (!channel.IsDisabled && !ChannelRules.Qualifies(remaining))
-            return Problem400("Youth protection: removing this member would leave fewer than two adult leaders. Add another leader first.");
+        if (!channel.IsDisabled && !await ChannelRules.QualifiesAsync(db, remaining))
+            return Problem400("Youth protection: removing this member would leave a youth member without two adult leaders or their guardian. Add someone first.");
         db.ChannelMembers.Remove(member); // soft delete
         await db.SaveChangesAsync();
         await audit.LogAsync(userId == Me.Id ? "ChannelLeft" : "ChannelMemberRemoved", "Channel", id, userId.ToString());
@@ -206,7 +251,7 @@ public class ChannelsController(AppDbContext db, AccessService access, Audit aud
         if (channel == null) return NotFound();
         if (await ChannelRules.RefreshAsync(db, channel)) await BroadcastStatus(channel);
         if (channel.IsDisabled)
-            return Problem400("This channel is disabled until a second adult leader is added (youth protection).");
+            return Problem400("This channel is disabled until a second adult leader, or the youth members' guardians, are added (youth protection).");
         if (string.IsNullOrWhiteSpace(req.Message) && (req.PhotoDocumentIds?.Count ?? 0) == 0 && (req.DocumentIds?.Count ?? 0) == 0)
             return Problem400("Message is empty.");
 

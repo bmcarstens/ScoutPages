@@ -8,23 +8,31 @@ import { LookupService } from '../core/lookups';
 import { IconSelect, iconOptions } from '../shared/icon-select';
 import { UserType, genderOptions, needsGender, userTypeOptions } from '../core/enums';
 import { ProviderLogo } from '../shared/provider-logo';
+import { TimeZoneSelect } from '../shared/time-zone-select';
+import { BrandingService } from '../core/branding';
 
 @Component({
-  imports: [ProviderLogo, FormsModule, RouterLink, IconSelect],
+  imports: [TimeZoneSelect, ProviderLogo, FormsModule, RouterLink, IconSelect],
   template: `
   <div class="card" style="max-width:620px;margin:1.5rem auto">
-    <h1>Create your account</h1>
+    <h1>{{ inviteInfo()?.claim ? 'Claim your account' : 'Create your account' }}</h1>
     @if (isFirst()) { <div class="ok">You're the first member, so you'll get every role (System Manager, User Manager, Event Manager, Content Writer, Health Officer, Quartermaster, Youth Protection Officer).</div> }
     @if (inviteInfo(); as i) {
-      <div class="ok">{{ i.invitedBy }} invited you. {{ i.autoApprove ? 'Your account will be ready to use as soon as you sign up.' : 'After you sign up, a User Manager will approve your account.' }}
-        Sign up with <strong>{{ i.email }}</strong>.</div>
+      @if (i.claim) {
+        <div class="ok">{{ i.invitedBy }} listed you as an emergency contact{{ i.contactFor?.length ? ' for ' + i.contactFor.join(' and ') : '' }}.
+          Finish the form to claim the account made for you; opening the link confirmed <strong>{{ i.email }}</strong> is yours.
+          {{ i.autoApprove ? 'Your account is ready to use as soon as you finish.' : 'A User Manager approves it before you see members-only pages.' }}</div>
+      } @else {
+        <div class="ok">{{ i.invitedBy }} invited you. {{ i.autoApprove ? 'Your account will be ready to use as soon as you sign up.' : 'After you sign up, a User Manager will approve your account.' }}
+          Sign up with <strong>{{ i.email }}</strong>.</div>
+      }
     }
     @if (!ticket() && providers().length && local()) {
       <!-- Social sign-up is always offered when a provider is set up, including for a new unit's first member. -->
       <div class="actions" style="margin-bottom:.4rem">
         @for (p of providers(); track p) { <a class="btn secondary" [href]="units.externalLoginUrl(p)"><app-provider-logo [provider]="p" /> Sign up with {{ p }}</a> }
       </div>
-      <p class="muted small" style="margin-top:0">or create an account with an email address and password:</p>
+      <p class="muted small" style="margin-top:0">or create an account with a username and password:</p>
     }
     @if (ticketInfo(); as t) { <p class="muted">Signing up with {{ t.provider }}{{ t.email ? ' as ' + t.email : '' }}.</p> }
     @if (err()) { <div class="error">{{ err() }}</div> }
@@ -38,11 +46,20 @@ import { ProviderLogo } from '../shared/provider-logo';
     <form (ngSubmit)="submit()">
       @if (!ticket()) {
         <div class="row">
-          <label>Email * <input name="email" type="email" [(ngModel)]="m.email" required></label>
-          <label>Password * (10+ characters) <input name="pw" type="password" [(ngModel)]="m.password" required minlength="10"></label>
+          <label>Username * <input name="un" [(ngModel)]="m.userName" (ngModelChange)="userNameChanged($event)" required minlength="3" maxlength="256"
+            autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="e.g. jane.doe or your email"></label>
+          <label>Password * (10+ characters) <input name="pw" type="password" [(ngModel)]="m.password" required minlength="10" autocomplete="new-password"></label>
         </div>
-      } @else if (!ticketInfo()?.email) {
-        <label>Email * <input name="email" type="email" [(ngModel)]="m.email" required></label>
+        <p class="small muted" style="margin-top:0">You sign in with your username: letters, numbers, dots, dashes and underscores, or an email address
+          (which then fills in your email below).</p>
+      } @else {
+        <label>Username (optional) <input name="un" [(ngModel)]="m.userName" (ngModelChange)="userNameChanged($event)" maxlength="256"
+          autocapitalize="none" spellcheck="false" placeholder="Leave blank to make one from your email"></label>
+      }
+      @if (!ticketInfo()?.email) {
+        <label>Email {{ emailRequired() ? '*' : '(optional for youth)' }}
+          <input name="email" type="email" [(ngModel)]="m.email" [required]="emailRequired()" [readonly]="!!inviteInfo()" autocomplete="email"></label>
+        <p class="small muted" style="margin-top:0">For the unit's email. We'll send a link to confirm it; you get no email notifications until you open it.</p>
       }
       <div class="row">
         <label>Display name * <input name="dn" [(ngModel)]="m.displayName" required></label>
@@ -78,10 +95,12 @@ import { ProviderLogo } from '../shared/provider-logo';
       }
       <div class="row">
         <label>Phone (optional) <input name="ph" [(ngModel)]="m.phone"></label>
-        <label>Time zone <input name="tz" [(ngModel)]="m.timeZone"></label>
+        <label>Time zone <app-time-zone-select name="tz" [(value)]="m.timeZone" /></label>
       </div>
+      @if (m.userType === UT.Scout) { <p class="small muted" style="margin-top:0">A youth member's email and phone are only used for system notifications; other members don't have access to them. All communication with youth happens through two-deep leadership chats.</p> }
+      <p class="small muted" style="margin-top:0">Gender and a youth member's phone are only used for youth safety protocols, and only the Youth Protection Officer (and User Managers, who keep member records) can see them, to ensure proper leadership coverage and youth grouping during events.</p>
       <label>Address (optional) <textarea name="addr" [(ngModel)]="m.address" style="min-height:60px"></textarea></label>
-      <label>Scout Account ID (optional) <input name="said" [(ngModel)]="m.scoutAccountId" maxlength="50" placeholder="From my.scouting.org, if you have one"></label>
+      <label>{{ brand.memberIdLabel() }} (optional) <input name="said" [(ngModel)]="m.scoutAccountId" maxlength="50" placeholder="If you have one"></label>
       <label>Allergies (optional) <textarea name="allergies" [(ngModel)]="m.allergies" maxlength="1000" style="min-height:60px" placeholder="Food, medication, insect stings… and the reaction"></textarea></label>
       <label>Photo (optional) <input type="file" accept=".jpg,.jpeg,.png,.gif,.webp" (change)="photo = $any($event.target).files[0]"></label>
       <button type="submit" [disabled]="busy()">Create account</button>
@@ -91,6 +110,7 @@ import { ProviderLogo } from '../shared/provider-logo';
   </div>`,
 })
 export class RegisterPage {
+  brand = inject(BrandingService);
   units = inject(UnitService);
   private api = inject(Api);
   private auth = inject(Auth);
@@ -102,7 +122,9 @@ export class RegisterPage {
   /** Invitation token from the emailed link; kept for the round trip through a social sign-in. */
   invite = input<string>();
   inviteToken = '';
-  inviteInfo = signal<{ email: string; displayName?: string; autoApprove: boolean; invitedBy: string } | null>(null);
+  inviteInfo = signal<{ email: string; displayName?: string; autoApprove: boolean; invitedBy: string;
+    /** An emergency contact's invitation: finishing the form claims the account made for them. */
+    claim?: boolean; phone?: string; userName?: string; contactFor?: string[] } | null>(null);
   providers = signal<string[]>([]);
   /** Email + password sign-up allowed in this unit (off: social sign-up only). */
   local = signal(true);
@@ -115,7 +137,7 @@ export class RegisterPage {
   UT = UserType;
   photo?: File;
   m: any = {
-    email: '', password: '', displayName: '', userType: 0, dateOfBirth: '', gender: '', rankId: null, unitId: null,
+    email: '', userName: '', password: '', displayName: '', userType: 0, dateOfBirth: '', gender: '', rankId: null, unitId: null,
     phone: '', address: '', allergies: '', scoutAccountId: '', timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
   };
   /** yyyy-mm-dd, local time. */
@@ -135,12 +157,28 @@ export class RegisterPage {
     this.m.dateOfBirth = el.value = RegisterPage.iso(d);
     this.dobPrefilled = this.m.dateOfBirth;
   }
+  /** The email we filled in from the username, while it hasn't been changed by hand. */
+  private emailFromUserName = '';
+  /** A valid email typed as the username becomes the email too (unless one was typed, or comes with the invitation or sign-in). */
+  userNameChanged(value: string) {
+    const v = (value ?? '').trim();
+    if (this.inviteInfo() || this.ticketInfo()?.email) return;
+    if (this.m.email && this.m.email !== this.emailFromUserName) return;
+    const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+    this.m.email = this.emailFromUserName = isEmail ? v : '';
+  }
+  /** Youth members may sign up without an email (a guardian gets the unit's email for them). */
+  emailRequired = () => this.m.userType !== UserType.Scout;
   dobRequired = () => this.m.userType === UserType.Scout || this.m.userType === UserType.RegisteredLeader;
   genderRequired = () => needsGender(this.m.userType);
 
   async ngOnInit() {
     this.lookups.load();
-    this.api.get('/api/auth/providers').then(p => { this.isFirst.set(p.isFirstUser); this.providers.set(p.external); this.local.set(p.local); });
+    this.api.get('/api/auth/providers').then(p => {
+      this.isFirst.set(p.isFirstUser); this.providers.set(p.external); this.local.set(p.local);
+      // A new unit's first account sets the unit up (every role), so it's almost always a leader's.
+      if (p.isFirstUser && !this.m.userType) this.m.userType = UserType.RegisteredLeader;
+    });
     this.inviteToken = this.invite() ?? sessionStorage.getItem('sp.invite') ?? '';
     if (this.inviteToken) {
       sessionStorage.setItem('sp.invite', this.inviteToken);
@@ -149,6 +187,7 @@ export class RegisterPage {
         this.inviteInfo.set(i);
         if (!this.m.email) this.m.email = i.email;
         if (!this.m.displayName && i.displayName) this.m.displayName = i.displayName;
+        if (i.claim) { if (!this.m.phone && i.phone) this.m.phone = i.phone; if (!this.m.userName && i.userName) this.m.userName = i.userName; }
       } catch (e) { this.err.set(errorText(e)); sessionStorage.removeItem('sp.invite'); this.inviteToken = ''; }
     }
     if (this.ticket()) {
@@ -163,7 +202,8 @@ export class RegisterPage {
   async submit() {
     this.busy.set(true); this.err.set('');
     try {
-      const body = { ...this.m, ticket: this.ticket(), invite: this.inviteToken || null, dateOfBirth: this.m.dateOfBirth || null };
+      const body = { ...this.m, ticket: this.ticket(), invite: this.inviteToken || null, dateOfBirth: this.m.dateOfBirth || null,
+        email: this.m.email?.trim() || null, userName: this.m.userName?.trim() || null };
       const r = await this.api.post('/api/auth/register', body);
       sessionStorage.removeItem('sp.invite');
       this.auth.setToken(r.token);

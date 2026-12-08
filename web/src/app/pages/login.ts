@@ -58,7 +58,7 @@ import { DELETED_KEY } from '../shared/delete-account';
     @if (providers().local) {
       <ng-template #localForm>
         <form (ngSubmit)="login()">
-          <label>Email <input name="email" type="email" [(ngModel)]="email" required autocomplete="username"></label>
+          <label>Username or email <input name="username" [(ngModel)]="email" required autocomplete="username" autocapitalize="none" spellcheck="false"></label>
           <label>Password <input name="password" type="password" [(ngModel)]="password" required autocomplete="current-password"></label>
           <button type="submit" [disabled]="busy()">Sign in</button>
         </form>
@@ -67,7 +67,7 @@ import { DELETED_KEY } from '../shared/delete-account';
       <!-- With Google, Microsoft or Facebook available, email and password is folded away (most members use those). -->
       @if (providers().external.length) {
         <details class="local-login" style="margin-top:.75rem">
-          <summary class="small">Sign in with email and password</summary>
+          <summary class="small">Sign in with a username and password</summary>
           <div style="margin-top:.5rem"><ng-container *ngTemplateOutlet="localForm" /></div>
         </details>
       } @else {
@@ -178,7 +178,7 @@ export class LoginPage {
   async login() {
     this.busy.set(true); this.errorMsg.set('');
     try {
-      const r = await this.api.post('/api/auth/login', { email: this.email, password: this.password });
+      const r = await this.api.post('/api/auth/login', { userName: this.email.trim(), password: this.password });
       await this.signedIn(r, this.returnUrl() || '/');
     } catch (e) { this.errorMsg.set(errorText(e)); }
     finally { this.busy.set(false); }

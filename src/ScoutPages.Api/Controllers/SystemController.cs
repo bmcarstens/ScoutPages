@@ -254,7 +254,7 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         var s = await NotificationSettings.LoadAsync(db);
         var last = await NotificationSettings.LastReminderRunAsync(db);
         DateTime? next = null;
-        if (s.ReminderDays > 0 && (s.RemindEvents || s.RemindPosts || s.RemindEquipment))
+        if (s.RemindersOn)
         {
             // The first time at or after both the interval and 8 AM in the unit's time zone.
             var due = last?.AddDays(s.ReminderDays).AddHours(-2) ?? DateTime.UtcNow;
@@ -371,7 +371,7 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
 
     private async Task<object> TestAccountListAsync() =>
         await db.Users.AsNoTracking().Where(u => u.IsTestAccount && !u.IsDeleted).OrderBy(u => u.Id)
-            .Select(u => new { u.Id, u.Email, u.DisplayName, u.UserType, roles = u.RoleAssignments.Select(r => r.Role.Title) })
+            .Select(u => new { u.Id, u.Email, u.UserName, u.DisplayName, u.UserType, roles = u.RoleAssignments.Select(r => r.Role.Title) })
             .ToListAsync();
 
     /// <summary>System Manager: the shared test password and the current test accounts.</summary>
@@ -454,6 +454,9 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
                 if (u.IsDeleted || !(u.IsTestAccount || u.DisplayName == name)) { skipped.Add(address); return null; }
                 u.IsTestAccount = true;
                 u.ApprovedAt ??= DateTime.UtcNow;
+                // Sample accounts sign in with their email as the username (also ones changed since an earlier run).
+                if (!string.Equals(u.UserName, address, StringComparison.OrdinalIgnoreCase) && !await UserNames.TakenAsync(db, address, u.Id))
+                    Check(await users.SetUserNameAsync(u, address), address);
                 if (!await users.CheckPasswordAsync(u, password))
                 {
                     if (await users.HasPasswordAsync(u)) Check(await users.RemovePasswordAsync(u), address);
@@ -709,26 +712,28 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         return Ok(new { events = newEvents.Count, posts = newPosts.Count });
     }
 
-    private static readonly (string Title, string Tag, EquipmentCondition Condition, string Location, int YearsOld)[] SampleEquipment =
+    /// <summary>Tents, lanterns and water jugs are members' checkout gear; the rest is unit equipment.</summary>
+    private static readonly (string Title, string Tag, string Type, bool MemberCheckout, EquipmentCondition Condition, string Location, int YearsOld)[] SampleEquipment =
     [
-        ("Eureka Timberline 4-person tent", "T-01", EquipmentCondition.Good, "Trailer, shelf A", 3),
-        ("Eureka Timberline 4-person tent", "T-02", EquipmentCondition.Good, "Trailer, shelf A", 3),
-        ("Eureka Timberline 4-person tent", "T-03", EquipmentCondition.Fair, "Trailer, shelf A", 6),
-        ("Dining fly 12x12", "FLY-01", EquipmentCondition.Good, "Trailer, shelf B", 2),
-        ("Two-burner propane stove", "ST-01", EquipmentCondition.New, "Trailer, cook bin", 0),
-        ("Dutch oven, 12-inch", "DO-01", EquipmentCondition.Good, "Trailer, cook bin", 5),
-        ("Patrol chuck box", "CB-01", EquipmentCondition.Good, "Trailer, floor", 4),
-        ("Water jug, 5 gallon", "WJ-01", EquipmentCondition.Good, "Trailer, shelf C", 1),
-        ("Water jug, 5 gallon", "WJ-02", EquipmentCondition.Poor, "Trailer, shelf C", 7),
-        ("First aid kit, large", "FA-01", EquipmentCondition.Good, "Scout room cabinet", 1),
-        ("LED lantern", "LN-01", EquipmentCondition.Good, "Scout room cabinet", 2),
-        ("Aluminum canoe, 17 ft", "CN-01", EquipmentCondition.Fair, "Storage unit 14", 10),
+        ("Eureka Timberline 4-person tent", "T-01", "Tent", true, EquipmentCondition.Good, "Trailer, shelf A", 3),
+        ("Eureka Timberline 4-person tent", "T-02", "Tent", true, EquipmentCondition.Good, "Trailer, shelf A", 3),
+        ("Eureka Timberline 4-person tent", "T-03", "Tent", true, EquipmentCondition.Fair, "Trailer, shelf A", 6),
+        ("Dining fly 12x12", "FLY-01", "Shelter", false, EquipmentCondition.Good, "Trailer, shelf B", 2),
+        ("Two-burner propane stove", "ST-01", "Cooking", false, EquipmentCondition.New, "Trailer, cook bin", 0),
+        ("Dutch oven, 12-inch", "DO-01", "Cooking", false, EquipmentCondition.Good, "Trailer, cook bin", 5),
+        ("Patrol chuck box", "CB-01", "Cooking", false, EquipmentCondition.Good, "Trailer, floor", 4),
+        ("Water jug, 5 gallon", "WJ-01", "Water", true, EquipmentCondition.Good, "Trailer, shelf C", 1),
+        ("Water jug, 5 gallon", "WJ-02", "Water", true, EquipmentCondition.Poor, "Trailer, shelf C", 7),
+        ("First aid kit, large", "FA-01", "First aid", false, EquipmentCondition.Good, "Scout room cabinet", 1),
+        ("LED lantern", "LN-01", "Lighting", true, EquipmentCondition.Good, "Scout room cabinet", 2),
+        ("Aluminum canoe, 17 ft", "CN-01", "Boat", false, EquipmentCondition.Fair, "Storage unit 14", 10),
     ];
 
     /// <summary>
-    /// Adds a typical unit gear closet: tents, cooking gear, water, first aid and a canoe, each with an asset tag.
-    /// Items whose asset tag already exists are skipped. If the sample campout exists, the tents, stove and chuck
-    /// box are made available for it, so event checkout can be tried. A site reset removes them.
+    /// Adds a typical unit gear closet: tents, cooking gear, water, first aid and a canoe, each with an asset tag and a
+    /// type. Tents, water jugs and the lantern are members' checkout gear; the rest is unit equipment. Items whose asset
+    /// tag already exists are skipped. If the sample campout exists, the tents, a water jug and the lantern are made
+    /// available for it, so event checkout can be tried. A site reset removes them.
     /// </summary>
     [HttpPost("sample-equipment")]
     public async Task<IActionResult> GenerateSampleEquipment()
@@ -740,7 +745,7 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         var added = items.Where(i => !existingTags.Contains(i.Tag))
             .Select(i => new Equipment
             {
-                Title = i.Title, AssetTag = i.Tag, Condition = i.Condition, Location = i.Location, IsSample = true,
+                Title = i.Title, AssetTag = i.Tag, Type = i.Type, MemberCheckout = i.MemberCheckout, Condition = i.Condition, Location = i.Location, IsSample = true,
                 DateAcquired = today.AddYears(-i.YearsOld),
             }).ToList();
         db.Equipment.AddRange(added);
@@ -750,7 +755,7 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         var campout = await db.Events.FirstOrDefaultAsync(e => e.Title == "Spring Campout at Lorem Lake");
         if (campout != null)
         {
-            string[] forCampout = ["T-01", "T-02", "T-03", "ST-01", "CB-01"];
+            string[] forCampout = ["T-01", "T-02", "T-03", "WJ-01", "LN-01"];
             var gear = await db.Equipment.Where(e => e.AssetTag != null && forCampout.Contains(e.AssetTag)).Select(e => e.Id).ToListAsync();
             var already = await db.EventEquipment.Where(x => x.EventId == campout.Id).Select(x => x.EquipmentId).ToListAsync();
             foreach (var id in gear.Except(already)) { db.EventEquipment.Add(new EventEquipment { EventId = campout.Id, EquipmentId = id }); attached++; }
@@ -857,7 +862,7 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
             var members = new List<User> { me };
             foreach (var (type, count) in spec)
                 members.AddRange(pool.Where(u => u.UserType == type && !members.Contains(u)).Take(count));
-            if (!ChannelRules.Qualifies(members)) { skipped.Add(name); continue; }
+            if (!ChannelRules.TwoDeepLeaders(members)) { skipped.Add(name); continue; }
 
             User Pick(UserType type, int index)
             {

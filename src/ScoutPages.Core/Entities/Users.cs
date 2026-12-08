@@ -23,6 +23,12 @@ public class User : IdentityUser<int>, ISoftDelete, IOrgScoped
     public int? ApprovedByUserId { get; set; }
     /// <summary>Created by the System Manager's "Generate test accounts"; removed together.</summary>
     public bool IsTestAccount { get; set; }
+    /// <summary>
+    /// An emergency contact a member added from their profile (name, email and/or phone). It can't sign in until the
+    /// person claims it with the invitation emailed to them (see Invitation.ClaimUserId); without an email it stays a
+    /// contact record only.
+    /// </summary>
+    public bool IsContactOnly { get; set; }
     public bool IsDeleted { get; set; }
     public DateTime? DeletedAt { get; set; }
     public string? TimeZone { get; set; }
@@ -231,6 +237,11 @@ public class Invitation : BaseEntity
     public DateTime ExpiresAt { get; set; }
     public DateTime? AcceptedAt { get; set; }
     public int? AcceptedUserId { get; set; }
+    /// <summary>
+    /// Sent for an emergency contact added from a member's profile: signing up with it claims that contact-only account
+    /// (User.IsContactOnly) instead of creating a new one. The link was emailed to the address, which confirms it.
+    /// </summary>
+    public int? ClaimUserId { get; set; }
 }
 
 /// <summary>A unit's own settings (branding, features, the protected test account password…). Key is unique per unit.</summary>

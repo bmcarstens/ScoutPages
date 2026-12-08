@@ -16,9 +16,15 @@ namespace ScoutPages.Api.Services;
 /// <param name="RemindPosts">Remind members to read and confirm posts that require it.</param>
 /// <param name="RemindEquipment">Remind borrowers to return equipment.</param>
 /// <param name="TimeZone">The unit's time zone (IANA id) for dates in email, and for sending reminders in the morning.</param>
+/// <param name="RemindMessages">List the Messaging messages members haven't seen yet.</param>
 public record NotificationSettings(bool AnnounceEvents = true, bool AnnouncePosts = true, bool EquipmentReceipts = true,
-    int ReminderDays = 3, bool RemindEvents = true, bool RemindPosts = true, bool RemindEquipment = true, string? TimeZone = null)
+    int ReminderDays = 3, bool RemindEvents = true, bool RemindPosts = true, bool RemindEquipment = true, string? TimeZone = null,
+    bool RemindMessages = true)
 {
+    /// <summary>Reminders go out at all: an interval and at least one thing to remind about.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool RemindersOn => ReminderDays > 0 && (RemindEvents || RemindPosts || RemindEquipment || RemindMessages);
+
     public const int MaxReminderDays = 60;
 
     /// <summary>The unit's time zone, else UTC.</summary>
@@ -44,7 +50,7 @@ public record NotificationSettings(bool AnnounceEvents = true, bool AnnouncePost
         return new NotificationSettings(Flag(nameof(AnnounceEvents)), Flag(nameof(AnnouncePosts)), Flag(nameof(EquipmentReceipts)),
             int.TryParse(rows.GetValueOrDefault(Prefix + nameof(ReminderDays)), out var days) ? Math.Clamp(days, 0, MaxReminderDays) : d.ReminderDays,
             Flag(nameof(RemindEvents)), Flag(nameof(RemindPosts)), Flag(nameof(RemindEquipment)),
-            rows.GetValueOrDefault(Prefix + nameof(TimeZone)));
+            rows.GetValueOrDefault(Prefix + nameof(TimeZone)), Flag(nameof(RemindMessages)));
     }
 
     /// <summary>Saves every setting (the caller saves changes).</summary>
@@ -58,6 +64,7 @@ public record NotificationSettings(bool AnnounceEvents = true, bool AnnouncePost
         await BrandingStore.SetAsync(db, Prefix + nameof(RemindEvents), B(RemindEvents));
         await BrandingStore.SetAsync(db, Prefix + nameof(RemindPosts), B(RemindPosts));
         await BrandingStore.SetAsync(db, Prefix + nameof(RemindEquipment), B(RemindEquipment));
+        await BrandingStore.SetAsync(db, Prefix + nameof(RemindMessages), B(RemindMessages));
         await BrandingStore.SetAsync(db, Prefix + nameof(TimeZone), string.IsNullOrWhiteSpace(TimeZone) ? null : TimeZone.Trim());
     }
 

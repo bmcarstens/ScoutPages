@@ -15,7 +15,8 @@ namespace ScoutPages.Api.Controllers;
 
 [Authorize, Route("api/users")]
 public class UsersController(AppDbContext db, AccessService access, IDocumentStorage storage, Audit audit,
-    UserManager<User> userManager, IHubContext<MessagingHub> hub, AppSettings settings, Notifier notifier, BrandingStore branding) : ApiControllerBase
+    UserManager<User> userManager, IHubContext<MessagingHub> hub, AppSettings settings, Notifier notifier, BrandingStore branding,
+    EmailConfirmation confirmation, ContactInvitations contactInvites) : ApiControllerBase
 {
     /// <summary>Member directory (names only) for pickers: channel members, emergency contacts, etc.</summary>
     [HttpGet("directory")]
@@ -25,7 +26,8 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
 
     /// <summary>
     /// Member roster: Registered Leaders, User Managers, Health Officers and System Managers (to pick someone to
-    /// emulate). Health form type/date are shown; only Health Officers get the download flag.
+    /// emulate). Health form type/date are shown; only Health Officers get the download flag. A youth member's email and
+    /// phone are left out except for User Managers and Youth Protection Officers (their age is given instead).
     /// </summary>
     [HttpGet("roster")]
     public async Task<IActionResult> Roster([FromQuery] bool includeInactive = false)
@@ -33,19 +35,37 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         if (!Me.IsLeader && !Me.Has(SystemRoles.UserManager) && !Me.Has(SystemRoles.HealthOfficer) && !Me.Has(SystemRoles.SystemManager))
             return Forbidden();
         var canHealth = Me.Has(SystemRoles.HealthOfficer);
+        var seesYouth = YouthPrivacy.SeesYouthContact(Me);
         var q = db.Users.AsNoTracking().Where(u => !u.IsDeleted);
         if (!includeInactive) q = q.Where(u => u.IsActive);
         var rows = await q.OrderBy(u => u.UserType).ThenBy(u => u.DisplayName).Select(u => new
         {
             u.Id, u.DisplayName, u.Email, u.Phone, u.UserType, u.IsActive, u.IsTestAccount, isApproved = u.ApprovedAt != null, u.ScoutAccountId,
-            rank = u.UserType == UserType.Scout ? u.Rank!.Title : null, unit = u.Unit!.Name,
+            u.IsContactOnly, u.EmailConfirmed, u.DateOfBirth, u.PhotoDocumentId,
+            // Without a photo: the icon of their highest position, as on the profile card.
+            positionIcon = u.Positions.Where(p => p.Position.IconVersion != null).OrderBy(p => p.Position.Ordinal).ThenBy(p => p.Position.Title)
+                .Select(p => new { p.PositionId, p.Position.IconVersion }).FirstOrDefault(),
+            rank = u.UserType == UserType.Scout ? u.Rank!.Title : null, u.RankId, rankIcon = u.Rank!.IconVersion, unit = u.Unit!.Name,
             swimClassification = u.SwimClassification!.Title, u.SwimClassificationDate,
             u.HealthFormTypeId, healthFormType = u.HealthFormType == null ? null : (u.HealthFormType.ShortTitle ?? u.HealthFormType.Title),
             u.HealthDocumentDate, hasHealthDocument = u.HealthDocumentId != null,
         }).ToListAsync();
-        return Ok(rows.Select(r => new { r.Id, r.DisplayName, r.Email, r.Phone, r.UserType, r.IsActive, r.IsTestAccount, r.isApproved, r.ScoutAccountId, r.rank, r.unit,
-            r.swimClassification, r.SwimClassificationDate, r.HealthFormTypeId, r.healthFormType, r.HealthDocumentDate,
-            canDownloadHealth = canHealth && r.hasHealthDocument }));
+        return Ok(rows.Select(r =>
+        {
+            var hidden = r.UserType == UserType.Scout && !seesYouth;
+            return new
+            {
+                r.Id, r.DisplayName, email = hidden ? null : r.Email, phone = hidden ? null : r.Phone, contactHidden = hidden,
+                r.PhotoDocumentId,
+                positionIconUrl = r.PhotoDocumentId == null && r.positionIcon != null ? ImageSniffer.IconUrl("positions", r.positionIcon.PositionId, r.positionIcon.IconVersion) : null,
+                // Birthday: a youth member's only for User Managers and Youth Protection Officers; everyone gets the age.
+                dateOfBirth = hidden ? null : r.DateOfBirth, age = YouthPrivacy.Age(r.DateOfBirth),
+                r.UserType, r.IsActive, r.IsTestAccount, r.isApproved, r.IsContactOnly, r.EmailConfirmed, r.ScoutAccountId, r.rank,
+                rankIconUrl = r.rank != null && r.RankId != null ? ImageSniffer.IconUrl("ranks", r.RankId.Value, r.rankIcon) : null, r.unit,
+                r.swimClassification, r.SwimClassificationDate, r.HealthFormTypeId, r.healthFormType, r.HealthDocumentDate,
+                canDownloadHealth = canHealth && r.hasHealthDocument,
+            };
+        }));
     }
 
     /// <summary>Profile card for any signed-in, approved member: name, photo, rank and positions only.</summary>
@@ -56,7 +76,7 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
             .Where(u => u.Id == id && !u.IsDeleted && u.IsActive && u.ApprovedAt != null)
             .Select(u => new
             {
-                u.Id, u.DisplayName, u.PhotoDocumentId, isScout = u.UserType == UserType.Scout, u.RankId,
+                u.Id, u.DisplayName, u.PhotoDocumentId, isScout = u.UserType == UserType.Scout, u.RankId, u.DateOfBirth,
                 rank = u.Rank!.Title, rankIcon = u.Rank!.IconVersion, u.UnitId, unit = u.Unit!.Name, unitIcon = u.Unit!.IconVersion,
                 positions = u.Positions.OrderBy(p => p.Position.Ordinal).ThenBy(p => p.Position.Title).Select(p => new { p.PositionId, p.Position.Title, p.Position.IconVersion }).ToList(),
                 awards = u.Awards.OrderByDescending(a => a.DateEarned).Select(a => new { a.AwardId, a.Award.Title, a.DateEarned, a.Award.IconVersion }).ToList(),
@@ -64,7 +84,9 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         if (card == null) return NotFound();
         return Ok(new
         {
-            card.Id, card.DisplayName, card.PhotoDocumentId,
+            card.Id, card.DisplayName, card.PhotoDocumentId, isYouth = card.isScout,
+            // A youth member's age (never their birthday or contact details).
+            age = card.isScout ? YouthPrivacy.Age(card.DateOfBirth) : null,
             // No photo: the icon of their highest position (positions are in order, highest first).
             positionIconUrl = card.PhotoDocumentId == null ? card.positions.Where(p => p.IconVersion != null)
                 .Select(p => ImageSniffer.IconUrl("positions", p.PositionId, p.IconVersion)).FirstOrDefault() : null,
@@ -101,19 +123,31 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
             .Select(a => new { a.Id, a.AwardId, a.Award.Title, a.DateEarned, a.Notes, a.Award.IconVersion }).ToListAsync();
         var rels = await db.UserRelationships.AsNoTracking().Where(r => r.UserId == id || r.RelatedUserId == id)
             .Select(r => new { r.Id, r.Type, r.UserId, userName = r.User.DisplayName, r.RelatedUserId, relatedName = r.RelatedUser.DisplayName,
-                relatedPhone = r.RelatedUser.Phone, relatedEmail = r.RelatedUser.Email }).ToListAsync();
+                relatedPhone = r.RelatedUser.Phone, relatedEmail = r.RelatedUser.Email, relatedType = r.RelatedUser.UserType,
+                relatedContactOnly = r.RelatedUser.IsContactOnly }).ToListAsync();
+        // Youth Protection: a youth member's email, phone and birthday are for themselves, their guardians (full), User
+        // Managers and Youth Protection Officers; everyone else sees their age.
+        var seesYouth = YouthPrivacy.SeesYouthContact(Me);
+        var youthHidden = u.UserType == UserType.Scout && !full && !seesYouth;
         var pending = await PendingRelationships()
             .Where(r => r.UserId == id || r.RelatedUserId == id)
             .Select(r => new { r.Id, r.Type, r.UserId, userName = r.User.DisplayName, r.RelatedUserId, relatedName = r.RelatedUser.DisplayName, r.CreatedAt })
             .ToListAsync();
         return Ok(new
         {
-            u.Id, u.Email, u.DisplayName, u.Phone, u.UserType, u.IsActive, u.PhotoDocumentId, u.Gender, u.TimeZone,
+            u.Id, email = youthHidden ? null : u.Email, u.DisplayName, phone = youthHidden ? null : u.Phone, contactHidden = youthHidden,
+            u.UserType, u.IsActive, u.PhotoDocumentId, u.TimeZone,
+            // Gender is for youth safety (leadership coverage and grouping at events): the member, their guardians,
+            // User Managers and Youth Protection Officers only.
+            gender = full || seesYouth ? u.Gender : null,
+            // Sign-in details: the member, their guardians and User Managers.
+            userName = full ? u.UserName : null, emailConfirmed = full || seesYouth || Me.IsLeader ? u.EmailConfirmed : (bool?)null,
+            u.IsContactOnly, age = YouthPrivacy.Age(u.DateOfBirth),
             positionIconUrl = u.PhotoDocumentId == null ? userPositions.Where(p => p.IconVersion != null)
                 .Select(p => ImageSniffer.IconUrl("positions", p.PositionId, p.IconVersion)).FirstOrDefault() : null,
             isApproved = u.ApprovedAt != null, u.ApprovedAt,
             address = full || Me.IsLeader ? u.Address : null,
-            dateOfBirth = full || Me.IsLeader || isHealthOfficer ? u.DateOfBirth : null,
+            dateOfBirth = !youthHidden && (full || Me.IsLeader || isHealthOfficer || seesYouth) ? u.DateOfBirth : null,
             allergies = full || Me.IsLeader || isHealthOfficer ? u.Allergies : null,
             scoutAccountId = full || Me.IsLeader ? u.ScoutAccountId : null,
             canEditSwim = Me.Has(SystemRoles.UserManager) || isHealthOfficer,
@@ -138,7 +172,12 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
             scouts = rels.Where(r => r.Type == RelationshipType.Guardian && r.RelatedUserId == id)
                 .Select(r => new { r.Id, userId = r.UserId, name = r.userName }),
             emergencyContacts = rels.Where(r => r.Type == RelationshipType.EmergencyContact && r.UserId == id)
-                .Select(r => new { r.Id, userId = r.RelatedUserId, name = r.relatedName, phone = r.relatedPhone, email = r.relatedEmail }),
+                .Select(r =>
+                {
+                    var hide = r.relatedType == UserType.Scout && !seesYouth && r.RelatedUserId != Me.Id;
+                    return new { r.Id, userId = r.RelatedUserId, name = r.relatedName, phone = hide ? null : r.relatedPhone, email = hide ? null : r.relatedEmail,
+                        isContactOnly = r.relatedContactOnly };
+                }),
             // The people this member is the (confirmed) emergency contact for.
             emergencyContactFor = rels.Where(r => r.Type == RelationshipType.EmergencyContact && r.RelatedUserId == id)
                 .Select(r => new { r.Id, r.UserId, name = r.userName }),
@@ -217,18 +256,20 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         return Ok(new { u.Allergies });
     }
 
-    public record EmailPreferences(bool Events, bool Posts, bool Equipment);
+    public record EmailPreferences(bool Events, bool Posts, bool Equipment, bool Messages = true);
 
     /// <summary>
     /// Your automatic email: true means you get it. Events (new events, RSVP reminders), Posts (new posts, read-and-confirm
-    /// reminders), Equipment (checkout and check-in receipts, return reminders). Email people send you, and account email
+    /// reminders), Equipment (checkout and check-in receipts, return reminders), Messages (unread messages in reminders).
+    /// Email people send you, and account email
     /// (sign-in, approval), always comes.
     /// </summary>
     [HttpGet("me/email-preferences")]
     public async Task<IActionResult> GetEmailPreferences()
     {
         var off = await db.Users.Where(u => u.Id == Me.Id).Select(u => u.EmailOptOut).FirstAsync();
-        return Ok(new EmailPreferences((off & EmailTopic.Events) == 0, (off & EmailTopic.Posts) == 0, (off & EmailTopic.Equipment) == 0));
+        return Ok(new EmailPreferences((off & EmailTopic.Events) == 0, (off & EmailTopic.Posts) == 0, (off & EmailTopic.Equipment) == 0,
+            (off & EmailTopic.Messages) == 0));
     }
 
     /// <summary>Changes your automatic email (see GET me/email-preferences).</summary>
@@ -236,7 +277,8 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
     public async Task<IActionResult> SaveEmailPreferences([FromBody] EmailPreferences req)
     {
         var u = await db.Users.FirstAsync(u => u.Id == Me.Id);
-        u.EmailOptOut = (req.Events ? 0 : EmailTopic.Events) | (req.Posts ? 0 : EmailTopic.Posts) | (req.Equipment ? 0 : EmailTopic.Equipment);
+        u.EmailOptOut = (req.Events ? 0 : EmailTopic.Events) | (req.Posts ? 0 : EmailTopic.Posts) | (req.Equipment ? 0 : EmailTopic.Equipment)
+            | (req.Messages ? 0 : EmailTopic.Messages);
         await db.SaveChangesAsync();
         await audit.LogAsync("EmailPreferencesChanged", "User", u.Id, $"off={u.EmailOptOut}");
         return NoContent();
@@ -258,7 +300,7 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         if (u.UserType is UserType.Scout or UserType.RegisteredLeader && string.IsNullOrWhiteSpace(req.Gender))
             return Problem400("Gender is required.");
         if (req.Allergies?.Trim().Length > 1000) return Problem400("Allergies can be at most 1000 characters.");
-        if (req.ScoutAccountId?.Trim().Length > 50) return Problem400("Scout Account ID can be at most 50 characters.");
+        if (req.ScoutAccountId?.Trim().Length > 50) return Problem400($"{branding.Current.MemberIdLabel} can be at most 50 characters.");
         u.DisplayName = req.DisplayName.Trim(); u.Phone = req.Phone; u.Address = req.Address; u.TimeZone = req.TimeZone;
         u.DateOfBirth = req.DateOfBirth; u.Gender = string.IsNullOrWhiteSpace(req.Gender) ? null : req.Gender.Trim(); u.UnitId = req.UnitId;
         u.Allergies = string.IsNullOrWhiteSpace(req.Allergies) ? null : req.Allergies.Trim();
@@ -280,12 +322,8 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         if (u.IsActive && !req.IsActive && await SystemManagerGuardAsync(id) is { } blocked) return blocked;
         if (req.RankId != null && req.RankId != u.RankId && !await db.Ranks.AnyAsync(r => r.Id == req.RankId && r.OrgType == UnitType))
             return Problem400($"Choose a {UnitType.ToString().ToLowerInvariant()} rank.");
-        if (!string.IsNullOrWhiteSpace(req.Email) && req.Email != u.Email)
-        {
-            var r = await userManager.SetEmailAsync(u, req.Email.Trim());
-            if (!r.Succeeded) return Problem400(r.Errors.Select(e => e.Description).ToArray());
-            await userManager.SetUserNameAsync(u, req.Email.Trim());
-        }
+        if (!string.IsNullOrWhiteSpace(req.Email) && !string.Equals(req.Email.Trim(), u.Email, StringComparison.Ordinal)
+            && await ChangeAccountAsync(u, null, req.Email) is { } emailError) return emailError;
         u.UserType = req.UserType;
         u.RankId = req.UserType == UserType.Scout ? req.RankId : null; // rank only applies to scouts
         if (u.IsActive && !req.IsActive) u.SecurityStamp = Guid.NewGuid().ToString(); // revoke sessions
@@ -294,6 +332,155 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         await audit.LogAsync("UserAdminUpdate", "User", id, $"type={req.UserType} active={req.IsActive}");
         if (typeOrActiveChanged) await RefreshChannels(id);
         return NoContent();
+    }
+
+    public record AccountUpdate(string? UserName, string? Email);
+
+    /// <summary>
+    /// The member, their guardian or a User Manager: the username they sign in with (unique in the unit) and their email.
+    /// A new email isn't confirmed: notifications stop until the member opens the link emailed to it. Youth members may
+    /// have no email. Not for an emergency contact who hasn't claimed their account.
+    /// </summary>
+    [HttpPut("{id:int}/account")]
+    public async Task<IActionResult> UpdateAccount(int id, [FromBody] AccountUpdate req)
+    {
+        if (!await access.CanActForUserAsync(id)) return Forbidden();
+        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+        if (u == null) return NotFound();
+        if (u.IsContactOnly) return Problem400("This emergency contact hasn't claimed their account yet. Remove them and add them again to change their email.");
+        if (await ChangeAccountAsync(u, req.UserName, req.Email ?? "") is { } error) return error;
+        return Ok(new { u.UserName, u.Email, u.EmailConfirmed });
+    }
+
+    /// <summary>
+    /// Changes the username (null: keep it) and email (null: keep it; blank: none, youth only). Saves, audits and sends the
+    /// confirmation link. Doesn't change the security stamp, so the member stays signed in. Null when done.
+    /// </summary>
+    private async Task<IActionResult?> ChangeAccountAsync(User u, string? userName, string? email)
+    {
+        var newEmail = email == null ? u.Email : string.IsNullOrWhiteSpace(email) ? null : email.Trim();
+        var newName = string.IsNullOrWhiteSpace(userName) ? u.UserName : userName.Trim();
+        var emailChanged = !string.Equals(newEmail, u.Email, StringComparison.Ordinal);
+        var nameChanged = !string.Equals(newName, u.UserName, StringComparison.Ordinal);
+        if (!emailChanged && !nameChanged) return null;
+        if (emailChanged && newEmail == null && u.UserType != UserType.Scout) return Problem400("An email is required (it's optional only for youth members).");
+        if (nameChanged)
+        {
+            // An "@" is allowed only for the member's own email (older accounts' usernames are their email).
+            if (UserNames.Problem(newName, newEmail) is { } problem) return Problem400(problem);
+            if (await UserNames.TakenAsync(db, newName!, u.Id)) return Problem400($"The username {newName} is taken. Choose another.");
+        }
+        // A username that was the old email follows the email, unless a new username was chosen.
+        else if (emailChanged && newEmail != null && string.Equals(u.UserName, u.Email, StringComparison.OrdinalIgnoreCase)
+                 && !await UserNames.TakenAsync(db, newEmail, u.Id))
+            newName = newEmail;
+        var oldEmail = u.Email; var oldName = u.UserName;
+        u.UserName = newName;
+        if (emailChanged) { u.Email = newEmail; u.EmailConfirmed = false; }
+        var saved = await userManager.UpdateAsync(u); // validates (unique username and email) and normalizes
+        if (!saved.Succeeded)
+        {
+            u.UserName = oldName; u.Email = oldEmail;
+            return Problem400(saved.Errors.Select(e => e.Description).ToArray());
+        }
+        if (nameChanged || !string.Equals(oldName, u.UserName, StringComparison.Ordinal))
+            await audit.LogAsync("UsernameChanged", "User", u.Id, $"{oldName} -> {u.UserName}");
+        if (emailChanged)
+        {
+            await audit.LogAsync("EmailChanged", "User", u.Id, $"{oldEmail ?? "none"} -> {u.Email ?? "none"}");
+            await confirmation.SendAsync(u);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// User Manager: marks a member's current email as confirmed without the emailed link (for example when they've checked
+    /// it with the member in person), so notifications go to it. Audited. The first confirmation also sends the unit's
+    /// welcome email, as confirming from the link does. Not for an emergency contact who hasn't claimed their account.
+    /// </summary>
+    [HttpPost("{id:int}/email/confirm")]
+    public async Task<IActionResult> MarkEmailConfirmed(int id, [FromServices] WelcomeMessages welcome)
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+        if (u == null) return NotFound();
+        if (u.IsContactOnly) return Problem400("This emergency contact hasn't claimed their account yet: claiming it confirms their email.");
+        if (string.IsNullOrWhiteSpace(u.Email)) return Problem400("This member has no email address.");
+        if (u.EmailConfirmed) return NoContent();
+        var first = !await db.AuditLogs.AnyAsync(a => a.EntityType == "User" && a.EntityId == id && (a.Action == "EmailConfirmed" || a.Action == "EmailChanged"));
+        u.EmailConfirmed = true;
+        await db.SaveChangesAsync();
+        await audit.LogAsync("EmailConfirmed", "User", id, $"{u.Email} marked confirmed by User Manager {Me.User!.DisplayName}");
+        if (first) await welcome.SendAsync(u);
+        return NoContent();
+    }
+
+    public record NewContactRequest(string? DisplayName, string? Email, string? Phone);
+
+    /// <summary>
+    /// The member, their guardian or a User Manager: adds someone who isn't a member here as the member's emergency contact
+    /// (a name, and an email and/or phone). It counts straight away. With an email, the person is emailed an invitation
+    /// to claim the account made for them (contact-only until then; claiming confirms their email). An email that already
+    /// belongs to a member sends that member a request to confirm, as adding them from the list does.
+    /// </summary>
+    [HttpPost("{id:int}/emergency-contacts")]
+    public async Task<IActionResult> AddEmergencyContact(int id, [FromBody] NewContactRequest req)
+    {
+        if (!await access.CanActForUserAsync(id)) return Forbidden();
+        var subject = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id && !u.IsDeleted);
+        if (subject == null) return NotFound();
+        var name = req.DisplayName?.Trim() ?? "";
+        var email = string.IsNullOrWhiteSpace(req.Email) ? null : req.Email.Trim();
+        var phone = string.IsNullOrWhiteSpace(req.Phone) ? null : req.Phone.Trim();
+        if (name.Length == 0) return Problem400("Enter the contact's name.");
+        if (name.Length > 200) return Problem400("The name can be at most 200 characters.");
+        if (email == null && phone == null) return Problem400("Enter an email address or a phone number (or both).");
+        if (phone?.Length > 50) return Problem400("The phone number can be at most 50 characters.");
+        if (email != null && (!System.Net.Mail.MailAddress.TryCreate(email, out var parsed) || parsed.Address != email))
+            return Problem400("Enter a valid email address.");
+
+        var isManager = Me.Has(SystemRoles.UserManager) || Me.Has(SystemRoles.SystemManager);
+        var existing = email == null ? null : await userManager.FindByEmailAsync(email);
+        if (existing is { IsDeleted: false, IsContactOnly: false })
+        {
+            if (existing.Id == id) return Problem400("A member can't be their own emergency contact.");
+            if (!existing.IsActive || existing.ApprovedAt == null) return Problem400($"{email} has an account here that isn't active yet. Add them once a User Manager approves it.");
+            // A member already: the usual request (they confirm it), as when picking them from the list.
+            return await AddRelationship(id, new RelationshipRequest(existing.Id, RelationshipType.EmergencyContact));
+        }
+
+        User contact;
+        var created = false;
+        if (existing is { IsDeleted: false, IsContactOnly: true })
+        {
+            contact = existing; // someone else already listed them: the same contact
+            if (contact.Phone == null && phone != null) { contact.Phone = phone; await db.SaveChangesAsync(); }
+        }
+        else
+        {
+            contact = new User
+            {
+                IsContactOnly = true, DisplayName = name, Email = email, Phone = phone, UserType = UserType.ExternalAdult,
+                UserName = await UserNames.SuggestAsync(db, email, name),
+            };
+            var result = await userManager.CreateAsync(contact); // no password or sign-in until it's claimed
+            if (!result.Succeeded) return Problem400(result.Errors.Select(e => e.Description).ToArray());
+            created = true;
+        }
+        if (await db.UserRelationships.AnyAsync(r => r.UserId == id && r.RelatedUserId == contact.Id && r.Type == RelationshipType.EmergencyContact))
+            return Problem400($"{contact.DisplayName} is already an emergency contact for {subject.DisplayName}.");
+        db.UserRelationships.Add(new UserRelationship
+        {
+            UserId = id, RelatedUserId = contact.Id, Type = RelationshipType.EmergencyContact, RequestedByUserId = Me.Id, ConfirmedAt = DateTime.UtcNow,
+        });
+        await db.SaveChangesAsync();
+        await MakePrimaryIfFirstAsync(id, contact.Id);
+        await audit.LogAsync(created ? "EmergencyContactCreated" : "RelationshipAdded", "User", id, $"EmergencyContact -> {contact.Id} (contact only)");
+        // An invitation to claim the account, unless one is already open.
+        var invited = false;
+        if (email != null && !await db.Invitations.AnyAsync(i => i.ClaimUserId == contact.Id && i.AcceptedAt == null && i.ExpiresAt > DateTime.UtcNow))
+            invited = await contactInvites.SendAsync(contact, Me.User!, isManager) != null;
+        return Ok(new { id = contact.Id, contactOnly = true, invited, pending = false });
     }
 
     public record ActiveUpdate(bool IsActive);
@@ -327,7 +514,7 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
     public async Task<IActionResult> PendingApproval()
     {
         if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
-        return Ok(await db.Users.AsNoTracking().Where(u => !u.IsDeleted && u.ApprovedAt == null).OrderByDescending(u => u.CreatedAt)
+        return Ok(await db.Users.AsNoTracking().Where(u => !u.IsDeleted && u.ApprovedAt == null && !u.IsContactOnly).OrderByDescending(u => u.CreatedAt)
             .Select(u => new { u.Id, u.DisplayName, u.Email, u.Phone, u.UserType, u.DateOfBirth, rank = u.Rank!.Title, u.CreatedAt })
             .ToListAsync());
     }
@@ -674,6 +861,8 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         db.UserRelationships.Remove(rel); // soft delete
         await db.SaveChangesAsync();
         await audit.LogAsync(rel.ConfirmedAt == null ? "RelationshipRequestWithdrawn" : "RelationshipRemoved", "User", id, $"{rel.Type} -> {rel.RelatedUserId}");
+        // A youth member's chats may have counted on this guardian (youth protection).
+        if (rel.Type == RelationshipType.Guardian && rel.ConfirmedAt != null) await RefreshChannels(id);
         return NoContent();
     }
 

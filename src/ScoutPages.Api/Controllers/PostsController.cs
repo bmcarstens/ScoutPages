@@ -135,10 +135,12 @@ public partial class PostsController(AppDbContext db, AccessService access, Anno
         var optionText = await db.PostQuestionOptions.IgnoreQueryFilters(QueryFilters.AllButTenant).AsNoTracking().Where(o => qIds.Contains(o.QuestionId))
             .ToDictionaryAsync(o => o.Id, o => o.Text);
         var responses = await db.PostResponses.AsNoTracking().Include(r => r.Answers).Where(r => r.PostId == id && r.IsCurrent)
-            .OrderBy(r => r.User.DisplayName).Select(r => new { r.UserId, r.User.DisplayName, r.User.Email, r.CreatedAt, r.Answers }).ToListAsync();
+            .OrderBy(r => r.User.DisplayName).Select(r => new { r.UserId, r.User.DisplayName, r.User.Email, r.User.UserType, r.CreatedAt, r.Answers }).ToListAsync();
+        // Youth Protection: a youth member's email is shown only to User Managers and Youth Protection Officers, never in the CSV.
+        var seesYouth = YouthPrivacy.SeesYouthContact(Me) && format != "csv";
         var rows = responses.Select(r => new
         {
-            r.UserId, r.DisplayName, r.Email, submittedAt = r.CreatedAt,
+            r.UserId, r.DisplayName, Email = r.UserType == UserType.Scout && !seesYouth ? null : r.Email, submittedAt = r.CreatedAt,
             answers = questions.Select(q => Questions.Describe(q.Type,
                 r.Answers.Where(a => a.QuestionId == q.Id).Select(a => (a.BoolValue, a.OptionId, a.Rank)),
                 o => optionText.TryGetValue(o, out var t) ? t : null)).ToList(),
