@@ -250,6 +250,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ScoutPages.Cor
             e.Property(i => i.Email).HasMaxLength(256);
             e.Property(i => i.DisplayName).HasMaxLength(200);
             e.Property(i => i.TokenHash).HasMaxLength(64);
+            e.Property(i => i.TokenProtected).HasMaxLength(500);
             e.HasIndex(i => i.TokenHash);
         });
         b.Entity<Icon>(e =>

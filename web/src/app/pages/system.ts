@@ -73,6 +73,18 @@ import { ReauthTicket } from '../shared/reauth-ticket';
         turn it off only once they have), or a manager can invite them again.</div>
     }
     <button class="small" (click)="saveSignIn()" [disabled]="busy() || localLoginChoice === si.localLogin">Save sign-in</button>
+
+    <h3 style="margin:1.2rem 0 .4rem">New members</h3>
+    <label class="check"><input type="checkbox" [(ngModel)]="autoApproveChoice">Approve new members automatically when they register</label>
+    @if (autoApproveChoice) {
+      <div class="warn small">Anyone who registers can see members-only pages right away (events, posts, documents and the member directory),
+        without a User Manager checking who they are first. User Managers are emailed about each new member, and can deactivate anyone who
+        shouldn't be here on Members.</div>
+    } @else {
+      <p class="small muted">Off by default: a User Manager approves each new member before they see more than public content. Invitations
+        from User Managers and System Managers are always approved on sign-up.</p>
+    }
+    <button class="small" (click)="saveRegistration()" [disabled]="busy() || autoApproveChoice === si.autoApprove">Save</button>
   </div>
   }
 
@@ -315,6 +327,7 @@ export class SystemPage {
   /** Email + password sign-in for this unit (see /api/system/sign-in). */
   signIn = signal<any>(null);
   localLoginChoice = false;
+  autoApproveChoice = false;
   /** Email notifications (announcements, receipts, reminders). */
   notify = signal<any>(null);
   notifyInfo = signal<any>(null);
@@ -420,7 +433,16 @@ export class SystemPage {
 
   async loadSignIn() {
     const r = await this.api.get<any>('/api/system/sign-in');
-    this.signIn.set(r); this.localLoginChoice = r.localLogin;
+    this.signIn.set(r); this.localLoginChoice = r.localLogin; this.autoApproveChoice = !!r.autoApprove;
+  }
+
+  saveRegistration() {
+    this.run(async () => {
+      await this.api.put('/api/system/registration', { autoApprove: this.autoApproveChoice });
+      await this.loadSignIn();
+      return this.autoApproveChoice ? 'New members are now approved automatically when they register.'
+        : 'New members now wait for a User Manager to approve them.';
+    });
   }
 
   saveSignIn() {

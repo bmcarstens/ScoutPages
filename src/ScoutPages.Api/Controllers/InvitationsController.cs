@@ -16,7 +16,8 @@ namespace ScoutPages.Api.Controllers;
 /// new account on sign-up; others leave it waiting for a User Manager like a normal registration.
 /// </summary>
 [Authorize, Route("api/invitations")]
-public class InvitationsController(AppDbContext db, Notifier notifier, BrandingStore branding, Audit audit, ContactInvitations contacts) : ApiControllerBase
+public class InvitationsController(AppDbContext db, Notifier notifier, BrandingStore branding, Audit audit, ContactInvitations contacts,
+    InvitationTokens tokens) : ApiControllerBase
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromDays(14);
     /// <summary>Open invitations a member without a managing role may have at once (stops the form being used for spam).</summary>
@@ -55,16 +56,16 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
     /// <summary>Saves and emails one invitation (checks done by the caller).</summary>
     private async Task<(Invitation Invite, string Token)> InviteAsync(string email, string? displayName, string? message)
     {
-        var token = NewToken();
         var invite = new Invitation
         {
             Email = email, DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim(),
-            TokenHash = Hash(token), InvitedByUserId = Me.Id, AutoApprove = IsManager, ExpiresAt = DateTime.UtcNow.Add(Lifetime),
+            InvitedByUserId = Me.Id, AutoApprove = IsManager, ExpiresAt = DateTime.UtcNow.Add(Lifetime),
         };
+        var token = tokens.Issue(invite);
         db.Invitations.Add(invite);
         await db.SaveChangesAsync();
         await audit.LogAsync("InvitationSent", "Invitation", invite.Id, $"{email} autoApprove={invite.AutoApprove}");
-        Send(invite, token, message);
+        await SendAsync(invite, token, message);
         return (invite, token);
     }
 
@@ -143,16 +144,21 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
         });
     }
 
-    private void Send(Invitation invite, string token, string? message)
+    private async Task SendAsync(Invitation invite, string token, string? message)
     {
+        var unitAutoApprove = await Registration.AutoApproveAsync(db);
         var site = branding.Current.SiteName;
         var body = $"{Me.User!.DisplayName} invited you to join {site}."
                    + (string.IsNullOrWhiteSpace(message) ? "" : $"\n\n\"{message.Trim()}\"")
-                   + (invite.AutoApprove ? "\n\nYour account will be ready to use as soon as you sign up."
+                   + (invite.AutoApprove || unitAutoApprove ? "\n\nYour account will be ready to use as soon as you sign up."
                        : "\n\nAfter you sign up, a User Manager will approve your account.")
                    + $"\n\nThe link works for {invite.Email} and expires on {invite.ExpiresAt:MMMM d, yyyy}.";
         notifier.Send([invite.Email], $"You're invited to {site}", body, LinkPath(token), account: true);
     }
+
+    /// <summary>Whether the unit approves everyone who registers (so every invitation's sign-up is approved).</summary>
+    [HttpGet("settings")]
+    public async Task<IActionResult> Settings() => Ok(new { unitAutoApprove = await Registration.AutoApproveAsync(db) });
 
     /// <summary>Managers and Youth Protection Officers see every invitation; other members see their own.</summary>
     [HttpGet]
@@ -169,6 +175,8 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
             isContactClaim = i.ClaimUserId != null,
             invitedBy = i.InvitedBy.DisplayName, mine = i.InvitedByUserId == Me.Id,
             canManage = manager || i.InvitedByUserId == Me.Id,
+            // The link can be copied again (see Link): open, and sent since the token has been kept.
+            canCopyLink = (manager || i.InvitedByUserId == Me.Id) && i.AcceptedAt == null && i.ExpiresAt > now && i.TokenProtected != null,
             status = i.AcceptedAt != null ? "Accepted" : i.ExpiresAt <= now ? "Expired" : "Open",
         }).ToListAsync());
     }
@@ -188,14 +196,29 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
     {
         var (invite, error) = await LoadOwnOpenAsync(id);
         if (error != null) return error;
-        var token = NewToken();
-        invite!.TokenHash = Hash(token);
-        invite.ExpiresAt = DateTime.UtcNow.Add(Lifetime);
+        var token = tokens.Issue(invite!);
+        invite!.ExpiresAt = DateTime.UtcNow.Add(Lifetime);
         await db.SaveChangesAsync();
         await audit.LogAsync("InvitationResent", "Invitation", id, invite.Email);
         if (invite.ClaimUserId != null)
             await contacts.EmailAsync(invite, token, await db.Users.Where(u => u.Id == invite.InvitedByUserId).Select(u => u.DisplayName).FirstAsync());
-        else Send(invite, token, null);
+        else await SendAsync(invite, token, null);
+        return Ok(new { invite.Id, link = LinkPath(token) });
+    }
+
+    /// <summary>
+    /// The link of an open invitation, to copy and share another way (text message, chat): whoever sent it, or a User or
+    /// System Manager. The same link that was emailed; it still only works for that address.
+    /// </summary>
+    [HttpGet("{id:int}/link")]
+    public async Task<IActionResult> Link(int id)
+    {
+        var (invite, error) = await LoadOwnOpenAsync(id);
+        if (error != null) return error;
+        if (invite!.ExpiresAt <= DateTime.UtcNow) return Problem400("This invitation has expired. Resend it for a new link.");
+        if (tokens.Reveal(invite) is not { } token)
+            return Problem400("This invitation's link can't be shown (it was sent before links were kept). Resend it for a new link.");
+        await audit.LogAsync("InvitationLinkCopied", "Invitation", id, invite.Email);
         return Ok(new { invite.Id, link = LinkPath(token) });
     }
 
@@ -224,13 +247,14 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
             .Select(i => new { i.Email, i.DisplayName, i.AutoApprove, invitedBy = i.InvitedBy.DisplayName, i.ExpiresAt, i.ClaimUserId })
             .FirstOrDefaultAsync();
         if (invite == null) return NotFound(new { error = "This invitation link is invalid or has expired. Ask for a new one." });
+        var autoApprove = invite.AutoApprove || await Registration.AutoApproveAsync(db);
         var contact = invite.ClaimUserId == null ? null : await db.Users.AsNoTracking()
             .Where(u => u.Id == invite.ClaimUserId && u.IsContactOnly).Select(u => new { u.Id, u.DisplayName, u.Phone, u.UserName }).FirstOrDefaultAsync();
         var contactFor = contact == null ? [] : await db.UserRelationships.AsNoTracking()
             .Where(r => r.RelatedUserId == contact.Id && r.Type == RelationshipType.EmergencyContact).Select(r => r.User.DisplayName).ToListAsync();
         return Ok(new
         {
-            invite.Email, DisplayName = contact?.DisplayName ?? invite.DisplayName, invite.AutoApprove, invite.invitedBy, invite.ExpiresAt,
+            invite.Email, DisplayName = contact?.DisplayName ?? invite.DisplayName, AutoApprove = autoApprove, invite.invitedBy, invite.ExpiresAt,
             claim = contact != null, phone = contact?.Phone, userName = contact?.UserName, contactFor,
         });
     }

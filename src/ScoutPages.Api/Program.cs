@@ -208,6 +208,7 @@ builder.Services.AddScoped<Audit>();
 builder.Services.AddScoped<Notifier>();
 builder.Services.AddScoped<EmailConfirmation>();
 builder.Services.AddScoped<ContactInvitations>();
+builder.Services.AddSingleton<InvitationTokens>();
 builder.Services.AddSingleton<EmailTemplates>();
 builder.Services.AddScoped<MemberEmails>();
 builder.Services.AddScoped<LocalLogin>();

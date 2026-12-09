@@ -10,7 +10,8 @@ namespace ScoutPages.Api.Controllers;
 
 /// <summary>
 /// Email to members: the sender writes a subject and message (Markdown), and it goes out in the unit's email template (header with
-/// its logo and name, Youth Protection footer, its colors) to the whole unit, a patrol or den, or chosen member types.
+/// its logo and name, Youth Protection footer, its colors) to the whole unit, a patrol or den, chosen member types, a
+/// channel's members, or members chosen by name.
 /// Every email sent is kept (SentEmail): its sender and the unit's Youth Protection Officers can read it.
 /// </summary>
 [Authorize, Route("api/email")]
@@ -21,10 +22,17 @@ public class EmailController(AppDbContext db, Notifier notifier, EmailTemplates 
     /// <param name="Subject">The subject (the unit's name is put in front).</param>
     /// <param name="Body">The message, in Markdown (sent as is for the plain-text part of the email).</param>
     /// <param name="GroupId">The patrol or den (a Unit row), for Target "group".</param>
-    /// <param name="Target">"unit" (everyone), "group" (a patrol or den: GroupId) or "types" (member types: UserTypes).</param>
+    /// <param name="Target">"unit" (everyone), "group" (a patrol or den: GroupId), "types" (member types: UserTypes),
+    /// "channel" (a channel's members: ChannelId) or "people" (members chosen by name: UserIds).</param>
     /// <param name="UserTypes">Member types (UserType flags), for Target "types".</param>
     /// <param name="CopyMe">Also send to the sender.</param>
-    public record EmailRequest(string? Subject, string? Body, string? Target, int? GroupId, int UserTypes, bool CopyMe = true);
+    /// <param name="ChannelId">The channel, for Target "channel" (one you're in; Youth Protection Officers: any).</param>
+    /// <param name="UserIds">The members, for Target "people".</param>
+    public record EmailRequest(string? Subject, string? Body, string? Target, int? GroupId, int UserTypes, bool CopyMe = true,
+        int? ChannelId = null, int[]? UserIds = null);
+
+    /// <summary>Most members one email can be addressed to by name (more: use a group, member types or the whole unit).</summary>
+    public const int MaxPeople = 500;
 
     /// <summary>User Managers, Content Writers and Event Managers can email members.</summary>
     private bool CanSend => Me.IsApproved && (Me.Has(SystemRoles.UserManager) || Me.Has(SystemRoles.ContentWriter) || Me.Has(SystemRoles.EventManager));
@@ -36,6 +44,21 @@ public class EmailController(AppDbContext db, Notifier notifier, EmailTemplates 
     [HttpGet("can-send")]
     public IActionResult CanSendEmail() => Ok(new { canSend = CanSend, canReadAll = IsYpo });
 
+    /// <summary>
+    /// The channels you can email: the ones you're in, as on Messages (a Youth Protection Officer: every channel), with
+    /// how many members each has.
+    /// </summary>
+    [HttpGet("channels")]
+    public async Task<IActionResult> Channels()
+    {
+        if (!CanSend) return Forbidden();
+        var me = Me.Id;
+        var q = db.Channels.AsNoTracking();
+        if (!IsYpo) q = q.Where(c => c.Members.Any(m => m.UserId == me));
+        return Ok(await q.OrderBy(c => c.Name)
+            .Select(c => new { c.Id, c.Name, members = c.Members.Count(m => m.User.IsActive && m.User.ApprovedAt != null) }).ToListAsync());
+    }
+
     /// <summary>Who an email would reach, and the email itself as it will look (HTML).</summary>
     [HttpPost("preview")]
     public async Task<IActionResult> Preview([FromBody] EmailRequest req)
@@ -46,7 +69,7 @@ public class EmailController(AppDbContext db, Notifier notifier, EmailTemplates 
         var subject = string.IsNullOrWhiteSpace(req.Subject) ? "(no subject)" : req.Subject.Trim();
         var body = string.IsNullOrWhiteSpace(req.Body) ? "Your message appears here." : req.Body.Trim();
         var (html, _) = templates.Render(Tenant.Org, subject, templates.Markdown(Tenant.Org, body), body);
-        return Ok(new { recipients = r.Emails.Count, r.Members, r.Guardians, r.YouthLeftOut, html });
+        return Ok(new { recipients = r.Emails.Count, r.Members, r.Guardians, r.YouthLeftOut, audience = r.Description, html });
     }
 
     /// <summary>Sends the email (queued: it goes out in the background).</summary>
@@ -169,6 +192,24 @@ public class EmailController(AppDbContext db, Notifier notifier, EmailTemplates 
                 q = q.OfTypes(types);
                 description = string.Join(", ", Enum.GetValues<UserType>().Where(t => t != UserType.None && types.HasFlag(t)).Select(UserTypes.Label));
                 break;
+            case "channel":
+                var channel = req.ChannelId is int cid ? await db.Channels.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cid) : null;
+                // Channels are private to their members: you can email one you're in (Youth Protection Officers: any).
+                if (channel == null || (!IsYpo && !await db.ChannelMembers.AnyAsync(m => m.ChannelId == channel.Id && m.UserId == Me.Id)))
+                    return Fail("Choose a channel you're in.");
+                var channelId = channel.Id;
+                q = q.Where(u => db.ChannelMembers.Any(m => m.ChannelId == channelId && m.UserId == u.Id));
+                description = $"Channel: {channel.Name}";
+                break;
+            case "people":
+                var ids = (req.UserIds ?? []).Distinct().ToList();
+                if (ids.Count == 0) return Fail("Choose at least one member.");
+                if (ids.Count > MaxPeople) return Fail($"Choose at most {MaxPeople} members (or send to a group, member types or the whole unit).");
+                q = q.Where(u => ids.Contains(u.Id));
+                var chosen = await q.Where(u => u.IsActive && u.ApprovedAt != null).OrderBy(u => u.DisplayName).Select(u => u.DisplayName).ToListAsync();
+                if (chosen.Count == 0) return Fail("Choose at least one member.");
+                description = "Members: " + (chosen.Count <= 5 ? string.Join(", ", chosen) : string.Join(", ", chosen.Take(4)) + $" and {chosen.Count - 4} more");
+                break;
             default:
                 return Fail("Choose who to send to.");
         }
@@ -183,6 +224,7 @@ public class EmailController(AppDbContext db, Notifier notifier, EmailTemplates 
         foreach (var p in people) names.TryAdd(p.Email, p.Name);
         var emails = people.Select(p => p.Email).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var youthLeftOut = Tenant.Org?.UnitType == OrgType.Pack ? members.Count(m => m.UserType == UserType.Scout) : 0;
+        if (description.Length > 300) description = description[..299] + "…";   // SentEmail.Audience's length
         return new(emails, names, members.Count, guardians, youthLeftOut, description);
     }
 

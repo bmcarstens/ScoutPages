@@ -181,7 +181,24 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         var state = await localLogin.StateAsync();
         var passwordOnly = await db.Users.CountAsync(u => u.IsActive && u.PasswordHash != null && !u.IsTestAccount
             && !db.UserLogins.Any(l => l.UserId == u.Id));
-        return Ok(new { state.Allowed, localLogin = state.UnitSetting, state.ServerAllows, state.NoSocial, passwordOnlyMembers = passwordOnly });
+        return Ok(new { state.Allowed, localLogin = state.UnitSetting, state.ServerAllows, state.NoSocial, passwordOnlyMembers = passwordOnly,
+            autoApprove = await Registration.AutoApproveAsync(db) });
+    }
+
+    public record RegistrationRequest(bool AutoApprove);
+
+    /// <summary>
+    /// System Manager: whether everyone who registers is approved right away (off by default: a User Manager approves each
+    /// new member). User Managers are still told about each new member.
+    /// </summary>
+    [HttpPut("registration")]
+    public async Task<IActionResult> SaveRegistration([FromBody] RegistrationRequest req)
+    {
+        if (!IsSm) return Forbidden();
+        await BrandingStore.SetAsync(db, Registration.AutoApproveKey, req.AutoApprove ? "true" : null);
+        await db.SaveChangesAsync();
+        await audit.LogAsync("RegistrationAutoApproveChanged", detail: req.AutoApprove ? "on" : "off");
+        return NoContent();
     }
 
     public record SignInRequest(bool LocalLogin);

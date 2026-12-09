@@ -534,7 +534,9 @@ public class AuthController(
         user.UnitId = req.UnitId; user.TimeZone = req.TimeZone;
         user.Allergies = string.IsNullOrWhiteSpace(req.Allergies) ? null : req.Allergies.Trim();
         user.ScoutAccountId = string.IsNullOrWhiteSpace(req.ScoutAccountId) ? null : req.ScoutAccountId.Trim();
-        user.ApprovedAt = isFirst || autoApprove ? DateTime.UtcNow : null;
+        // The unit approves everyone who registers (Admin > Unit > Sign-in; off by default).
+        var unitApproves = !isFirst && !autoApprove && await Registration.AutoApproveAsync(db);
+        user.ApprovedAt = isFirst || autoApprove || unitApproves ? DateTime.UtcNow : null;
         user.ApprovedByUserId = autoApprove ? invite!.InvitedByUserId : null;
         user.SocialProviderId = ticket == null ? null : $"{ticket.Provider}:{ticket.Key}";
         user.IsContactOnly = false;
@@ -575,12 +577,30 @@ public class AuthController(
                 Detail = $"social={ticket?.Provider} approved={autoApprove}" });
             await db.SaveChangesAsync();
         }
+        if (unitApproves)
+        {
+            db.AuditLogs.Add(new AuditLog { UserId = user.Id, Action = "RegistrationAutoApproved", EntityType = "User", EntityId = user.Id,
+                Detail = "the unit approves new members automatically" });
+            await db.SaveChangesAsync();
+        }
         await tx.CommitAsync();
         // The unit's welcome email for this member type, if it has one (Admin > Email > Welcome emails): once the address
         // is confirmed (see ConfirmEmail); otherwise the link to confirm it.
         if (user.EmailConfirmed || user.Email == null) await welcome.SendAsync(user);
         else await confirmation.SendAsync(user);
-        if (!isFirst && !autoApprove)
+        if (unitApproves)
+        {
+            // Approved without anyone looking: User Managers still hear about it, to check who joined.
+            var managers = await db.UserRoleAssignments.Where(a => a.Role.Title == SystemRoles.UserManager && a.User.IsActive && !a.User.IsDeleted)
+                .Select(a => a.User.Email).Distinct().ToListAsync();
+            notifier.Send(managers, "New member joined",
+                $"{user.DisplayName} ({UserTypeNames.Of(user.UserType)}, {user.Email ?? "username " + user.UserName}) registered"
+                + (invite != null ? $" (invited by {invite.InvitedBy.DisplayName})" : "")
+                + " and was approved automatically, because the unit approves new members as they register (Admin > Unit > Sign-in)."
+                + " If they shouldn't be here, deactivate them on Members.",
+                "/members");
+        }
+        else if (!isFirst && !autoApprove)
         {
             var managers = await db.UserRoleAssignments.Where(a => a.Role.Title == SystemRoles.UserManager && a.User.IsActive && !a.User.IsDeleted)
                 .Select(a => a.User.Email).Distinct().ToListAsync();

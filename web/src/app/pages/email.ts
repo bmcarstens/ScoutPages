@@ -5,7 +5,7 @@ import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { Api, errorText } from '../core/api';
 import { Auth } from '../core/auth';
 import { LookupService } from '../core/lookups';
-import { flip, hasFlag, userTypeOptions } from '../core/enums';
+import { flip, hasFlag, userTypeLabels, userTypeOptions } from '../core/enums';
 import { MarkdownEditor } from '../shared/markdown';
 
 /**
@@ -100,7 +100,8 @@ export class SentEmails {
 
 /**
  * Email members: write a subject and message (Markdown); it goes out in the unit's email template (logo and name on top, Youth
- * Protection footer, unit colors) to the whole unit, a patrol or den, or chosen member types. Scouts' guardians are
+ * Protection footer, unit colors) to the whole unit, a patrol or den, chosen member types, a channel you're in, or members
+ * chosen by name. Scouts' guardians are
  * always copied; in a pack, Cub Scouts' email goes to their parents. The Sent tab lists the email you've sent; a Youth
  * Protection Officer can also see every member's.
  */
@@ -140,6 +141,36 @@ export class SentEmails {
             }
           </div>
         }
+        <label class="check"><input type="radio" name="target" value="channel" [(ngModel)]="m.target" (ngModelChange)="changed()"
+          [disabled]="!channels().length">A channel@if (!channels().length) { <span class="muted small">&nbsp;(you're not in any)</span> }</label>
+        @if (m.target === 'channel') {
+          <select name="channel" [(ngModel)]="m.channelId" (ngModelChange)="changed()" style="margin:0 0 .5rem 1.6rem;max-width:20rem">
+            <option [ngValue]="null" disabled>Choose a channel…</option>
+            @for (c of channels(); track c.id) { <option [ngValue]="c.id">{{ c.name }} ({{ c.members }} {{ c.members === 1 ? 'member' : 'members' }})</option> }
+          </select>
+        }
+        <label class="check"><input type="radio" name="target" value="people" [(ngModel)]="m.target" (ngModelChange)="changed(); loadPeople()">Choose members</label>
+        @if (m.target === 'people') {
+          <div class="people-pick">
+            @if (chosen().length) {
+              <div class="chips">
+                @for (p of chosen(); track p.id) {
+                  <span class="chip">{{ p.displayName }}<button type="button" (click)="unpick(p.id)" [attr.aria-label]="'Remove ' + p.displayName" title="Remove">×</button></span>
+                }
+                <button type="button" class="link small" (click)="clearPeople()">Clear all</button>
+              </div>
+            }
+            <input type="search" name="who" [ngModel]="who()" (ngModelChange)="who.set($event)" (keydown.enter)="$event.preventDefault(); pickFirst()"
+              placeholder="Type a name to add someone" aria-label="Add a member by name" autocomplete="off">
+            @if (who().trim()) {
+              <ul class="people-results">
+                @for (p of whoMatches(); track p.id) {
+                  <li><button type="button" (click)="pick(p.id)">{{ p.displayName }} <span class="muted small">{{ p.unit || typeLabels[p.userType] }}</span></button></li>
+                } @empty { <li class="muted small" style="padding:.4rem .6rem">No one else by that name.</li> }
+              </ul>
+            }
+          </div>
+        }
       </fieldset>
 
       <label>Subject * <input name="subject" [(ngModel)]="m.subject" (ngModelChange)="changed()" maxlength="200" required></label>
@@ -150,7 +181,7 @@ export class SentEmails {
 
       <p class="small muted">
         @if (preview(); as p) {
-          Goes to <strong>{{ p.recipients }}</strong> {{ p.recipients === 1 ? 'address' : 'addresses' }}
+          <strong>{{ p.audience }}</strong>: goes to <strong>{{ p.recipients }}</strong> {{ p.recipients === 1 ? 'address' : 'addresses' }}
           ({{ p.members }} {{ p.members === 1 ? 'member' : 'members' }}@if (p.guardians) {, {{ p.guardians }} {{ p.guardians === 1 ? 'guardian' : 'guardians' }} copied}).
           @if (p.youthLeftOut) { Cub Scouts aren't emailed directly: their parents and guardians get it. }
         }
@@ -169,6 +200,17 @@ export class SentEmails {
   </div>
   }
   }`,
+  styles: `
+    .people-pick { margin: 0 0 .5rem 1.6rem; max-width: 28rem; }
+    .chips { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; margin-bottom: .4rem; }
+    .chip { display: inline-flex; align-items: center; gap: .2rem; background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: .1rem .2rem .1rem .6rem; font-size: .9rem; }
+    .chip button { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 1.05rem; line-height: 1; padding: 0 .3rem; }
+    .chip button:hover { color: var(--red); }
+    button.link { background: none; border: 0; color: var(--link); cursor: pointer; padding: 0 .3rem; text-decoration: underline; }
+    .people-results { list-style: none; margin: .2rem 0 0; padding: .2rem 0; border: 1px solid var(--line); border-radius: 8px; background: var(--card); max-height: 260px; overflow: auto; }
+    .people-results button { width: 100%; text-align: left; background: none; border: 0; color: var(--ink); padding: .4rem .6rem; cursor: pointer; font: inherit; }
+    .people-results button:hover, .people-results button:focus-visible { background: var(--bg); }
+  `,
 })
 export class EmailPage {
   private api = inject(Api);
@@ -182,11 +224,30 @@ export class EmailPage {
   readonly groups = computed(() => this.lookups.data().units);
   readonly groupWord = this.lookups.groupWord;
 
-  m = { target: 'unit', groupId: null as number | null, userTypes: 0, subject: '', body: '', copyMe: true };
+  readonly typeLabels = userTypeLabels;
+  /** The channels you're in (a Youth Protection Officer: every channel). */
+  readonly channels = signal<{ id: number; name: string; members: number }[]>([]);
+  /** Members chosen by name, and the name being typed to add another. */
+  readonly userIds = signal<number[]>([]);
+  readonly who = signal('');
+  readonly chosen = computed(() => {
+    const byId = new Map(this.lookups.directory().map(p => [p.id, p]));
+    return this.userIds().map(id => byId.get(id)).filter(p => !!p);
+  });
+  /** Names where every word typed starts one of the name's words, leaving out anyone already chosen. */
+  readonly whoMatches = computed(() => {
+    const words = this.who().trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const picked = new Set(this.userIds());
+    return this.lookups.directory()
+      .filter(p => !picked.has(p.id) && words.every(w => p.displayName.toLowerCase().split(/[\s-]+/).some(n => n.startsWith(w))))
+      .slice(0, 10);
+  });
+
+  m = { target: 'unit', groupId: null as number | null, channelId: null as number | null, userTypes: 0, subject: '', body: '', copyMe: true };
   /** Members who can't send (a Youth Protection Officer) start on Sent. */
   tab = signal<'write' | 'sent'>(this.auth.canEmail() ? 'write' : 'sent');
   err = signal(''); msg = signal(''); busy = signal(false);
-  preview = signal<{ recipients: number; members: number; guardians: number; youthLeftOut: number } | null>(null);
+  preview = signal<{ recipients: number; members: number; guardians: number; youthLeftOut: number; audience: string } | null>(null);
   private frame = viewChild<ElementRef<HTMLIFrameElement>>('frame');
   private timer?: ReturnType<typeof setTimeout>;
   /** Numbers each preview request, so a slow, older answer never replaces a newer one. */
@@ -201,14 +262,28 @@ export class EmailPage {
   async ngOnInit() {
     if (!this.allowed()) return;
     try { await this.lookups.load(); } catch { /* the den/patrol choice just stays empty */ }
+    try { this.channels.set(await this.api.get('/api/email/channels')); } catch { /* the channel choice just stays empty */ }
     this.refresh();
   }
+
+  /** The member directory, the first time members are chosen by name. */
+  async loadPeople() {
+    if (this.lookups.directory().length) return;
+    try { await this.lookups.loadDirectory(); } catch (e) { this.err.set(errorText(e)); }
+  }
+
+  pick(id: number) { this.userIds.update(l => l.includes(id) ? l : [...l, id]); this.who.set(''); this.changed(); }
+  unpick(id: number) { this.userIds.update(l => l.filter(x => x !== id)); this.changed(); }
+  clearPeople() { this.userIds.set([]); this.changed(); }
+  /** Enter adds the first name listed. */
+  pickFirst() { const p = this.whoMatches()[0]; if (p) this.pick(p.id); }
 
   ngOnDestroy() { clearTimeout(this.timer); }
 
   ready() {
     return !!this.m.subject.trim() && !!this.m.body.trim()
-      && (this.m.target !== 'group' || this.m.groupId != null) && (this.m.target !== 'types' || this.m.userTypes !== 0);
+      && (this.m.target !== 'group' || this.m.groupId != null) && (this.m.target !== 'types' || this.m.userTypes !== 0)
+      && (this.m.target !== 'channel' || this.m.channelId != null) && (this.m.target !== 'people' || this.userIds().length > 0);
   }
 
   /** Updates the preview (and recipient count) as the form changes: right after a short pause in typing. */
@@ -217,7 +292,13 @@ export class EmailPage {
     this.timer = setTimeout(() => this.refresh(), typing ? 150 : 0);
   }
 
-  private request() { return { ...this.m, groupId: this.m.target === 'group' ? this.m.groupId : null }; }
+  private request() {
+    return {
+      ...this.m, groupId: this.m.target === 'group' ? this.m.groupId : null,
+      channelId: this.m.target === 'channel' ? this.m.channelId : null,
+      userIds: this.m.target === 'people' ? this.userIds() : null,
+    };
+  }
 
   private async refresh() {
     const seq = ++this.seq;

@@ -1,5 +1,5 @@
 import { Component, inject, signal } from '@angular/core';
-import { DatePipe } from '@angular/common';
+import { DatePipe, Location } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
@@ -17,7 +17,8 @@ import { Auth } from '../core/auth';
   @if (msg()) { <div class="ok">{{ msg() }}</div> }
   @if (link()) {
     <div class="card">
-      <p class="small">The invitation email is on its way. You can also share this link directly; it only works for that email address and expires in 14 days:</p>
+      <p class="small">@if (linkFromList()) { The invitation link, to share directly. It only works for that email address: }
+        @else { The invitation email is on its way. You can also share this link directly; it only works for that email address and expires in 14 days: }</p>
       <div class="row" style="align-items:center"><input readonly [value]="link()" (focus)="$any($event.target).select()"><button class="small secondary" style="flex:0 0 auto" (click)="copy()">Copy</button></div>
     </div>
   }
@@ -27,7 +28,9 @@ import { Auth } from '../core/auth';
       <label>Name (optional) <input name="name" [(ngModel)]="m.displayName"></label>
     </div>
     <label>Personal note (optional) <textarea name="msg" [(ngModel)]="m.message" maxlength="500" style="min-height:60px"></textarea></label>
-    <p class="small muted">{{ manager()
+    <p class="small muted">{{ unitAutoApprove()
+      ? 'This unit approves new members as they register, so people you invite can use the site as soon as they sign up.'
+      : manager()
       ? 'Because you are a ' + managerRole() + ', people you invite can use the site as soon as they sign up.'
       : 'After they sign up, a User Manager approves their account before they can see more than public content.' }}</p>
     <button type="submit" [disabled]="busy() || !m.email">Send invitation</button>
@@ -88,11 +91,23 @@ import { Auth } from '../core/auth';
           @if (i.autoApprove) { <div class="small muted" style="text-align:right">approved on sign-up</div> }
         </td>
         <td>@if (i.status !== 'Accepted' && i.canManage) {
-          <span class="actions"><button class="small secondary" (click)="resend(i)" [disabled]="busy()">Resend</button>
+          <span class="actions">
+            @if (i.status === 'Open') {
+              <!-- Copies the link that was emailed (to share by text or chat); only invitations sent since links are kept have one. -->
+              <button type="button" class="small secondary icon-btn" (click)="copyLink(i)" [disabled]="busy() || !i.canCopyLink"
+                [title]="i.canCopyLink ? (copiedId() === i.id ? 'Copied' : 'Copy the invitation link') : 'Sent before links were kept: resend it for a link to copy'"
+                [attr.aria-label]="'Copy the invitation link for ' + i.email">
+                @if (copiedId() === i.id) { <span aria-hidden="true">✓</span> }
+                @else { <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> }
+              </button>
+            }
+            <button class="small secondary" (click)="resend(i)" [disabled]="busy()">Resend</button>
             <button class="small danger" (click)="revoke(i)" [disabled]="busy()">Revoke</button></span> }</td>
       </tr>
     } @empty { <tr><td colspan="6" class="muted">No invitations yet.</td></tr> }
   </table></div>`,
+  styles: `.icon-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 2.1rem; }`,
 })
 export class InvitePage {
   private api = inject(Api);
@@ -100,6 +115,11 @@ export class InvitePage {
   invites = signal<any[]>([]);
   err = signal(''); msg = signal(''); busy = signal(false);
   link = signal('');
+  /** The link box shows a link copied from the list (not one just sent). */
+  linkFromList = signal(false);
+  private location = inject(Location);
+  /** The full address of a link path from the server, with the unit's /slug/ when the site uses one. */
+  private full = (path: string) => location.origin + this.location.prepareExternalUrl(path);
   m = { email: '', displayName: '', message: '' };
   manager = () => this.auth.has(this.auth.roles.UserManager) || this.auth.has(this.auth.roles.SystemManager);
   seesAll = () => this.manager() || this.auth.isYpo();
@@ -108,7 +128,31 @@ export class InvitePage {
   bulkMessage = '';
   managerRole = () => this.auth.has(this.auth.roles.UserManager) ? 'User Manager' : 'System Manager';
 
-  ngOnInit() { this.load(); }
+  /** The unit approves everyone who registers (Admin > Unit > Sign-in). */
+  unitAutoApprove = signal(false);
+  /** The invitation whose link was just copied (its button shows a tick for a moment). */
+  copiedId = signal<number | null>(null);
+
+  async ngOnInit() {
+    this.load();
+    try { this.unitAutoApprove.set((await this.api.get('/api/invitations/settings')).unitAutoApprove); } catch { /* the usual wording stays */ }
+  }
+
+  /** Copies an open invitation's link. If the browser won't allow it, the link is shown above to copy by hand. */
+  async copyLink(i: any) {
+    this.err.set(''); this.msg.set('');
+    try {
+      const url = this.full((await this.api.get(`/api/invitations/${i.id}/link`)).link);
+      try {
+        await navigator.clipboard.writeText(url);
+        this.copiedId.set(i.id); setTimeout(() => { if (this.copiedId() === i.id) this.copiedId.set(null); }, 2000);
+        this.msg.set(`Invitation link for ${i.email} copied. It only works for that email address.`);
+      } catch {
+        this.link.set(url); this.linkFromList.set(true);
+        this.msg.set(`Here's the invitation link for ${i.email}: copy it from the box above.`);
+      }
+    } catch (e) { this.err.set(errorText(e)); }
+  }
   async load() { try { this.invites.set(await this.api.get('/api/invitations')); } catch (e) { this.err.set(errorText(e)); } }
 
   private async run(f: () => Promise<string>) {
@@ -120,7 +164,7 @@ export class InvitePage {
   send() {
     this.run(async () => {
       const r = await this.api.post('/api/invitations', this.m);
-      this.link.set(location.origin + r.link);
+      this.link.set(this.full(r.link)); this.linkFromList.set(false);
       const to = this.m.email;
       this.m = { email: '', displayName: '', message: '' };
       return `Invitation sent to ${to}.`;
@@ -130,7 +174,7 @@ export class InvitePage {
   resend(i: any) {
     this.run(async () => {
       const r = await this.api.post(`/api/invitations/${i.id}/resend`);
-      this.link.set(location.origin + r.link);
+      this.link.set(this.full(r.link)); this.linkFromList.set(false);
       return `A new link was sent to ${i.email}; the old one no longer works.`;
     });
   }

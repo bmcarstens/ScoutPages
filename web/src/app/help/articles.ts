@@ -92,7 +92,8 @@ anything your roles let you manage.
 ## Waiting for approval?
 
 New accounts can sign in straight away, but until a leader approves the account you only see public content and your
-own profile. You get an email when you're approved. People invited by a User Manager are approved as soon as they sign up.`,
+own profile. You get an email when you're approved. People invited by a User Manager are approved as soon as they sign up
+(and in some units everyone is).`,
   },
   {
     slug: 'your-profile', topic: 'Getting started', title: 'Updating your profile',
@@ -138,8 +139,9 @@ note and choose **Send invitation**.
 
 - The link only works for that email address and expires after 14 days. You can **Resend** (a fresh link) or
   **Revoke** it from the list below the form.
-- You can also copy the link and send it yourself.
-- Once they sign up, a User Manager approves the account (unless a User Manager sent the invitation).`,
+- You can also copy the link and send it yourself: choose the copy button next to an open invitation in the list.
+- Once they sign up, a User Manager approves the account (unless a User Manager sent the invitation, or the unit
+  approves new members automatically).`,
   },
   {
     slug: 'switch-units', topic: 'Getting started', title: 'Switching between units',
@@ -295,12 +297,13 @@ until another qualifying leader joins. ${isYouth(r) ? `This keeps everyone safe:
   },
   {
     slug: 'email-members', topic: 'Messages and email', title: 'Emailing members',
-    summary: 'Write once and send to the whole unit, a den or patrol, or certain member types.',
+    summary: 'Write once and send to the whole unit, a den or patrol, member types, a channel or people you choose.',
     roles: [Roles.UserManager, Roles.ContentWriter, Roles.EventManager],
     body: r => `
 User Managers, Content Writers and Event Managers can email members. Choose **[Email members](/email)** under your name.
 
-1. Choose who gets it: the whole unit, one or more ${r.words.groups}, or member types such as Unit Adults.
+1. Choose who gets it: the whole unit, one of the ${r.words.groups}, member types such as Unit Adults, the members of
+   a channel you're in, or **Choose members** and type names to pick people one by one.
 2. Write a subject and your message. Markdown works (**bold**, *italics*, lists, links), and the preview shows the email
    exactly as members will see it, in the unit's colors with the Youth Protection footer.
 3. Choose **Send**.
@@ -526,7 +529,10 @@ or give them to a leader who can destroy them.`,
 You get an email for each new sign-up. Open **[Members](/members)**: the **Waiting for approval** list is at the top.
 Check who they are, correct their member type if needed, and approve them. They're emailed when approved.
 
-People you invite yourself are approved as soon as they sign up.`,
+People you invite yourself are approved as soon as they sign up.
+
+A System Manager can choose to approve everyone who registers automatically (Admin → Unit → Sign-in → **New members**).
+You still get an email for each new member then, so you can check who joined and deactivate anyone who shouldn't be there.`,
   },
   {
     slug: 'roles-and-links', topic: 'User Manager', title: 'Roles, guardians and member types',

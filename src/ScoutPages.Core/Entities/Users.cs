@@ -247,6 +247,11 @@ public class Invitation : BaseEntity
     public string Email { get; set; } = string.Empty;
     public string? DisplayName { get; set; }
     public string TokenHash { get; set; } = string.Empty;
+    /// <summary>
+    /// The link's token, encrypted with the server's Data Protection keys, so the inviter can copy the link again from the
+    /// invitation list. Null for invitations sent before it was kept (resend one for a link to copy).
+    /// </summary>
+    public string? TokenProtected { get; set; }
     public int InvitedByUserId { get; set; }
     public User InvitedBy { get; set; } = null!;
     /// <summary>Sent by a User Manager or System Manager: the new account is approved when they sign up.</summary>

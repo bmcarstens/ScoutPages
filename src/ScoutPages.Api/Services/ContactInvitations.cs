@@ -11,19 +11,19 @@ namespace ScoutPages.Api.Services;
 /// the email says who listed them, and signing up with its link claims that account. Opening the link proves the address
 /// is theirs, so the claimed account's email is confirmed.
 /// </summary>
-public class ContactInvitations(AppDbContext db, Notifier notifier, BrandingStore branding, Audit audit)
+public class ContactInvitations(AppDbContext db, Notifier notifier, BrandingStore branding, Audit audit, InvitationTokens tokens)
 {
     /// <summary>Saves and emails a claim invitation for a contact-only account with an email. Returns the link's path.</summary>
     public async Task<string?> SendAsync(User contact, User invitedBy, bool autoApprove)
     {
         if (string.IsNullOrWhiteSpace(contact.Email)) return null;
-        var token = InvitationsController.NewToken();
         var invite = new Invitation
         {
-            Email = contact.Email.Trim(), DisplayName = contact.DisplayName, TokenHash = InvitationsController.Hash(token),
+            Email = contact.Email.Trim(), DisplayName = contact.DisplayName,
             InvitedByUserId = invitedBy.Id, AutoApprove = autoApprove, ExpiresAt = DateTime.UtcNow.Add(InvitationsController.Lifetime),
             ClaimUserId = contact.Id,
         };
+        var token = tokens.Issue(invite);
         db.Invitations.Add(invite);
         await db.SaveChangesAsync();
         await audit.LogAsync("ContactInvitationSent", "Invitation", invite.Id, $"{invite.Email} contact={contact.Id} autoApprove={autoApprove}");
@@ -42,7 +42,7 @@ public class ContactInvitations(AppDbContext db, Notifier notifier, BrandingStor
         var body = $"{inviterName} added you as an emergency contact for {who} on {site}."
                    + "\n\nTo claim your account there, open the link below and choose a username and how you'll sign in. That also confirms this "
                    + "is your email address, so the unit can reach you."
-                   + (invite.AutoApprove ? "" : " A User Manager approves new accounts before they see members-only pages.")
+                   + (invite.AutoApprove || await Registration.AutoApproveAsync(db) ? "" : " A User Manager approves new accounts before they see members-only pages.")
                    + "\n\nYou don't need an account to stay an emergency contact: if you'd rather not, ignore this email."
                    + $"\n\nThe link works for {invite.Email} and expires on {invite.ExpiresAt:MMMM d, yyyy}.";
         notifier.Send([invite.Email], $"You're an emergency contact on {site}", body, InvitationsController.LinkPath(token),
