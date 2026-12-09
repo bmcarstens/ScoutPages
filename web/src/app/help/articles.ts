@@ -238,6 +238,10 @@ The address is private: if one was shared by mistake, choose **Get a new address
 When an event lets members check themselves in, open the event page (or scan the QR code at the sign-in table) and
 tap **I'm here**. Check-in opens 2 hours before the event starts and closes 6 hours after it ends.
 
+**No phone handy?** Anyone can set up a check-in station on a tablet or laptop at the sign-in table: while check-in
+is open, choose **Check-in station** on the event page. It opens a window (tap **Full screen**, or press F11) where
+people start typing their name, tap it, and are checked in. If someone taps the wrong name, they can undo it there.
+
 Leaders can also take attendance for you, so don't worry if you forget.`,
   },
   {

@@ -1,7 +1,7 @@
 import { Component, inject, input, signal, viewChild } from '@angular/core';
-import { CurrencyPipe, DatePipe } from '@angular/common';
+import { CurrencyPipe, DatePipe, Location, NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { Api, errorText } from '../core/api';
 import { Auth } from '../core/auth';
@@ -20,7 +20,7 @@ import { isScheduled, scheduleLabel } from '../core/schedule';
 import { EventQr } from '../shared/event-qr';
 
 @Component({
-  imports: [RouterLink, DatePipe, CurrencyPipe, FormsModule, MarkdownView, MarkdownEditor, Attachments, PhotoTile, FocusImage, CheckinDialog, CheckoutDialog, QuestionForm, EventQr],
+  imports: [RouterLink, DatePipe, CurrencyPipe, NgTemplateOutlet, FormsModule, MarkdownView, MarkdownEditor, Attachments, PhotoTile, FocusImage, CheckinDialog, CheckoutDialog, QuestionForm, EventQr],
   template: `
   @if (ev(); as e) {
     @if (e.isPublished === false) { <div class="warn">Draft: only Content Writers, Event Managers and the event's editors can see this event. Publish it from Edit.</div> }
@@ -41,13 +41,21 @@ import { EventQr } from '../shared/event-qr';
       <div class="card checkin-card" [class.highlight]="checkin() && !e.myCheckIn">
         @if (e.myCheckIn) {
           <div class="between"><span>✓ You're checked in ({{ e.myCheckIn | date: 'h:mm a' }}).</span>
-            @if (e.selfCheckInOpen) { <button class="small secondary" [disabled]="checkingIn()" (click)="checkIn(false)">Undo</button> }</div>
+            <span class="actions">@if (e.selfCheckInOpen) { <button class="small secondary" [disabled]="checkingIn()" (click)="checkIn(false)">Undo</button> }
+              @if (e.selfCheckInOpen || e.canTakeAttendance) { <ng-container *ngTemplateOutlet="station" /> }</span></div>
         } @else if (e.selfCheckInOpen) {
           <div class="between"><span><strong>At the event?</strong> Let the leaders know you're here.</span>
-            <button [disabled]="checkingIn()" (click)="checkIn(true)">I'm here – check in</button></div>
+            <span class="actions"><button [disabled]="checkingIn()" (click)="checkIn(true)">I'm here – check in</button>
+              <ng-container *ngTemplateOutlet="station" /></span></div>
         } @else {
-          <span class="small muted">Check-in opens 2 hours before the event starts and closes 6 hours after it ends.</span>
+          <div class="between"><span class="small muted">Check-in opens 2 hours before the event starts and closes 6 hours after it ends.</span>
+            @if (e.canTakeAttendance) { <ng-container *ngTemplateOutlet="station" /> }</div>
         }
+        <!-- A check-in station: a shared screen (tablet, laptop) at the sign-in table where people type their name. -->
+        <ng-template #station>
+          <button type="button" class="small secondary" (click)="openStation(e.id)"
+            title="Opens a full-screen window where people type their name to check in, for a tablet or laptop at the sign-in table">Check-in station ⛶</button>
+        </ng-template>
       </div>
     }
     <div class="event-main" [class.with-map]="!!e.location">
@@ -312,6 +320,19 @@ export class EventDetailPage {
   rsvp = rsvpLabels; types = userTypeLabels; cond = conditionLabels; UT = UserType; isLeader = isRegisteredLeader;
   flags = (v: number) => flagLabels(v, userTypeLabels);
   unitNames = (e: any) => e.units.map((u: any) => u.name).join(', ');
+
+  private router = inject(Router);
+  private location = inject(Location);
+  /**
+   * Opens the check-in station in its own window, as large as the screen (browsers only go truly full screen after a
+   * tap in that window, so the station offers a Full screen button). Falls back to this tab if pop-ups are blocked.
+   */
+  openStation(id: number) {
+    const url = this.location.prepareExternalUrl(this.router.serializeUrl(this.router.createUrlTree(['/events', id, 'checkin'])));
+    const w = screen.availWidth, h = screen.availHeight;
+    const win = window.open(url, `checkin-${id}`, `popup,left=0,top=0,width=${w},height=${h}`);
+    if (win) win.focus(); else this.router.navigate(['/events', id, 'checkin']);
+  }
 
   /** Checks you in (or undoes it) while the event's self check-in is open. */
   async checkIn(present: boolean) {

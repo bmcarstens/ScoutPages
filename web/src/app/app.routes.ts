@@ -25,6 +25,8 @@ export const routes: Routes = [
       { path: 'events/:id', loadComponent: () => import('./pages/event-detail').then(m => m.EventDetailPage) },
       { path: 'events/:id/edit', loadComponent: () => import('./pages/event-edit').then(m => m.EventEditPage) },
       { path: 'events/:id/manage', loadComponent: () => import('./pages/event-manage').then(m => m.EventManagePage) },
+      // The check-in station: its own window (see the event page's "Check-in station" button), without the menu.
+      { path: 'events/:id/checkin', loadComponent: () => import('./pages/event-checkin-kiosk').then(m => m.EventCheckinKioskPage) },
       { path: 'events/:id/attendance', loadComponent: () => import('./pages/event-attendance').then(m => m.EventAttendancePage) },
       { path: 'events/:id/roster', loadComponent: () => import('./pages/event-roster').then(m => m.EventRosterPage) },
       { path: 'posts', loadComponent: () => import('./pages/posts').then(m => m.PostsPage) },

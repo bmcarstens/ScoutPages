@@ -117,4 +117,71 @@ public class AttendanceController(AppDbContext db, AccessService access) : ApiCo
         await db.SaveChangesAsync();
         return Ok(new { present = current != null, checkedInAt = current?.CheckedInAt });
     }
+
+    /// <summary>
+    /// Why the check-in station can't be used now (null when it can): any member can run one on a shared device while
+    /// the event's self check-in is open; Event Managers and the Event Master can run one at any time.
+    /// </summary>
+    private async Task<IActionResult?> KioskRefusalAsync(Event? ev)
+    {
+        if (ev == null) return NotFound();
+        if (!ev.AttendanceEnabled || !ev.SelfCheckIn) return Problem400("This event doesn't let members check themselves in.");
+        if (await CanTakeAsync(ev.Id)) return null;
+        if (!AccessService.IsShown(ev, DateTime.UtcNow)) return NotFound();
+        if (!SelfCheckInWindow(ev, DateTime.UtcNow)) return Problem400("Check-in opens 2 hours before the event starts and closes 6 hours after it ends.");
+        return null;
+    }
+
+    /// <summary>
+    /// The check-in station (a shared screen at the sign-in table): every active member's name (as in the member
+    /// directory), whether they said they're coming, and whether they're checked in.
+    /// </summary>
+    [HttpGet("kiosk")]
+    public async Task<IActionResult> Kiosk(int id)
+    {
+        var ev = await LoadAsync(id);
+        if (await KioskRefusalAsync(ev) is { } refused) return refused;
+
+        var going = (await db.EventRsvps.AsNoTracking().Where(r => r.EventId == id && r.IsCurrent && r.Status != RsvpStatus.No)
+            .Select(r => r.UserId).ToListAsync()).ToHashSet();
+        var present = await db.EventAttendances.AsNoTracking().Where(a => a.EventId == id)
+            .ToDictionaryAsync(a => a.UserId, a => new { a.CheckedInAt, a.RecordedByUserId });
+        var users = await db.Users.AsNoTracking().Where(u => !u.IsDeleted && u.IsActive && u.ApprovedAt != null).OrderBy(u => u.DisplayName)
+            .Select(u => new { u.Id, u.DisplayName, u.UserType, unit = u.Unit!.Name }).ToListAsync();
+        var people = users.Select(u =>
+        {
+            var a = present.GetValueOrDefault(u.Id);
+            return new
+            {
+                userId = u.Id, u.DisplayName, u.UserType, u.unit, going = going.Contains(u.Id),
+                checkedInAt = a?.CheckedInAt, canUndo = a != null && a.RecordedByUserId == Me.Id,
+            };
+        });
+        return Ok(new { ev!.Id, ev.Title, ev.StartDateTime, ev.EndDateTime, people });
+    }
+
+    /// <summary>
+    /// Checks someone in at the check-in station (recorded as marked by whoever is running it). Only a check-in made
+    /// on this member's station can be undone here (a tap on the wrong name); leaders fix anything else on Attendance.
+    /// </summary>
+    [HttpPut("kiosk/{userId:int}")]
+    public async Task<IActionResult> KioskSet(int id, int userId, [FromBody] AttendanceRequest req)
+    {
+        var ev = await LoadAsync(id);
+        if (await KioskRefusalAsync(ev) is { } refused) return refused;
+        if (!await db.Users.AnyAsync(u => u.Id == userId && !u.IsDeleted && u.IsActive && u.ApprovedAt != null)) return NotFound();
+
+        var current = await db.EventAttendances.FirstOrDefaultAsync(a => a.EventId == id && a.UserId == userId);
+        if (req.Present && current == null)
+            db.EventAttendances.Add(current = new EventAttendance { EventId = id, UserId = userId, RecordedByUserId = Me.Id, SelfCheckIn = userId == Me.Id });
+        else if (!req.Present && current != null)
+        {
+            if (current.RecordedByUserId != Me.Id && !await CanTakeAsync(id))
+                return Forbidden("That check-in wasn't made here. Ask a leader to change it.");
+            db.EventAttendances.Remove(current);
+            current = null;
+        }
+        await db.SaveChangesAsync();
+        return Ok(new { present = current != null, checkedInAt = current?.CheckedInAt, canUndo = current != null && current.RecordedByUserId == Me.Id });
+    }
 }

@@ -1040,6 +1040,22 @@ s, b = req("POST", "/api/events", {**att_ev, "title": "Leaders only check-in", "
 check("without self check-in, members can't check themselves in", req("PUT", f"/api/events/{noself}/attendance/{ids['D']}", {"present": True}, D)[0] == 403)
 s, b = req("POST", "/api/events", {**att_ev, "title": "No attendance", "attendanceEnabled": False}, A); noatt = b.get("id")
 check("events that don't take attendance refuse it", req("PUT", f"/api/events/{noatt}/attendance/{ids['D']}", {"present": True}, A)[0] == 400)
+# The check-in station: any member runs one on a shared screen while check-in is open; people tap their name.
+s, b = req("GET", f"/api/events/{att_id}/attendance/kiosk", token=G)
+kby = {p["userId"]: p for p in b.get("people", [])} if s == 200 else {}
+check("any member opens the check-in station, with every member's name", s == 200 and {ids[k] for k in "ADSG"} <= set(kby)
+      and kby[ids['S']]["checkedInAt"] and kby[ids['S']]["canUndo"] is False and not kby[ids['D']]["checkedInAt"], b)
+s, b = req("PUT", f"/api/events/{att_id}/attendance/kiosk/{ids['D']}", {"present": True}, G)
+check("the station checks someone in", s == 200 and b["present"] is True and b["canUndo"] is True, b)
+s, b = req("GET", f"/api/events/{att_id}/attendance", token=A)
+check("...recorded as marked by whoever runs the station", s == 200 and {p["userId"]: p for p in b["people"]}[ids['D']]["recordedBy"] == "Guardian G", b)
+check("the station can't undo a check-in it didn't make", req("PUT", f"/api/events/{att_id}/attendance/kiosk/{ids['S']}", {"present": False}, G)[0] == 403)
+check("...but undoes its own (a tap on the wrong name)", req("PUT", f"/api/events/{att_id}/attendance/kiosk/{ids['D']}", {"present": False}, G)[1]["present"] is False)
+check("the station is closed outside the check-in window", req("GET", f"/api/events/{later_att}/attendance/kiosk", token=G)[0] == 400
+      and req("PUT", f"/api/events/{later_att}/attendance/kiosk/{ids['S']}", {"present": True}, G)[0] == 400
+      and req("GET", f"/api/events/{later_att}/attendance/kiosk", token=A)[0] == 200)
+check("there's no station without self check-in", req("GET", f"/api/events/{noself}/attendance/kiosk", token=A)[0] == 400
+      and req("PUT", f"/api/events/{noself}/attendance/kiosk/{ids['S']}", {"present": True}, G)[0] == 400)
 for eid_ in (att_id, later_att, noself, noatt): req("DELETE", f"/api/events/{eid_}", token=A)
 
 # Calendar feeds (iCalendar): a private feed per member (the token is the key) and a public feed per unit
