@@ -147,13 +147,13 @@ public class AttendanceController(AppDbContext db, AccessService access) : ApiCo
         var present = await db.EventAttendances.AsNoTracking().Where(a => a.EventId == id)
             .ToDictionaryAsync(a => a.UserId, a => new { a.CheckedInAt, a.RecordedByUserId });
         var users = await db.Users.AsNoTracking().Where(u => !u.IsDeleted && u.IsActive && u.ApprovedAt != null).OrderBy(u => u.DisplayName)
-            .Select(u => new { u.Id, u.DisplayName, u.UserType, unit = u.Unit!.Name }).ToListAsync();
+            .Select(u => new { u.Id, u.DisplayName, u.UserType, unit = u.Unit!.Name, u.PhotoDocumentId }).ToListAsync();
         var people = users.Select(u =>
         {
             var a = present.GetValueOrDefault(u.Id);
             return new
             {
-                userId = u.Id, u.DisplayName, u.UserType, u.unit, going = going.Contains(u.Id),
+                userId = u.Id, u.DisplayName, u.UserType, u.unit, going = going.Contains(u.Id), u.PhotoDocumentId, hasPhoto = u.PhotoDocumentId != null,
                 checkedInAt = a?.CheckedInAt, canUndo = a != null && a.RecordedByUserId == Me.Id,
             };
         });

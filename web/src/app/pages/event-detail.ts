@@ -18,9 +18,10 @@ import { BrandingService } from '../core/branding';
 import { conditionLabels, flagLabels, isRegisteredLeader, rsvpLabels, rsvpOrder, userTypeLabels, UserType } from '../core/enums';
 import { isScheduled, scheduleLabel } from '../core/schedule';
 import { EventQr } from '../shared/event-qr';
+import { KioskLinkDialog } from '../shared/kiosk-link-dialog';
 
 @Component({
-  imports: [RouterLink, DatePipe, CurrencyPipe, NgTemplateOutlet, FormsModule, MarkdownView, MarkdownEditor, Attachments, PhotoTile, FocusImage, CheckinDialog, CheckoutDialog, QuestionForm, EventQr],
+  imports: [RouterLink, DatePipe, CurrencyPipe, NgTemplateOutlet, FormsModule, MarkdownView, MarkdownEditor, Attachments, PhotoTile, FocusImage, CheckinDialog, CheckoutDialog, QuestionForm, EventQr, KioskLinkDialog],
   template: `
   @if (ev(); as e) {
     @if (e.isPublished === false) { <div class="warn">Draft: only Content Writers, Event Managers and the event's editors can see this event. Publish it from Edit.</div> }
@@ -31,7 +32,8 @@ import { EventQr } from '../shared/event-qr';
         @if (e.permissions.edit) { <a class="btn secondary small" [routerLink]="['/events', e.id, 'edit']">Edit</a> }
         @if (e.permissions.manage) { <a class="btn secondary small" [routerLink]="['/events', e.id, 'manage']">RSVPs & positions</a> }
         @if (e.permissions.roster) { <a class="btn secondary small" [routerLink]="['/events', e.id, 'roster']">Roster</a> }
-        @if (e.canTakeAttendance) { <a class="btn secondary small" [routerLink]="['/events', e.id, 'attendance']">Attendance ({{ e.attendedCount }})</a> }
+        @if (e.canTakeAttendance) { <a class="btn secondary small" [routerLink]="['/events', e.id, 'attendance']">Attendance ({{ e.attendedCount }})</a>
+          <app-kiosk-link [eventId]="e.id" [title]="e.title" /> }
         <app-event-qr [eventId]="e.id" [title]="e.title" [checkIn]="e.selfCheckIn" />
       </div>
     </div>

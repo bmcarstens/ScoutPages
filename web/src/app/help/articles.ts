@@ -242,7 +242,13 @@ tap **I'm here**. Check-in opens 2 hours before the event starts and closes 6 ho
 
 **No phone handy?** Anyone can set up a check-in station on a tablet or laptop at the sign-in table: while check-in
 is open, choose **Check-in station** on the event page. It opens a window (tap **Full screen**, or press F11) where
-people start typing their name, tap it, and are checked in. If someone taps the wrong name, they can undo it there.
+people start typing their name and tap it: it checks them in after 10 seconds (or straight away with **Yes**), and
+**Back** stops it if they picked the wrong name. A check-in made there can also be undone there.
+
+**For a locked-down computer** (one nobody should sign in on), Event Managers and the Event Master can choose
+**Check-in link** on the event page. It opens the same check-in station without signing in, and can only check people
+in and out of that event. Copy the link, or email it to whoever sets up the computer. It stops working when check-in
+closes, or straight away with **Turn off** (**New link** replaces it), so only give it to the people at the sign-in table.
 
 Leaders can also take attendance for you, so don't worry if you forget.`,
   },

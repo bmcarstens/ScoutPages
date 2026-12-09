@@ -57,6 +57,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ScoutPages.Cor
     public DbSet<EventRsvpDocument> EventRsvpDocuments => Set<EventRsvpDocument>();
     public DbSet<EventAssignment> EventAssignments => Set<EventAssignment>();
     public DbSet<EventAttendance> EventAttendances => Set<EventAttendance>();
+    public DbSet<EventKioskLink> EventKioskLinks => Set<EventKioskLink>();
     public DbSet<EventPositionType> EventPositionTypes => Set<EventPositionType>();
     public DbSet<ItemList> ItemLists => Set<ItemList>();
     public DbSet<ItemListItem> ItemListItems => Set<ItemListItem>();
@@ -202,6 +203,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ScoutPages.Cor
         b.Entity<Post>().HasIndex(p => new { p.OrganizationId, p.PageSlug });
         b.Entity<EventAssignment>().HasIndex(a => new { a.EventId, a.PositionTypeId });
         b.Entity<EventAttendance>().HasIndex(a => new { a.EventId, a.UserId });
+        b.Entity<EventKioskLink>(e =>
+        {
+            e.HasOne(k => k.CreatedBy).WithMany().HasForeignKey(k => k.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+            e.Property(k => k.TokenHash).HasMaxLength(64);
+            e.Property(k => k.TokenProtected).HasMaxLength(500);
+            e.HasIndex(k => k.TokenHash);
+        });
         b.Entity<EventPositionType>().Property(p => p.Title).HasMaxLength(100);
         b.Entity<ItemList>(e =>
         {

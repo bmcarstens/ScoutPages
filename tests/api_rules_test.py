@@ -1073,6 +1073,37 @@ check("the station is closed outside the check-in window", req("GET", f"/api/eve
       and req("GET", f"/api/events/{later_att}/attendance/kiosk", token=A)[0] == 200)
 check("there's no station without self check-in", req("GET", f"/api/events/{noself}/attendance/kiosk", token=A)[0] == 400
       and req("PUT", f"/api/events/{noself}/attendance/kiosk/{ids['S']}", {"present": True}, G)[0] == 400)
+# Check-in links: the station without signing in, for a locked-down computer (Event Managers and the Event Master make them)
+check("members can't make a check-in link", req("POST", f"/api/events/{att_id}/kiosk-link", {}, D)[0] == 403
+      and req("GET", f"/api/events/{att_id}/kiosk-link", token=D)[0] == 403)
+check("an event has no check-in link to start with", (lambda r: r[0] in (200, 204) and r[1] is None)(req("GET", f"/api/events/{att_id}/kiosk-link", token=A)))
+s, kl = req("POST", f"/api/events/{att_id}/kiosk-link", {}, A)
+ktok = kl.get("link", "").rsplit("/", 1)[-1] if s == 200 else ""
+check("an Event Manager makes a check-in link", s == 200 and kl["link"].startswith("/checkin/") and kl["expiresAt"], kl)
+check("...and gets the same link back", req("GET", f"/api/events/{att_id}/kiosk-link", token=A)[1]["link"] == kl["link"]
+      and req("POST", f"/api/events/{att_id}/kiosk-link", {}, A)[1]["link"] == kl["link"])
+s, st = req("GET", f"/api/kiosk/{ktok}")
+kp = {p["userId"]: p for p in st.get("people", [])} if s == 200 else {}
+check("the link opens the station without signing in", s == 200 and st["title"] == "Troop meeting" and {ids[k] for k in "ADSG"} <= set(kp)
+      and all("email" not in p for p in st["people"]), st)
+s, b = req("PUT", f"/api/kiosk/{ktok}/attendance/{ids['G']}", {"present": True})
+check("the link checks someone in", s == 200 and b["present"] is True, b)
+check("...recorded as marked by whoever made the link", {p["userId"]: p for p in req("GET", f"/api/events/{att_id}/attendance", token=A)[1]["people"]}[ids['G']]["recordedBy"] == "Leader A")
+check("the link checks someone out", req("PUT", f"/api/kiosk/{ktok}/attendance/{ids['G']}", {"present": False})[1]["present"] is False)
+check("a member without a photo has none to show", req("GET", f"/api/kiosk/{ktok}/photos/{ids['G']}")[0] == 404)
+check("a wrong link opens nothing", req("GET", "/api/kiosk/not-a-real-token")[0] == 404
+      and req("PUT", f"/api/kiosk/not-a-real-token/attendance/{ids['G']}", {"present": True})[0] == 404)
+check("the link can't be used on other endpoints", req("GET", f"/api/events/{att_id}/attendance", headers={"Authorization": "Bearer " + ktok})[0] == 401)
+check("members can't email the link", req("POST", f"/api/events/{att_id}/kiosk-link/send", {"emails": ["setup@x.org"]}, D)[0] == 403)
+check("sending needs a valid address", req("POST", f"/api/events/{att_id}/kiosk-link/send", {"emails": ["not an email"]}, A)[0] == 400
+      and req("POST", f"/api/events/{att_id}/kiosk-link/send", {"emails": []}, A)[0] == 400)
+check("an Event Manager emails the link", (lambda r: r[0] == 200 and r[1]["sent"] == 2)(req("POST", f"/api/events/{att_id}/kiosk-link/send", {"emails": ["setup@x.org"], "userIds": [ids['D']]}, A)))
+s, kl2 = req("POST", f"/api/events/{att_id}/kiosk-link", {"renew": True}, A)
+check("a new link replaces the old one", s == 200 and kl2["link"] != kl["link"] and req("GET", f"/api/kiosk/{ktok}")[0] == 404
+      and req("GET", f"/api/kiosk/{kl2['link'].rsplit('/', 1)[-1]}")[0] == 200, kl2)
+check("turning the link off stops it", req("DELETE", f"/api/events/{att_id}/kiosk-link", token=A)[0] == 204
+      and req("GET", f"/api/kiosk/{kl2['link'].rsplit('/', 1)[-1]}")[0] == 404 and req("GET", f"/api/events/{att_id}/kiosk-link", token=A)[1] is None)
+check("no check-in link for an event without attendance", req("POST", f"/api/events/{noatt}/kiosk-link", {}, A)[0] == 400)
 for eid_ in (att_id, later_att, noself, noatt): req("DELETE", f"/api/events/{eid_}", token=A)
 
 # Calendar feeds (iCalendar): a private feed per member (the token is the key) and a public feed per unit

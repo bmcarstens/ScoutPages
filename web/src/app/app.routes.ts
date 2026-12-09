@@ -17,6 +17,8 @@ export const routes: Routes = [
   { path: 'register', loadComponent: () => import('./pages/register').then(m => m.RegisterPage) },
   { path: 'confirm-email', loadComponent: () => import('./pages/confirm-email').then(m => m.ConfirmEmailPage) },
   { path: 'pages/:slug', loadComponent: () => import('./pages/page-view').then(m => m.PageViewPage) },
+  // An event's check-in link: the check-in station without signing in (a locked-down computer at the sign-in table).
+  { path: 'checkin/:token', loadComponent: () => import('./pages/event-checkin-kiosk').then(m => m.EventCheckinKioskPage) },
   { path: 'auth/callback', loadComponent: () => import('./pages/login').then(m => m.AuthCallbackPage) },
   {
     path: '', canActivate: [authGuard], children: [

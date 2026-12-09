@@ -121,6 +121,24 @@ public class EventAttendance : BaseEntity
     public bool SelfCheckIn { get; set; }
 }
 
+/// <summary>
+/// A check-in link for an event: opens the check-in station without signing in (for a locked-down computer at the sign-in
+/// table), and can only check people in and out of that event. Made by an Event Manager or the Event Master; it stops
+/// working when it expires (when the event's check-in closes) or is turned off (deleted).
+/// </summary>
+public class EventKioskLink : BaseEntity
+{
+    public int EventId { get; set; }
+    public Event Event { get; set; } = null!;
+    /// <summary>SHA-256 of the link's token (the link is found by it).</summary>
+    public string TokenHash { get; set; } = string.Empty;
+    /// <summary>The token, encrypted with the server's Data Protection keys, to show the link again.</summary>
+    public string TokenProtected { get; set; } = string.Empty;
+    public int CreatedByUserId { get; set; }
+    public User CreatedBy { get; set; } = null!;
+    public DateTime ExpiresAt { get; set; }
+}
+
 public class EventRsvp : BaseEntity
 {
     public int EventId { get; set; }

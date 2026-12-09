@@ -63,6 +63,12 @@ export class Api {
     setTimeout(() => URL.revokeObjectURL(href), 10000);
   }
 
+  /** Object URL for an image the API serves (sent with the sign-in, if any). */
+  async blobUrl(url: string) {
+    const blob = await firstValueFrom(this.http.get(url, { responseType: 'blob' }));
+    return URL.createObjectURL(blob);
+  }
+
   /** Object URL for an image document (profile photos, message photos). */
   async imageUrl(docId: number) {
     const blob = await firstValueFrom(this.http.get(`/api/documents/${docId}?inline=true`, { responseType: 'blob' }));

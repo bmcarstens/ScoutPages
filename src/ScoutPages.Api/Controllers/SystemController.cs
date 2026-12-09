@@ -981,6 +981,7 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
             await db.EventUnits.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
             await db.EventAssignments.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
             await db.EventAttendances.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
+            await db.EventKioskLinks.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
             await db.EventDocuments.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
             await db.EventEquipment.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
             await db.EventEditors.IgnoreQueryFilters(QueryFilters.AllButTenant).ExecuteDeleteAsync();
