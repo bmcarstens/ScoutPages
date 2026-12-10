@@ -721,6 +721,14 @@ check("CSV adds items with descriptions, costs and icons (columns in any order)"
       and L["items"][3]["description"] == "Big, roomy" and L["items"][3]["cost"] == 4 and L["items"][4]["cost"] is None and L["items"][3]["iconUrl"], (b, L))
 check("list item icons are served and kept unencrypted in icons/listitems",
       req("GET", L["items"][3]["iconUrl"], raw=True)[1] == png_icon and any("listitems" in f and open(f, "rb").read() == png_icon for f in site_files()))
+flid = req("POST", "/api/lists", {"name": "Icon files", "items": []}, A)[1]["id"]
+s, b = req("POST", f"/api/lists/{flid}/csv", token=A, files={"file": ("f.csv", b"name,icon\nNo such,merit-badge_nothing.png\n", "text/csv")})
+check("an icon file name that isn't in the icons folder is a problem, nothing saved", s == 400 and "merit-badge_nothing.png" in b["errors"][0]
+      and len(req("GET", f"/api/lists/{flid}", token=A)[1]["items"]) == 0, b)
+s, b = req("POST", f"/api/lists/{flid}/csv", token=A, files={"file": ("f.csv", b"name,icon\nCamping patch,merit-badge_camping.png\n", "text/csv")})
+FL = req("GET", f"/api/lists/{flid}", token=A)[1]
+check("CSV icons can name an image in the unit types' icons folder", s == 200 and b["icons"] == 1 and FL["items"][0]["iconUrl"]
+      and req("GET", FL["items"][0]["iconUrl"], raw=True)[0] == 200, (b, FL))
 qev = {**ev, "title": "Shirt order", "costs": [], "questions": [
     {"text": "Shirt size", "type": 2, "isRequired": True, "yesCost": 0, "choiceCount": 0, "options": [{"text": "ignored", "additionalCost": 0}], "listId": lid}]}
 s, b = req("POST", "/api/events", qev, A); qeid = b["id"]

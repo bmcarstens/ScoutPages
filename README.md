@@ -103,9 +103,14 @@ unit's defaults (colors, logo, member ID label, user-menu link, whether youth ge
 - `config/unit-types/active/`: the types the site uses. On a new install (nothing there yet) every template is copied
   here. To add a type, copy a template here and give it a new `id` (100 and up) and `key`. To change a type, edit its
   file. To stop offering one for new units, set `"enabled": false` (units already of that type keep working; deleting
-  the file does the same for the built-in types). Images for a type (its `logo`, or rank, position and award emblems
-  named `{iconPrefix}_{title}` or by an item's `icon`) go in `config/unit-types/active/icons/`, else the bundled ones in
-  `SeedData` are used.
+  the file does the same for the built-in types).
+- `config/unit-types/active/icons/`: the images named by file name: a rank's, position's or award's `icon`
+  (`"troop_eagle.jpg"`), a type's `logo` (`"district.svg"`) and the `icon` column of list CSVs (the default merit badge
+  list's `"merit-badge_camping.png"`). Every emblem that comes with ScoutPages is copied here
+  at start-up, each one once (listed in `config/unit-types/icons-installed.txt`): replace a file to change an emblem,
+  delete it to have none, and add your own images for your own types. In source control they're all in
+  `src/ScoutPages.Api/SeedData/unit-types/icons/`. (Type files from earlier versions without `icon`s still work: their
+  emblems are found as `{iconPrefix}_{title}`.)
 - Changes take effect when the site restarts. A file that can't be read, or that reuses another type's id or key, is
   skipped with a warning in the log. The **custom** type is always offered (the built-in one if its file is missing or
   turned off); ids 1-5 belong to the built-in types.
@@ -442,7 +447,8 @@ Event and post questions can take their options from a list ("Options: From the 
 New list… opening the same dialog); changing a list updates the questions that use it on posts and on events that
 haven't ended, and answers already given stay attached. Items are typed in or loaded from a CSV whose first row names
 the columns `name`, `description`, `cost` and `icon` (only `name` is required). The icon can be the image as base64,
-a `data:` URL, or a web address the server downloads; downloads only go to public internet addresses (never the
+a `data:` URL, the file name of an image in `config/unit-types/active/icons/` (`merit-badge_camping.png`), or a web
+address the server downloads; downloads only go to public internet addresses (never the
 server's own network, checked when connecting), up to 256 KB and 15 seconds each, and must be images. A CSV with any
 problem saves nothing and lists every problem by row. Two lists are added on first start: T-shirt sizes and all 141
 merit badges with their emblems (from scouting.org, Eagle-required ones marked). A list deleted later isn't re-added,

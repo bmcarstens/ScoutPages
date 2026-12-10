@@ -105,8 +105,9 @@ public class ListsController(AppDbContext db, Audit audit, ListImport import, Ic
 
     /// <summary>
     /// Loads items from a CSV file. The first row names the columns, in any order: name (required), description,
-    /// cost, and icon (the image file as base64, a data: URL, or an http(s) address the server downloads it from; PNG,
-    /// JPEG, GIF, WebP or SVG up to 256 KB; only public internet addresses). With
+    /// cost, and icon (the image file as base64, a data: URL, an http(s) address the server downloads it from, or the
+    /// file name of an image in the unit types' icons folder; PNG, JPEG, GIF, WebP or SVG up to 256 KB; only public
+    /// internet addresses). With
     /// replace=true the list's current items are removed first; otherwise the rows are added at the end. Nothing is
     /// saved if any row has a problem: every problem is returned.
     /// </summary>
@@ -119,6 +120,7 @@ public class ListsController(AppDbContext db, Audit audit, ListImport import, Ic
         using (var reader = new StreamReader(file.OpenReadStream(), Encoding.UTF8, detectEncodingFromByteOrderMarks: true)) text = await reader.ReadToEndAsync();
         var (rows, errors) = ListImport.Parse(text);
         if (errors.Count == 0) (rows, errors) = await ListImport.FetchIconsAsync(rows, fetcher, HttpContext.RequestAborted);
+        if (errors.Count == 0) (rows, errors) = await import.ReadIconFilesAsync(rows);
         if (errors.Count > 0)
             return BadRequest(new { error = errors[0].StartsWith("Row ") ? $"Nothing was saved: {errors.Count} problem(s) in the CSV." : errors[0], errors });
         var added = await import.AddAsync(id, rows, replace);

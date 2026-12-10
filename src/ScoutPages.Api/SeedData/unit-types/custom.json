@@ -1,5 +1,5 @@
 {
-  "_about": "A unit type. Copy a file from templates/ to active/ (or edit one in active/) and restart the site. id: a number used for no other type (100 and up for your own); key: lower-case letters, digits and dashes. Set enabled to false to stop offering a type for new units (units already of that type keep working). The custom type is always offered: if this file is missing or turned off, the built-in one is used.",
+  "_about": "A unit type. Copy a file from templates/ to active/ (or edit one in active/) and restart the site. id: a number used for no other type (100 and up for your own); key: lower-case letters, digits and dashes. Set enabled to false to stop offering a type for new units (units already of that type keep working). icon and logo: a file name (\"troop_eagle.jpg\") in active/icons/, where the emblems that come with ScoutPages are put on first start; put your own images there too. The custom type is always offered: if this file is missing or turned off, the built-in one is used.",
   "id": 4,
   "key": "custom",
   "name": "Custom",
@@ -22,7 +22,6 @@
   "features": {
     "scoutbookSync": false
   },
-  "iconPrefix": "custom",
   "sample": {
     "groups": [
       "Red Group",

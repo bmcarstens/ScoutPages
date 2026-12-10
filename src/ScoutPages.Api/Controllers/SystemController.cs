@@ -612,16 +612,16 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
 
         async Task<Award?> AwardNamed(string title)
         {
+            var known = UnitTypes.All.SelectMany(t => t.Awards?.Items ?? []).FirstOrDefault(a => a.Title == title);
             var award = await db.Awards.IgnoreQueryFilters(QueryFilters.AllButTenant).Where(a => a.Title == title).OrderBy(a => a.IsDeleted).FirstOrDefaultAsync();
             if (award == null)
             {
-                var known = UnitTypes.All.SelectMany(t => t.Awards?.Items ?? []).FirstOrDefault(a => a.Title == title);
                 if (known == null) return null;
                 db.Awards.Add(award = new Award { Title = title, Description = known.Description });
             }
             else if (award.IsDeleted) { award.IsDeleted = false; award.DeletedAt = null; }
             await db.SaveChangesAsync();
-            await assets.SetSeedIconAsync(db, "awards", award.Id, award, SiteAssets.SeedName(title));
+            await assets.SetSeedIconAsync(db, "awards", award.Id, award, UnitCatalog.AwardIconName(known ?? new AwardDef { Title = title }));
             return award;
         }
         async Task GiveAward(User u, string title, int monthsAgo)

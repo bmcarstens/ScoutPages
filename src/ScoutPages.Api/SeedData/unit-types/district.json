@@ -1,5 +1,5 @@
 {
-  "_about": "A unit type. Copy a file from templates/ to active/ (or edit one in active/) and restart the site. id: a number used for no other type (100 and up for your own); key: lower-case letters, digits and dashes. Set enabled to false to stop offering a type for new units (units already of that type keep working).",
+  "_about": "A unit type. Copy a file from templates/ to active/ (or edit one in active/) and restart the site. id: a number used for no other type (100 and up for your own); key: lower-case letters, digits and dashes. Set enabled to false to stop offering a type for new units (units already of that type keep working). icon and logo: a file name (\"troop_eagle.jpg\") in active/icons/, where the emblems that come with ScoutPages are put on first start; put your own images there too.",
   "id": 5,
   "key": "district",
   "name": "District",
@@ -37,103 +37,125 @@
   "features": {
     "scoutbookSync": false
   },
-  "iconPrefix": "district",
-  "logo": "district",
+  "logo": "district.svg",
   "positions": {
     "key": "district",
     "name": "District committee",
     "items": [
       {
         "title": "District Chair",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_district-chair.svg"
       },
       {
         "title": "District Vice Chair",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_district-vice-chair.svg"
       },
       {
         "title": "District Commissioner",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_district-commissioner.svg"
       },
       {
         "title": "Assistant District Commissioner",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_assistant-district-commissioner.svg"
       },
       {
         "title": "Roundtable Commissioner",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_roundtable-commissioner.svg"
       },
       {
         "title": "Assistant Roundtable Commissioner",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_assistant-roundtable-commissioner.svg"
       },
       {
         "title": "Unit Commissioner",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_unit-commissioner.svg"
       },
       {
         "title": "District Executive",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_district-executive.svg"
       },
       {
         "title": "District Director",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_district-director.svg"
       },
       {
         "title": "District Membership Chair",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_district-membership-chair.svg"
       },
       {
         "title": "District Finance Chair",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_district-finance-chair.svg"
       },
       {
         "title": "District Program Chair",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_district-program-chair.svg"
       },
       {
         "title": "District Advancement Chair",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_district-advancement-chair.svg"
       },
       {
         "title": "District Camping Chair",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_district-camping-chair.svg"
       },
       {
         "title": "District Activities Chair",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_district-activities-chair.svg"
       },
       {
         "title": "District Training Chair",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_district-training-chair.svg"
       },
       {
         "title": "District Nominating Chair",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_district-nominating-chair.svg"
       },
       {
         "title": "District Training Committee Member",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_district-training-committee-member.svg"
       },
       {
         "title": "District Committee Member",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_district-committee-member.svg"
       },
       {
         "title": "District Member-at-Large",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_district-member-at-large.svg"
       },
       {
         "title": "Order of the Arrow Chapter Adviser",
-        "for": "adult"
+        "for": "adult",
+        "icon": "district_order-of-the-arrow-chapter-adviser.svg"
       },
       {
         "title": "Order of the Arrow Chapter Chief",
-        "for": "youth"
+        "for": "youth",
+        "icon": "district_order-of-the-arrow-chapter-chief.svg"
       },
       {
         "title": "District Youth Representative",
-        "for": "youth"
+        "for": "youth",
+        "icon": "district_district-youth-representative.svg"
       }
     ]
   },
@@ -142,83 +164,103 @@
     "items": [
       {
         "title": "District Award of Merit",
-        "description": "Noteworthy service at the district level."
+        "description": "Noteworthy service at the district level.",
+        "icon": "district-award-of-merit.jpg"
       },
       {
         "title": "Silver Beaver",
-        "description": "Distinguished service to youth within a council."
+        "description": "Distinguished service to youth within a council.",
+        "icon": "silver-beaver.jpg"
       },
       {
         "title": "Silver Antelope",
-        "description": "Distinguished service to youth within a region."
+        "description": "Distinguished service to youth within a region.",
+        "icon": "silver-antelope.webp"
       },
       {
         "title": "Silver Buffalo",
-        "description": "Scouting America's highest national recognition for distinguished service to youth."
+        "description": "Scouting America's highest national recognition for distinguished service to youth.",
+        "icon": "silver-buffalo.webp"
       },
       {
         "title": "Scouter's Key",
-        "description": "Training, tenure and performance as a unit leader or commissioner."
+        "description": "Training, tenure and performance as a unit leader or commissioner.",
+        "icon": "scouters-key.jpg"
       },
       {
         "title": "Scouter Training Award",
-        "description": "Training, tenure and performance as an adult leader."
+        "description": "Training, tenure and performance as an adult leader.",
+        "icon": "scouter-training-award.jpg"
       },
       {
         "title": "Distinguished Commissioner Award",
-        "description": "Quality commissioner service over several years."
+        "description": "Quality commissioner service over several years.",
+        "icon": "distinguished-commissioner-award.jpg"
       },
       {
         "title": "Commissioner Award of Excellence",
-        "description": "Excellence in unit service as a commissioner."
+        "description": "Excellence in unit service as a commissioner.",
+        "icon": "commissioner-award-of-excellence.png"
       },
       {
         "title": "Doctorate of Commissioner Science",
-        "description": "Completed the Doctorate of Commissioner Science program."
+        "description": "Completed the Doctorate of Commissioner Science program.",
+        "icon": "doctorate-of-commissioner-science.png"
       },
       {
         "title": "William D. Boyce New Unit Organizer Award",
-        "description": "Organized a new Scouting unit."
+        "description": "Organized a new Scouting unit.",
+        "icon": "william-d-boyce-new-unit-organizer-award.png"
       },
       {
         "title": "James E. West Fellowship Award",
-        "description": "Recognized with a gift to the Scouting endowment."
+        "description": "Recognized with a gift to the Scouting endowment.",
+        "icon": "james-e-west-fellowship-award.png"
       },
       {
         "title": "Scouting Service Award",
-        "description": "Outstanding service to Scouting."
+        "description": "Outstanding service to Scouting.",
+        "icon": "scouting-service-award.png"
       },
       {
         "title": "Community Organization Award",
-        "description": "Service to Scouting through a community or chartered organization."
+        "description": "Service to Scouting through a community or chartered organization.",
+        "icon": "community-organization-award.png"
       },
       {
         "title": "Alumni Award",
-        "description": "Service to Scouting by a former Scout or Scouter."
+        "description": "Service to Scouting by a former Scout or Scouter.",
+        "icon": "alumni-award.png"
       },
       {
         "title": "International Scouter Award",
-        "description": "Service to international Scouting."
+        "description": "Service to international Scouting.",
+        "icon": "international-scouter-award.png"
       },
       {
         "title": "Order of the Arrow Distinguished Service Award",
-        "description": "Outstanding service to the Order of the Arrow at the regional or national level."
+        "description": "Outstanding service to the Order of the Arrow at the regional or national level.",
+        "icon": "order-of-the-arrow-distinguished-service-award.png"
       },
       {
         "title": "Military Service Award",
-        "description": "For Scouters who served in the U.S. armed forces (the military veteran knot)."
+        "description": "For Scouters who served in the U.S. armed forces (the military veteran knot).",
+        "icon": "military-service-award.jpg"
       },
       {
         "title": "Eagle Scout",
-        "description": "Highest rank in Scouts BSA."
+        "description": "Highest rank in Scouts BSA.",
+        "icon": "eagle-scout.jpg"
       },
       {
         "title": "Order of the Arrow",
-        "description": "Scouting's national honor society."
+        "description": "Scouting's national honor society.",
+        "icon": "order-of-the-arrow.jpg"
       },
       {
         "title": "NYLT",
-        "description": "National Youth Leadership Training."
+        "description": "National Youth Leadership Training.",
+        "icon": "nylt.jpg"
       }
     ]
   },

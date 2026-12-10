@@ -10,7 +10,7 @@ public record CatalogResult(int Added, int Restored, int Icons, string SetName);
 
 /// <summary>
 /// The official ranks, positions, awards and health forms of each unit type (see UnitTypes: they're in the type's JSON
-/// file), with emblems bundled in SeedData (from scoutshop.org) or put beside the type files. Used by the Admin page's
+/// file), with the emblems the file names from the icons folder beside the type files. Used by the Admin page's
 /// buttons and when a unit is created. Items with the same name are reused (restored if removed) and keep an icon
 /// that was already uploaded.
 /// </summary>
@@ -20,8 +20,12 @@ public class UnitCatalog(AppDbContext db, SiteAssets assets)
     public const string AhmrUrl = "https://filestore.scouting.org/filestore/HealthSafety/pdf/680-001_AB.pdf";
 
     /// <summary>The emblem file name for an item of a type: its own "icon", else "{prefix}_{title}".</summary>
-    private static string IconName(UnitTypeDef type, string title, string? icon = null) =>
+    private static string IconName(UnitTypeDef type, string title, string? icon) =>
         string.IsNullOrWhiteSpace(icon) ? $"{type.Prefix}_{SiteAssets.SeedName(title)}" : icon.Trim();
+
+    /// <summary>An award's emblem file name: its own "icon", else its title's ("eagle-scout").</summary>
+    public static string AwardIconName(AwardDef award) =>
+        string.IsNullOrWhiteSpace(award.Icon) ? SiteAssets.SeedName(award.Title.Trim()) : award.Icon.Trim();
 
     /// <summary>The type's official ranks, after any that come first (No Rank and the like).</summary>
     public async Task<CatalogResult> AddRanksAsync(UnitTypeDef type)
@@ -30,16 +34,17 @@ public class UnitCatalog(AppDbContext db, SiteAssets assets)
         var org = type.Type;
         var existing = await db.Ranks.IgnoreQueryFilters(QueryFilters.AllButTenant).Where(r => r.OrgType == org).ToListAsync();
         int added = 0, restored = 0, icons = 0;
-        for (var i = 0; i < rs.Titles.Count; i++)
+        var items = rs.All.ToList();
+        for (var i = 0; i < items.Count; i++)
         {
-            var title = rs.Titles[i].Trim();
+            var title = items[i].Title.Trim();
             if (title.Length == 0) continue;
             var rank = existing.Where(r => string.Equals(r.Title, title, StringComparison.OrdinalIgnoreCase)).OrderBy(r => r.IsDeleted).FirstOrDefault();
             if (rank == null) { rank = new Rank { Title = title, OrgType = org }; db.Ranks.Add(rank); existing.Add(rank); added++; }
             else if (rank.IsDeleted) { rank.IsDeleted = false; rank.DeletedAt = null; restored++; }
             rank.Ordinal = 100 + i;
             await db.SaveChangesAsync();
-            if (await assets.SetSeedIconAsync(db, "ranks", rank.Id, rank, IconName(type, title))) icons++;
+            if (await assets.SetSeedIconAsync(db, "ranks", rank.Id, rank, IconName(type, title, items[i].Icon))) icons++;
         }
         return new CatalogResult(added, restored, icons, rs.Name);
     }
@@ -94,7 +99,7 @@ public class UnitCatalog(AppDbContext db, SiteAssets assets)
             else if (award.IsDeleted) { award.IsDeleted = false; award.DeletedAt = null; restored++; }
             award.Description ??= description;
             await db.SaveChangesAsync();
-            if (await assets.SetSeedIconAsync(db, "awards", award.Id, award, string.IsNullOrWhiteSpace(item.Icon) ? SiteAssets.SeedName(title) : item.Icon.Trim())) icons++;
+            if (await assets.SetSeedIconAsync(db, "awards", award.Id, award, AwardIconName(item))) icons++;
         }
         return new CatalogResult(added, restored, icons, def?.Name ?? "Awards");
     }

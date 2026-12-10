@@ -12,13 +12,17 @@ public class ListImport(AppDbContext db, SiteAssets assets)
     public const int MaxItems = 2000;
     public const int MaxIconBytes = 256 * 1024;
 
-    /// <summary>One CSV row. IconUrl is set when the icon column held a web address (downloaded by FetchIconsAsync).</summary>
-    public record Row(int Line, string Name, string? Description, decimal? Cost, byte[]? Icon, string? IconType, Uri? IconUrl = null);
+    /// <summary>
+    /// One CSV row. IconUrl is set when the icon column held a web address (downloaded by FetchIconsAsync), IconFile
+    /// when it held the file name of an image in the icons folder (read by ReadIconFilesAsync).
+    /// </summary>
+    public record Row(int Line, string Name, string? Description, decimal? Cost, byte[]? Icon, string? IconType, Uri? IconUrl = null, string? IconFile = null);
 
     /// <summary>
     /// Reads a CSV whose first row names the columns, in any order: name (required), description, cost, and icon (the
-    /// image file as base64, a data: URL, or an http(s) address to download it from; PNG, JPEG, GIF, WebP or SVG up to
-    /// 256 KB). Returns every problem found. Icons given by address are downloaded by FetchIconsAsync.
+    /// image file as base64, a data: URL, an http(s) address to download it from, or the file name of an image in the
+    /// unit types' icons folder, "merit-badge_camping.png"; PNG, JPEG, GIF, WebP or SVG up to 256 KB). Returns every
+    /// problem found. Icons given by address are downloaded by FetchIconsAsync, and by file name read by ReadIconFilesAsync.
     /// </summary>
     public static (List<Row> Rows, List<string> Errors) Parse(string text)
     {
@@ -50,12 +54,15 @@ public class ListImport(AppDbContext db, SiteAssets assets)
                 if (!decimal.TryParse(cs, NumberStyles.Number, CultureInfo.InvariantCulture, out var v) || v < 0) errors.Add($"{line}: \"{Cell(cost)}\" isn't a cost.");
                 else price = Math.Round(v, 2);
             }
-            byte[]? bytes = null; string? type = null; Uri? url = null;
+            byte[]? bytes = null; string? type = null; Uri? url = null; string? iconFile = null;
             var ic = Cell(icon);
             if (ic.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || ic.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             {
                 if (!Uri.TryCreate(ic, UriKind.Absolute, out url)) errors.Add($"{line}: \"{ic}\" isn't a valid web address.");
             }
+            // A file name (base64 never has a dot in it).
+            else if (UnitTypes.ImageExtensions.Contains(Path.GetExtension(ic)) && ic.Length <= 100 && !ic.Contains('/') && !ic.Contains('\\'))
+                iconFile = ic;
             else if (ic.Length > 0)
             {
                 var comma = ic.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? ic.IndexOf(',') : -1;
@@ -68,9 +75,32 @@ public class ListImport(AppDbContext db, SiteAssets assets)
                     else if (bytes.Length > MaxIconBytes) errors.Add($"{line}: the icon is larger than 256 KB.");
                 }
             }
-            parsed.Add(new Row(r + 1, n, d.Length == 0 ? null : d, price, bytes, type, url));
+            parsed.Add(new Row(r + 1, n, d.Length == 0 ? null : d, price, bytes, type, url, iconFile));
         }
         return (parsed, errors);
+    }
+
+    /// <summary>
+    /// Reads the icons given by file name from the unit types' icons folder ("config/unit-types/active/icons/"; see
+    /// UnitTypes). Returns the rows with their icons filled in, and a problem for each that isn't there.
+    /// </summary>
+    public async Task<(List<Row> Rows, List<string> Errors)> ReadIconFilesAsync(List<Row> rows)
+    {
+        var result = rows.ToArray();
+        var errors = new List<string>();
+        var read = new Dictionary<string, byte[]?>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < result.Length; i++)
+        {
+            var row = result[i];
+            if (row.IconFile == null) continue;
+            if (!read.TryGetValue(row.IconFile, out var data)) read[row.IconFile] = data = await assets.IconFileAsync(row.IconFile);
+            var type = data == null ? null : ImageSniffer.Detect(data);
+            if (data == null) errors.Add($"Row {row.Line}: there's no image named \"{row.IconFile}\" in {UnitTypes.IconsFolder}.");
+            else if (type == null) errors.Add($"Row {row.Line}: \"{row.IconFile}\" isn't a PNG, JPEG, GIF, WebP or SVG image.");
+            else if (data.Length > MaxIconBytes) errors.Add($"Row {row.Line}: \"{row.IconFile}\" is larger than 256 KB.");
+            else result[i] = row with { Icon = data, IconType = type };
+        }
+        return (result.ToList(), errors);
     }
 
     /// <summary>
@@ -151,7 +181,8 @@ public class ListImport(AppDbContext db, SiteAssets assets)
     }
 
     /// <summary>
-    /// The default lists (T-shirt sizes, merit badges with their icons) from SeedData/lists/*.csv, added once. A list
+    /// The default lists (T-shirt sizes, merit badges with their icons) from SeedData/lists/*.csv, added once; their
+    /// icons are named by file in the unit types' icons folder, where the ones that come with ScoutPages are. A list
     /// someone deletes isn't added again, and a list with the same name as an existing one is skipped.
     /// </summary>
     public async Task SeedDefaultsAsync(string folder, ILogger log, CancellationToken ct = default)
@@ -165,6 +196,7 @@ public class ListImport(AppDbContext db, SiteAssets assets)
             var path = Path.Combine(folder, file);
             if (!File.Exists(path) || names.Contains(title.ToLowerInvariant())) continue; // someone already made one by that name
             var (rows, errors) = Parse(await File.ReadAllTextAsync(path, ct));
+            if (errors.Count == 0) (rows, errors) = await ReadIconFilesAsync(rows);
             if (errors.Count > 0) { log.LogWarning("Default list {File} skipped: {Errors}", file, string.Join(" ", errors)); continue; }
             var list = new ItemList { Name = title, Description = description, CreatedByUserId = creator };
             db.ItemLists.Add(list);

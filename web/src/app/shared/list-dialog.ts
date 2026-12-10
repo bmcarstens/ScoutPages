@@ -55,7 +55,8 @@ export const listCsvTemplate = 'name,description,cost,icon\n"Camp T-shirt","Cott
       <h3 class="group-heading">Load from a CSV</h3>
       <p class="small muted">The first row names the columns: <code>name</code>, <code>description</code>, <code>cost</code> and <code>icon</code>.
         The icon can be a web address (<code>https://…/badge.png</code>, downloaded for you), the image as base64, or a
-        <code>data:image/png;base64,…</code> value; PNG, JPEG, GIF, WebP or SVG up to 256 KB. Only <code>name</code> is required.
+        <code>data:image/png;base64,…</code> value, or the file name of an emblem that comes with the site
+        (<code>merit-badge_camping.png</code>); PNG, JPEG, GIF, WebP or SVG up to 256 KB. Only <code>name</code> is required.
         <a href="" (click)="$event.preventDefault(); downloadTemplate()">Download a template</a>.
         If any row has a problem, nothing is loaded and every problem is listed. Unsaved changes above are saved first.</p>
       <div class="row" style="align-items:center">

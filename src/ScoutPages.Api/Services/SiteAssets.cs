@@ -57,24 +57,24 @@ public class SiteAssets(IBlobStore blobs, TenantContext tenant, ILogger<SiteAsse
         new string(title.ToLowerInvariant().Replace(' ', '-').Where(c => char.IsLetterOrDigit(c) || c == '-').ToArray());
 
     /// <summary>
-    /// Sets an emblem bundled in SeedData/{kind}/{name}.* (from scoutshop.org) on an item that has no icon yet. False
-    /// when the item already has an icon or there's no emblem.
+    /// Sets an emblem from the unit types' icons folder (see UnitTypes; "troop_eagle.jpg") on an item that has no icon
+    /// yet. False when the item already has an icon or there's no such image.
     /// </summary>
     public async Task<bool> SetSeedIconAsync(AppDbContext db, string kind, int id, IHasIcon owner, string name)
     {
         if (owner.IconVersion != null) return false;
-        if (await SeedImageAsync(kind, name) is not { } bytes || ImageSniffer.Detect(bytes) is not { } type) return false;
+        if (await IconFileAsync(name) is not { } bytes || ImageSniffer.Detect(bytes) is not { } type) return false;
         await SaveIconAsync(db, kind, id, owner, bytes, type);
         return true;
     }
 
     /// <summary>
-    /// A bundled image: one put beside the unit type files ("config/unit-types/active/icons/{name}.*", see UnitTypes)
-    /// first, else SeedData/{folder}/{name}.*. Null when there's none.
+    /// An image from the unit types' icons folder in storage ("config/unit-types/active/icons/", where the emblems that
+    /// come with ScoutPages are copied at startup; see UnitTypes). Null when there's none (or it's over 2 MB).
     /// </summary>
-    private async Task<byte[]?> SeedImageAsync(string folder, string name)
+    public async Task<byte[]?> IconFileAsync(string name)
     {
-        if (UnitTypes.StoredIcon(name, ImageExtensions) is { } stored)
+        if (UnitTypes.StoredIcon(name) is { } stored)
         {
             try
             {
@@ -85,19 +85,14 @@ public class SiteAssets(IBlobStore blobs, TenantContext tenant, ILogger<SiteAsse
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.LogWarning("Couldn't read {Path}: {Error}", stored, ex.Message); }
         }
-        var dir = Path.Combine(AppContext.BaseDirectory, "SeedData", folder);
-        var file = Directory.Exists(dir) ? Directory.GetFiles(dir, name + ".*").FirstOrDefault(f => ImageExtensions.Contains(Path.GetExtension(f))) : null;
-        return file == null ? null : await File.ReadAllBytesAsync(file);
+        return null;
     }
-
-    /// <summary>The files a bundled image can be (a unit type's JSON file has the same name as its logo).</summary>
-    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg" };
 
     /// <summary>A new unit's logo from its unit type (see UnitTypeDef.Logo), unless it already has one.</summary>
     public async Task SetSeedLogoAsync(AppDbContext db, string name, CancellationToken ct = default)
     {
         if (await db.SiteSettings.AnyAsync(s => s.Key == BrandingStore.LogoPathKey && s.Value != "", ct)) return;
-        if (await SeedImageAsync("unit-types", name) is not { } bytes || ImageSniffer.Detect(bytes) is not { } type) return;
+        if (await IconFileAsync(name) is not { } bytes || ImageSniffer.Detect(bytes) is not { } type) return;
         await BrandingStore.SetAsync(db, BrandingStore.LogoPathKey, await SaveAsync("logo", bytes, type, ct));
         await BrandingStore.SetAsync(db, BrandingStore.LogoTypeKey, type);
         await BrandingStore.SetAsync(db, BrandingStore.LogoVersionKey, Guid.NewGuid().ToString("N")[..12]);

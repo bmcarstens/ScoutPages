@@ -37,9 +37,12 @@ public sealed class UnitTypeDef
     /// <summary>False: Messaging starts off for youth members, as in a pack.</summary>
     public bool YouthMessaging { get; set; } = true;
     public UnitFeatures Features { get; set; } = new();
-    /// <summary>The start of rank and position emblem file names ("troop" → troop_eagle.jpg); the key when missing.</summary>
+    /// <summary>
+    /// For items without an "icon" (files from earlier versions): the start of the emblem file name looked for
+    /// ("troop" → troop_eagle.*); the key when missing.
+    /// </summary>
     public string? IconPrefix { get; set; }
-    /// <summary>A new unit's logo: the file name (no extension) of an image beside the type files, or bundled in SeedData/unit-types.</summary>
+    /// <summary>A new unit's logo: the file name of an image in the icons folder ("district.svg"; see UnitTypes).</summary>
     public string? Logo { get; set; }
     public RankSetDef? Ranks { get; set; }
     public PositionSetDef? Positions { get; set; }
@@ -83,7 +86,18 @@ public sealed class RankSetDef
     /// <summary>The name used by "Add … ranks" (?set=) on the Admin page: "scouts", "cub".</summary>
     public string Key { get; set; } = "";
     public string Name { get; set; } = "";
-    public List<string> Titles { get; set; } = [];
+    public List<RankDef> Items { get; set; } = [];
+    /// <summary>Files from earlier versions list just the titles (their emblems found by IconPrefix).</summary>
+    public List<string>? Titles { get; set; }
+    /// <summary>The ranks in order: the items, then any titles.</summary>
+    [JsonIgnore] public IEnumerable<RankDef> All => Items.Concat((Titles ?? []).Select(t => new RankDef { Title = t }));
+}
+
+public sealed class RankDef
+{
+    public string Title { get; set; } = "";
+    /// <summary>The emblem's file name in the icons folder ("troop_eagle.jpg"); "{prefix}_{title}" when missing.</summary>
+    public string? Icon { get; set; }
 }
 
 public sealed class PositionSetDef
@@ -98,7 +112,7 @@ public sealed class PositionDef
     public string Title { get; set; } = "";
     /// <summary>"adult" (registered leaders) or "youth".</summary>
     public string For { get; set; } = "adult";
-    /// <summary>The emblem's file name without extension; "{prefix}_{title}" when missing.</summary>
+    /// <summary>The emblem's file name in the icons folder ("troop_scoutmaster.jpg"); "{prefix}_{title}" when missing.</summary>
     public string? Icon { get; set; }
     [JsonIgnore] public UserType UserType => string.Equals(For, "youth", StringComparison.OrdinalIgnoreCase) ? UserType.Scout : UserType.RegisteredLeader;
 }
@@ -113,6 +127,7 @@ public sealed class AwardDef
 {
     public string Title { get; set; } = "";
     public string? Description { get; set; }
+    /// <summary>The emblem's file name in the icons folder ("eagle-scout.jpg"); the title's file name when missing.</summary>
     public string? Icon { get; set; }
 }
 
@@ -145,8 +160,11 @@ public sealed class SampleDef
 /// missing is written there at startup, so a new version's types appear; a template is never used as it is.</item>
 /// <item>"config/unit-types/active/": the types the site uses. On a new install (nothing there yet) every template is
 /// copied here. Add a type by copying a template here with a new id and key; change one by editing its file; stop
-/// offering one with "enabled": false. Images for a type (its logo, or emblems "{prefix}_{name}" for ranks, positions
-/// and awards) can go in "config/unit-types/active/icons/".</item>
+/// offering one with "enabled": false.</item>
+/// <item>"config/unit-types/active/icons/": the images the types name by file name (a rank's, position's or award's
+/// "icon", a type's "logo"). The emblems that come with ScoutPages (SeedData/unit-types/icons/) are copied here at
+/// startup, each once: a file the site replaced is kept, and one it deleted doesn't come back. Put your own images here
+/// too.</item>
 /// </list>
 /// Changes take effect when the site restarts. The custom type is always offered (built in when its file is missing or
 /// off), and units of a type whose file was removed keep working with the built-in definition (or the custom one).
@@ -159,7 +177,13 @@ public static partial class UnitTypes
     public const string IconsFolder = ActiveFolder + "icons/";
     /// <summary>Written once the templates were first copied to active/, so emptying active/ later doesn't bring them back.</summary>
     private const string Installed = Folder + "installed.txt";
+    /// <summary>The bundled emblems already copied to icons/, one file name a line, so each is copied only once.</summary>
+    private const string IconsInstalled = Folder + "icons-installed.txt";
     private const int MaxFileBytes = 1 << 20;
+
+    /// <summary>The files an image in the icons folder can be.</summary>
+    public static readonly IReadOnlySet<string> ImageExtensions =
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg" };
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -175,6 +199,7 @@ public static partial class UnitTypes
     private static volatile State state = Build(Bundled(), [], new HashSet<string>());
 
     private static string BundledFolder => Path.Combine(AppContext.BaseDirectory, "SeedData", "unit-types");
+    private static string BundledIconsFolder => Path.Combine(BundledFolder, "icons");
 
     /// <summary>The definition for a unit type: an unknown number gets the custom type's (with a placeholder name).</summary>
     public static UnitTypeDef Get(OrgType type)
@@ -208,16 +233,22 @@ public static partial class UnitTypes
         id = d.Id, key = d.Key, name = d.Name, plural = d.PluralName, description = d.Description, offered = d.Offered,
         words = d.Words, colors = d.Colors ?? [], youthEmail = d.YouthEmail, youthMessaging = d.YouthMessaging,
         features = d.Features, memberIdLabel = d.MemberIdLabel,
-        ranks = d.Ranks == null ? null : new { d.Ranks.Key, d.Ranks.Name, count = d.Ranks.Titles.Count },
+        ranks = d.Ranks == null ? null : new { d.Ranks.Key, d.Ranks.Name, count = d.Ranks.All.Count() },
         positions = d.Positions == null ? null : new { d.Positions.Key, d.Positions.Name, count = d.Positions.Items.Count },
         awards = d.Awards == null ? null : new { d.Awards.Name, count = d.Awards.Items.Count },
         healthForms = d.HealthForms == null ? null : new { d.HealthForms.Name, count = d.HealthForms.Items.Count },
     };
 
-    /// <summary>The path in storage of an image put beside the type files ("icons/{name}.*"), if there is one.</summary>
-    public static string? StoredIcon(string name, IReadOnlySet<string> extensions) =>
-        state.Icons.FirstOrDefault(p => string.Equals(Path.GetFileNameWithoutExtension(p), name, StringComparison.OrdinalIgnoreCase)
-                                        && extensions.Contains(Path.GetExtension(p)));
+    /// <summary>
+    /// The path in storage of an image in the icons folder: "troop_eagle.jpg" is that file; a name without an extension
+    /// ("troop_eagle", from files of earlier versions) is any image of that name. Null when there's none.
+    /// </summary>
+    public static string? StoredIcon(string name) => state.Icons.Order(StringComparer.Ordinal).FirstOrDefault(p => IsIcon(p, name));
+
+    private static bool IsIcon(string path, string name) =>
+        ImageExtensions.Contains(Path.GetExtension(path)) && string.Equals(
+            ImageExtensions.Contains(Path.GetExtension(name)) ? Path.GetFileName(path) : Path.GetFileNameWithoutExtension(path),
+            name, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Startup: writes missing templates, copies them all to active/ on a new install, then reads active/. A file that
@@ -239,6 +270,7 @@ public static partial class UnitTypes
             active = await blobs.ListAsync(ActiveFolder, ct);
             log.LogInformation("Unit types: copied {Count} templates to {Folder}", bundled.Count, ActiveFolder);
         }
+        if (await CopyIconsAsync(blobs, active, log, ct)) active = await blobs.ListAsync(ActiveFolder, ct);
 
         var loaded = new List<UnitTypeDef>();
         foreach (var path in active.Where(p => p.EndsWith(".json", StringComparison.OrdinalIgnoreCase) && !p[ActiveFolder.Length..].Contains('/')))
@@ -290,7 +322,11 @@ public static partial class UnitTypes
         if (d.Name.Length is 0 or > 40) return "its name must be 1-40 characters";
         if (d.Id is < 1 or > 100000) return "its id must be a number from 1 (100 and up for your own types)";
         d.Words ??= new(); d.Features ??= new(); d.Sample ??= new();
-        if (d.Ranks != null && (d.Ranks.Titles == null || !KeyShape().IsMatch(d.Ranks.Key ?? ""))) return "ranks need a key and titles";
+        if (d.Ranks != null)
+        {
+            d.Ranks.Items ??= [];
+            if (!KeyShape().IsMatch(d.Ranks.Key ?? "") || !d.Ranks.All.Any()) return "ranks need a key and items";
+        }
         if (d.Positions != null && (d.Positions.Items == null || !KeyShape().IsMatch(d.Positions.Key ?? ""))) return "positions need a key and items";
         if (d.Awards is { Items: null } || d.HealthForms is { Items: null }) return "awards and healthForms need items";
         if (d.Colors?.Values.Any(v => !ColorShape().IsMatch(v ?? "")) == true) return "colors must be #rrggbb";
@@ -306,15 +342,68 @@ public static partial class UnitTypes
     [GeneratedRegex("^#[0-9a-fA-F]{6}$")] private static partial Regex ColorShape();
     [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}$")] private static partial Regex NameShape();
 
-    private static async Task SaveQuietlyAsync(IBlobStore blobs, string path, byte[] bytes, ILogger log, CancellationToken ct)
+    /// <summary>
+    /// Copies the bundled emblems not copied before to icons/ (one already there, replaced by the site, is kept), and
+    /// notes them in icons-installed.txt so one the site deletes isn't copied again. True when it copied any.
+    /// </summary>
+    private static async Task<bool> CopyIconsAsync(IBlobStore blobs, IReadOnlyList<string> active, ILogger log, CancellationToken ct)
+    {
+        if (!Directory.Exists(BundledIconsFolder)) return false;
+        var done = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            if (await blobs.ExistsAsync(IconsInstalled, ct))
+            {
+                await using var s = await blobs.OpenReadAsync(IconsInstalled, ct);
+                using var reader = new StreamReader(s);
+                while (await reader.ReadLineAsync(ct) is { } line) if (line.Trim() is { Length: > 0 } n && !n.StartsWith('#')) done.Add(n);
+            }
+        }
+        catch (IOException ex) { log.LogWarning("Unit types: couldn't read {Path} ({Error}); icons not copied this time", IconsInstalled, ex.Message); return false; }
+
+        var stored = active.Where(p => p.StartsWith(IconsFolder, StringComparison.OrdinalIgnoreCase)).Select(Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var copied = 0;
+        var noted = false;
+        foreach (var file in Directory.GetFiles(BundledIconsFolder).Order(StringComparer.Ordinal))
+        {
+            var name = Path.GetFileName(file);
+            if (!ImageExtensions.Contains(Path.GetExtension(name)) || done.Contains(name)) continue;
+            if (!stored.Contains(name))
+            {
+                if (!await SaveQuietlyAsync(blobs, IconsFolder + name, await File.ReadAllBytesAsync(file, ct), log, ct)) continue;
+                copied++;
+            }
+            done.Add(name);
+            noted = true;
+        }
+        if (noted)
+            await SaveQuietlyAsync(blobs, IconsInstalled, Encoding.UTF8.GetBytes(
+                "# The emblems that came with ScoutPages, copied to active/icons/ once each. Remove a line to copy that one again.\n"
+                + string.Join("\n", done.Order(StringComparer.OrdinalIgnoreCase)) + "\n"), log, ct);
+        if (copied > 0) log.LogInformation("Unit types: copied {Count} emblems to {Folder}", copied, IconsFolder);
+        return copied > 0;
+    }
+
+    private static async Task<bool> SaveQuietlyAsync(IBlobStore blobs, string path, byte[] bytes, ILogger log, CancellationToken ct)
     {
         try
         {
             await using var ms = new MemoryStream(bytes);
-            await blobs.SaveAsync(path, ms, path.EndsWith(".json") ? "application/json" : "text/plain", ct);
+            await blobs.SaveAsync(path, ms, ContentType(path), ct);
+            return true;
         }
-        catch (IOException ex) { log.LogInformation("Unit types: {Path} not written ({Error}); another instance may have just written it", path, ex.Message); }
+        catch (IOException ex)
+        {
+            log.LogInformation("Unit types: {Path} not written ({Error}); another instance may have just written it", path, ex.Message);
+            return false;
+        }
     }
+
+    private static string ContentType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".json" => "application/json", ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg", ".gif" => "image/gif",
+        ".webp" => "image/webp", ".svg" => "image/svg+xml", _ => "text/plain",
+    };
 
     /// <summary>The type files that come with ScoutPages (SeedData/unit-types/*.json), by file name.</summary>
     private static List<(string Name, byte[] Bytes)> BundledFiles() => Directory.Exists(BundledFolder)

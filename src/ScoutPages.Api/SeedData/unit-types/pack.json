@@ -1,5 +1,5 @@
 {
-  "_about": "A unit type. Copy a file from templates/ to active/ (or edit one in active/) and restart the site. id: a number used for no other type (100 and up for your own); key: lower-case letters, digits and dashes. Set enabled to false to stop offering a type for new units (units already of that type keep working).",
+  "_about": "A unit type. Copy a file from templates/ to active/ (or edit one in active/) and restart the site. id: a number used for no other type (100 and up for your own); key: lower-case letters, digits and dashes. Set enabled to false to stop offering a type for new units (units already of that type keep working). icon and logo: a file name (\"troop_eagle.jpg\") in active/icons/, where the emblems that come with ScoutPages are put on first start; put your own images there too.",
   "id": 2,
   "key": "pack",
   "name": "Pack",
@@ -37,17 +37,34 @@
   "features": {
     "scoutbookSync": true
   },
-  "iconPrefix": "pack",
   "ranks": {
     "key": "cub",
     "name": "Cub Scout",
-    "titles": [
-      "Lion",
-      "Tiger",
-      "Wolf",
-      "Bear",
-      "Webelos",
-      "Arrow of Light"
+    "items": [
+      {
+        "title": "Lion",
+        "icon": "pack_lion.jpg"
+      },
+      {
+        "title": "Tiger",
+        "icon": "pack_tiger.jpg"
+      },
+      {
+        "title": "Wolf",
+        "icon": "pack_wolf.jpg"
+      },
+      {
+        "title": "Bear",
+        "icon": "pack_bear.jpg"
+      },
+      {
+        "title": "Webelos",
+        "icon": "pack_webelos.jpg"
+      },
+      {
+        "title": "Arrow of Light",
+        "icon": "pack_arrow-of-light.jpg"
+      }
     ]
   },
   "positions": {
@@ -56,39 +73,48 @@
     "items": [
       {
         "title": "Cubmaster",
-        "for": "adult"
+        "for": "adult",
+        "icon": "pack_cubmaster.jpg"
       },
       {
         "title": "Assistant Cubmaster",
-        "for": "adult"
+        "for": "adult",
+        "icon": "pack_assistant-cubmaster.jpg"
       },
       {
         "title": "Den Leader",
-        "for": "adult"
+        "for": "adult",
+        "icon": "pack_den-leader.jpg"
       },
       {
         "title": "Assistant Den Leader",
-        "for": "adult"
+        "for": "adult",
+        "icon": "pack_assistant-den-leader.jpg"
       },
       {
         "title": "Committee Chair",
-        "for": "adult"
+        "for": "adult",
+        "icon": "pack_committee-chair.jpg"
       },
       {
         "title": "Committee Member",
-        "for": "adult"
+        "for": "adult",
+        "icon": "pack_committee-member.jpg"
       },
       {
         "title": "Chartered Organization Representative",
-        "for": "adult"
+        "for": "adult",
+        "icon": "pack_chartered-organization-representative.jpg"
       },
       {
         "title": "Denner",
-        "for": "youth"
+        "for": "youth",
+        "icon": "pack_denner.jpg"
       },
       {
         "title": "Assistant Denner",
-        "for": "youth"
+        "for": "youth",
+        "icon": "pack_assistant-denner.jpg"
       }
     ]
   },
@@ -97,59 +123,73 @@
     "items": [
       {
         "title": "Eagle Scout",
-        "description": "Highest rank in Scouts BSA."
+        "description": "Highest rank in Scouts BSA.",
+        "icon": "eagle-scout.jpg"
       },
       {
         "title": "Arrow of Light",
-        "description": "Highest rank in Cub Scouts."
+        "description": "Highest rank in Cub Scouts.",
+        "icon": "arrow-of-light.jpg"
       },
       {
         "title": "Arrow of Light (Youth)",
-        "description": "Earned the Arrow of Light as a Cub Scout (the youth emblem worn on the Scouts BSA uniform)."
+        "description": "Earned the Arrow of Light as a Cub Scout (the youth emblem worn on the Scouts BSA uniform).",
+        "icon": "arrow-of-light-youth.jpg"
       },
       {
         "title": "Order of the Arrow",
-        "description": "Scouting's national honor society."
+        "description": "Scouting's national honor society.",
+        "icon": "order-of-the-arrow.jpg"
       },
       {
         "title": "Recruiter",
-        "description": "Brought a friend into Scouting."
+        "description": "Brought a friend into Scouting.",
+        "icon": "recruiter.jpg"
       },
       {
         "title": "Religious Emblem",
-        "description": "Completed a faith-based religious emblem program (youth)."
+        "description": "Completed a faith-based religious emblem program (youth).",
+        "icon": "religious-emblem.jpg"
       },
       {
         "title": "Adult Religious Award",
-        "description": "Recognized for service to youth through a faith organization."
+        "description": "Recognized for service to youth through a faith organization.",
+        "icon": "adult-religious-award.jpg"
       },
       {
         "title": "National Outdoor Badge",
-        "description": "Recognizes outdoor experience in camping, hiking, aquatics and more."
+        "description": "Recognizes outdoor experience in camping, hiking, aquatics and more.",
+        "icon": "national-outdoor-badge.jpg"
       },
       {
         "title": "World Conservation Award",
-        "description": "Conservation-focused merit badges or adventures."
+        "description": "Conservation-focused merit badges or adventures.",
+        "icon": "world-conservation-award.jpg"
       },
       {
         "title": "Den Leader Award",
-        "description": "Training, tenure and performance as a den leader."
+        "description": "Training, tenure and performance as a den leader.",
+        "icon": "den-leader-award.jpg"
       },
       {
         "title": "Scoutmaster Award of Merit",
-        "description": "Outstanding service as a Scoutmaster."
+        "description": "Outstanding service as a Scoutmaster.",
+        "icon": "scoutmaster-award-of-merit.jpg"
       },
       {
         "title": "District Award of Merit",
-        "description": "Noteworthy service at the district level."
+        "description": "Noteworthy service at the district level.",
+        "icon": "district-award-of-merit.jpg"
       },
       {
         "title": "Silver Beaver",
-        "description": "Distinguished service to youth within a council."
+        "description": "Distinguished service to youth within a council.",
+        "icon": "silver-beaver.jpg"
       },
       {
         "title": "NYLT",
-        "description": "National Youth Leadership Training."
+        "description": "National Youth Leadership Training.",
+        "icon": "nylt.jpg"
       },
       {
         "title": "OKPIK",
@@ -157,143 +197,178 @@
       },
       {
         "title": "50-Miler Award",
-        "description": "A trek of at least 50 miles over five days, with service along the way."
+        "description": "A trek of at least 50 miles over five days, with service along the way.",
+        "icon": "50-miler-award.jpg"
       },
       {
         "title": "Historic Trails Award",
-        "description": "Located and hiked a historic trail, and did a service project on it."
+        "description": "Located and hiked a historic trail, and did a service project on it.",
+        "icon": "historic-trails-award.jpg"
       },
       {
         "title": "Paul Bunyan Woodsman",
-        "description": "Skill and safety with woods tools."
+        "description": "Skill and safety with woods tools.",
+        "icon": "paul-bunyan-woodsman.jpg"
       },
       {
         "title": "Mile Swim BSA",
-        "description": "Swam a mile after training for it."
+        "description": "Swam a mile after training for it.",
+        "icon": "mile-swim-bsa.jpg"
       },
       {
         "title": "Kayaking BSA",
-        "description": "Basic kayaking skills and safety."
+        "description": "Basic kayaking skills and safety.",
+        "icon": "kayaking-bsa.jpg"
       },
       {
         "title": "Snorkeling BSA",
-        "description": "Snorkeling skills and safety."
+        "description": "Snorkeling skills and safety.",
+        "icon": "snorkeling-bsa.jpg"
       },
       {
         "title": "BSA Lifeguard",
-        "description": "Trained and certified as a lifeguard."
+        "description": "Trained and certified as a lifeguard.",
+        "icon": "bsa-lifeguard.jpg"
       },
       {
         "title": "Firem'n Chit",
-        "description": "Knows the rules for safe fires and earned the right to build one."
+        "description": "Knows the rules for safe fires and earned the right to build one.",
+        "icon": "firemn-chit.jpg"
       },
       {
         "title": "Messengers of Peace",
-        "description": "Service that helps build peace in the community or the world."
+        "description": "Service that helps build peace in the community or the world.",
+        "icon": "messengers-of-peace.jpg"
       },
       {
         "title": "Military Service Award",
-        "description": "For Scouters who served in the U.S. armed forces (the military veteran knot)."
+        "description": "For Scouters who served in the U.S. armed forces (the military veteran knot).",
+        "icon": "military-service-award.jpg"
       },
       {
         "title": "Honor Medal",
-        "description": "Saved or attempted to save a life at risk to oneself."
+        "description": "Saved or attempted to save a life at risk to oneself.",
+        "icon": "honor-medal.jpg"
       },
       {
         "title": "Heroism Award",
-        "description": "A heroic act that showed skill or resourcefulness, with minimal risk to oneself."
+        "description": "A heroic act that showed skill or resourcefulness, with minimal risk to oneself.",
+        "icon": "heroism-award.webp"
       },
       {
         "title": "Medal of Merit",
-        "description": "An outstanding act of service that put Scouting skills and ideals into practice."
+        "description": "An outstanding act of service that put Scouting skills and ideals into practice.",
+        "icon": "medal-of-merit.jpg"
       },
       {
         "title": "Silver Buffalo",
-        "description": "Scouting America's highest national recognition for distinguished service to youth."
+        "description": "Scouting America's highest national recognition for distinguished service to youth.",
+        "icon": "silver-buffalo.webp"
       },
       {
         "title": "Silver Antelope",
-        "description": "Distinguished service to youth within a region."
+        "description": "Distinguished service to youth within a region.",
+        "icon": "silver-antelope.webp"
       },
       {
         "title": "Scouter's Key",
-        "description": "Training, tenure and performance as a unit leader or commissioner."
+        "description": "Training, tenure and performance as a unit leader or commissioner.",
+        "icon": "scouters-key.jpg"
       },
       {
         "title": "Scouter Training Award",
-        "description": "Training, tenure and performance as an adult leader."
+        "description": "Training, tenure and performance as an adult leader.",
+        "icon": "scouter-training-award.jpg"
       },
       {
         "title": "Distinguished Commissioner Award",
-        "description": "Quality commissioner service over several years."
+        "description": "Quality commissioner service over several years.",
+        "icon": "distinguished-commissioner-award.jpg"
       },
       {
         "title": "Venturing Summit Silver Award",
-        "description": "The Venturing Summit Award or the earlier Venturing Silver Award."
+        "description": "The Venturing Summit Award or the earlier Venturing Silver Award.",
+        "icon": "venturing-summit-silver-award.webp"
       },
       {
         "title": "Alumni Award",
-        "description": "Service to Scouting by a former Scout or Scouter."
+        "description": "Service to Scouting by a former Scout or Scouter.",
+        "icon": "alumni-award.png"
       },
       {
         "title": "Asian American Spirit Award",
-        "description": "Service to Asian American youth and communities through Scouting."
+        "description": "Service to Asian American youth and communities through Scouting.",
+        "icon": "asian-american-spirit-award.png"
       },
       {
         "title": "Commissioner Award of Excellence",
-        "description": "Excellence in unit service as a commissioner."
+        "description": "Excellence in unit service as a commissioner.",
+        "icon": "commissioner-award-of-excellence.png"
       },
       {
         "title": "Doctorate of Commissioner Science",
-        "description": "Completed the Doctorate of Commissioner Science program."
+        "description": "Completed the Doctorate of Commissioner Science program.",
+        "icon": "doctorate-of-commissioner-science.png"
       },
       {
         "title": "Community Organization Award",
-        "description": "Service to Scouting through a community or chartered organization."
+        "description": "Service to Scouting through a community or chartered organization.",
+        "icon": "community-organization-award.png"
       },
       {
         "title": "International Scouter Award",
-        "description": "Service to international Scouting."
+        "description": "Service to international Scouting.",
+        "icon": "international-scouter-award.png"
       },
       {
         "title": "James E. West Fellowship Award",
-        "description": "Recognized with a gift to the Scouting endowment."
+        "description": "Recognized with a gift to the Scouting endowment.",
+        "icon": "james-e-west-fellowship-award.png"
       },
       {
         "title": "National Eagle Scout Association",
-        "description": "Member of the National Eagle Scout Association."
+        "description": "Member of the National Eagle Scout Association.",
+        "icon": "national-eagle-scout-association.png"
       },
       {
         "title": "Order of the Arrow Distinguished Service Award",
-        "description": "Outstanding service to the Order of the Arrow at the regional or national level."
+        "description": "Outstanding service to the Order of the Arrow at the regional or national level.",
+        "icon": "order-of-the-arrow-distinguished-service-award.png"
       },
       {
         "title": "Scouting Service Award",
-        "description": "Outstanding service to Scouting."
+        "description": "Outstanding service to Scouting.",
+        "icon": "scouting-service-award.png"
       },
       {
         "title": "Sea Scouts Quartermaster Award",
-        "description": "Highest award in Sea Scouts."
+        "description": "Highest award in Sea Scouts.",
+        "icon": "sea-scouts-quartermaster-award.png"
       },
       {
         "title": "Silver World Award",
-        "description": "Distinguished service to youth on an international scale."
+        "description": "Distinguished service to youth on an international scale.",
+        "icon": "silver-world-award.png"
       },
       {
         "title": "Vale La Pena Award",
-        "description": "Service to Hispanic and Latino youth through Scouting."
+        "description": "Service to Hispanic and Latino youth through Scouting.",
+        "icon": "vale-la-pena-award.png"
       },
       {
         "title": "Venturing and Sea Scout Leadership Award",
-        "description": "Exemplary leadership by a Venturer, Sea Scout or adult leader."
+        "description": "Exemplary leadership by a Venturer, Sea Scout or adult leader.",
+        "icon": "venturing-and-sea-scout-leadership-award.png"
       },
       {
         "title": "William D. Boyce New Unit Organizer Award",
-        "description": "Organized a new Scouting unit."
+        "description": "Organized a new Scouting unit.",
+        "icon": "william-d-boyce-new-unit-organizer-award.png"
       },
       {
         "title": "Whitney M. Young Jr. Service Award",
-        "description": "Service that brings Scouting to youth in underserved communities."
+        "description": "Service that brings Scouting to youth in underserved communities.",
+        "icon": "whitney-m-young-jr-service-award.png"
       }
     ]
   },
