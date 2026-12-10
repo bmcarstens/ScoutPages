@@ -13,6 +13,7 @@ using ScoutPages.Core.Enums;
 using ScoutPages.Core.Interfaces;
 using ScoutPages.Core.Models;
 using ScoutPages.Infrastructure.Data;
+using ScoutPages.Infrastructure.Email;
 
 namespace ScoutPages.Api.Controllers;
 
@@ -23,7 +24,8 @@ namespace ScoutPages.Api.Controllers;
 [Authorize, Route("api/system")]
 public class SystemController(AppDbContext db, AppSettings settings, IDocumentStorage storage, UserManager<User> users, SiteAssets assets,
     SignInManager<User> signIn, TokenService tokens, IDataProtectionProvider dp, IHubContext<MessagingHub> hub, Audit audit,
-    ILogger<SystemController> log, BrandingStore branding, Notifier notifier, IEmailSender mail, EmailTemplates templates, LocalLogin localLogin) : ApiControllerBase
+    ILogger<SystemController> log, BrandingStore branding, Notifier notifier, EmailTemplates templates, LocalLogin localLogin,
+    UnitEmail unitEmail, RoutingEmailSender routing) : ApiControllerBase
 {
     private const string TestPasswordKey = "TestAccounts.Password";
     private IDataProtector TestPasswordProtector => dp.CreateProtector("test-account-password");
@@ -94,7 +96,7 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
 
     /// <summary>System Manager: the unit's settings and site title.</summary>
     [HttpGet]
-    public IActionResult Info()
+    public async Task<IActionResult> Info()
     {
         if (!IsSm) return Forbidden();
         return Ok(new
@@ -107,7 +109,7 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
             multiUnit = settings.MultiUnit,
             unitUrl = OrgDirectory.Link(settings, Tenant.Require, "/"),
             slugUrl = settings.PublicUrl.TrimEnd('/') + (settings.MultiUnit ? "/" + Tenant.Require.Slug : ""),
-            emailFrom = EmailFrom(),
+            emailFrom = await EmailFromAsync(),
         });
     }
 
@@ -189,6 +191,12 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
             },
             _ => new List<Setting> { new("Provider", "None (emails are only written to the server log)") },
         };
+        try
+        {
+            var backups = e.BackupServers();
+            if (backups.Count > 0) list.Add(new("Backup SMTP", string.Join(", ", backups.Select(b => $"{b.Host}:{b.Port}"))));
+        }
+        catch (Exception ex) when (ex is JsonException or FormatException) { list.Add(new("Backup SMTP", "Not used: SMTP_BACKUP_SERVERS isn't a JSON list of servers")); }
         list.Add(new("From", $"{e.FromName} <{e.FromAddress}>"));
         return list;
     }
@@ -356,33 +364,128 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         if (subject.Length > 200 || body.Length > 5000) return Problem400("Keep the subject under 200 characters and the message under 5,000.");
 
         var (fromAddress, fromName) = notifier.UnitSender();
-        var from = EmailFrom();
-        var provider = settings.Email.Provider.Trim().ToLowerInvariant();
+        var own = await unitEmail.GetAsync(Tenant.Require.Id, ct);
+        var from = await EmailFromAsync(ct);
+        var provider = (own ?? settings.Email).Provider.Trim().ToLowerInvariant();
         var (html, text) = templates.Render(Tenant.Org, subject, EmailTemplates.TextToHtml(body), body);
+        var (sender, _) = await routing.SenderForAsync(Tenant.Require.Id, ct);
         try
         {
-            await mail.SendAsync(new EmailMessage([parsed.Address], subject, html, text, fromAddress, fromName), ct);
+            await routing.SendAsync(new EmailMessage([parsed.Address], subject, html, text, fromAddress, fromName, null, Tenant.Require.Id), ct);
         }
         catch (Exception ex)
         {
             log.LogWarning(ex, "Test email to {To} failed", parsed.Address);
             // 422, not 502: reverse proxies (Cloudflare, nginx) replace a 502 with their own "Bad Gateway" page, hiding the reason.
-            // The relay's own message (its host, account, policy) is for the site operator, who set it up; a unit's System
-            // Manager gets the kind of failure and where to find the rest.
-            var error = IsSiteOperator
-                ? $"Sending failed: {ex.Message}"
-                : $"Sending failed ({ex.GetType().Name}). The site operator can see the details in the server log.";
+            // The relay's own message (its host, account, policy) is for whoever set it up: the site operator sees every
+            // route's; a unit's System Manager sees their own provider's, and only the kind of failure for the site's.
+            var error = ex is EmailSendException failed
+                ? "Sending failed. " + string.Join(" ", failed.Failures.Select(f => IsSiteOperator || f.Route.UnitOwn
+                    ? $"{f.Route.Label}: {f.Error.Message}"
+                    : $"The site's email ({f.Error.GetType().Name}; the site operator can see the details in the server log)."))
+                : IsSiteOperator ? $"Sending failed: {ex.Message}" : $"Sending failed ({ex.GetType().Name}). The site operator can see the details in the server log.";
             return UnprocessableEntity(new { error, from, provider });
         }
         await audit.LogAsync("TestEmailSent", detail: $"to={parsed.Address}");
-        return Ok(new { sent = provider is "smtp" or "sendgrid" or "mailgun", from, to = parsed.Address, provider });
+        return Ok(new { sent = sender is FailoverEmailSender, from, to = parsed.Address, provider, own = own != null });
     }
 
-    /// <summary>The sender this unit's email uses: "Troop 12 &lt;troop-12.noreply@example.org&gt;".</summary>
+    /// <summary>The sender this unit's email uses: "Troop 12 &lt;troop-12.noreply@example.org&gt;", or its own provider's.</summary>
     private string EmailFrom()
     {
         var (address, name) = notifier.UnitSender();
         return $"{name ?? settings.Email.FromName} <{address ?? settings.Email.FromAddress}>";
+    }
+
+    private async Task<string> EmailFromAsync(CancellationToken ct = default)
+    {
+        if (await unitEmail.GetAsync(Tenant.Require.Id, ct) is not { } own) return EmailFrom();
+        var (_, name) = notifier.UnitSender();
+        return $"{(string.IsNullOrWhiteSpace(own.FromName) ? name ?? settings.Email.FromName : own.FromName)} <{own.FromAddress}>";
+    }
+
+    // ───────────── The unit's own email provider ─────────────
+
+    public record BackupServerDto(string? Host, int? Port, string? Security, string? Username, string? Password, bool HasPassword = false);
+    public record EmailProviderRequest(string? Provider, string? FromAddress, string? FromName, string? SmtpHost, int? SmtpPort, string? SmtpSecurity,
+        string? SmtpUsername, string? SmtpPassword, string? ApiKey, string? ApiDomain, string? ApiBaseUrl, List<BackupServerDto>? Backups);
+
+    /// <summary>
+    /// System Manager: the unit's own email provider (null: it uses the site's), without passwords or API keys (hasPassword,
+    /// hasApiKey say whether they're set), and what the site's is.
+    /// </summary>
+    [HttpGet("email-provider")]
+    public async Task<IActionResult> GetEmailProvider(CancellationToken ct)
+    {
+        if (!IsSm) return Forbidden();
+        var own = await unitEmail.GetAsync(Tenant.Require.Id, ct);
+        List<SmtpServer> backups = [];
+        try { backups = own?.BackupServers() ?? []; } catch (Exception ex) when (ex is JsonException or FormatException) { }
+        return Ok(new
+        {
+            own = own == null ? null : new
+            {
+                provider = own.Provider, own.FromAddress, own.FromName, own.SmtpHost, own.SmtpPort, own.SmtpSecurity, own.SmtpUsername,
+                hasSmtpPassword = own.SmtpPassword.Length > 0, hasApiKey = own.ApiKey.Length > 0, own.ApiDomain, own.ApiBaseUrl,
+                backups = backups.Select(b => new BackupServerDto(b.Host, b.Port, b.Security, b.Username, null, b.Password.Length > 0)),
+            },
+            // The site's provider: only its kind (and for the site operator, which is on Admin > Environment).
+            site = settings.Email.Provider.Trim().ToLowerInvariant(),
+            from = await EmailFromAsync(ct),
+        });
+    }
+
+    /// <summary>
+    /// System Manager: sets the unit's own email provider (SMTP with up to 5 backup SMTP servers, SendGrid or Mailgun) and
+    /// the address its email comes from. A blank password or API key keeps the one saved, only for the same server and user name
+    /// (a backup's: the saved backup with the same host and user name), so a saved password never goes to a new server. Its email goes through it first, then the site's. The System Manager confirms who
+    /// they are first (X-Reauth), since all the unit's email (password resets included) would go through it.
+    /// </summary>
+    [HttpPut("email-provider")]
+    public async Task<IActionResult> SetEmailProvider([FromBody] EmailProviderRequest req, [FromServices] Reauth reauth, CancellationToken ct)
+    {
+        if (!IsSm) return Forbidden();
+        if (reauth.Check(Request) is { } refused) return refused;
+        var old = await unitEmail.GetAsync(Tenant.Require.Id, ct);
+        List<SmtpServer> oldBackups = [];
+        try { oldBackups = old?.BackupServers() ?? []; } catch (Exception ex) when (ex is JsonException or FormatException) { }
+        static string T(string? s) => (s ?? "").Trim();
+        var provider = T(req.Provider).ToLowerInvariant();
+        var backups = (req.Backups ?? []).Where(b => !string.IsNullOrWhiteSpace(b.Host)).Select(b => new SmtpServer
+        {
+            Host = T(b.Host), Port = b.Port ?? 587, Security = string.IsNullOrWhiteSpace(b.Security) ? "auto" : T(b.Security).ToLowerInvariant(),
+            Username = T(b.Username),
+            Password = !string.IsNullOrEmpty(b.Password) ? b.Password
+                : oldBackups.FirstOrDefault(o => string.Equals(o.Host, T(b.Host), StringComparison.OrdinalIgnoreCase) && o.Username == T(b.Username))?.Password ?? "",
+        }).ToList();
+        var same = old != null && old.Provider == provider;
+        var s = new EmailSettings
+        {
+            Provider = provider, FromAddress = T(req.FromAddress), FromName = T(req.FromName),
+            SmtpHost = provider == "smtp" ? T(req.SmtpHost) : "", SmtpPort = req.SmtpPort ?? 587,
+            SmtpSecurity = string.IsNullOrWhiteSpace(req.SmtpSecurity) ? "auto" : T(req.SmtpSecurity).ToLowerInvariant(),
+            SmtpUsername = provider == "smtp" ? T(req.SmtpUsername) : "",
+            SmtpPassword = provider != "smtp" ? "" : !string.IsNullOrEmpty(req.SmtpPassword) ? req.SmtpPassword : same && old!.SmtpUsername == T(req.SmtpUsername) && string.Equals(old.SmtpHost, T(req.SmtpHost), StringComparison.OrdinalIgnoreCase) ? old.SmtpPassword : "",
+            ApiKey = provider is not ("sendgrid" or "mailgun") ? "" : !string.IsNullOrEmpty(req.ApiKey) ? req.ApiKey.Trim() : same ? old!.ApiKey : "",
+            ApiDomain = provider == "mailgun" ? T(req.ApiDomain) : "", ApiBaseUrl = provider == "mailgun" ? T(req.ApiBaseUrl) : "",
+            SmtpBackups = backups.Count == 0 ? "" : JsonSerializer.Serialize(backups),
+        };
+        if (s.SmtpSecurity is not ("auto" or "ssl" or "starttls" or "none") || backups.Any(b => b.Security is not ("auto" or "ssl" or "starttls" or "none")))
+            return Problem400("SMTP security is auto, ssl, starttls or none.");
+        if (UnitEmail.Problem(s) is { } problem) return Problem400(problem);
+        await unitEmail.SetAsync(Tenant.Require.Id, s, ct);
+        await audit.LogAsync("UnitEmailProviderSet", detail: $"provider={provider}; from={s.FromAddress}; backups={backups.Count}");
+        return await GetEmailProvider(ct);
+    }
+
+    /// <summary>System Manager: the unit goes back to the site's email provider (its own settings are deleted).</summary>
+    [HttpDelete("email-provider")]
+    public async Task<IActionResult> ClearEmailProvider(CancellationToken ct)
+    {
+        if (!IsSm) return Forbidden();
+        await unitEmail.SetAsync(Tenant.Require.Id, null, ct);
+        await audit.LogAsync("UnitEmailProviderCleared");
+        return NoContent();
     }
 
     // ───────────── Emulation ─────────────
@@ -1069,5 +1172,67 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
             catch (Exception ex) { failed++; log.LogWarning(ex, "Site reset: couldn't delete stored file {Path}", path); }
         }
         return Ok(new { counts, filesDeleted = files.Count - failed, filesFailed = failed });
+    }
+
+    // ───────────── Delete site (multi-unit deployments) ─────────────
+
+    /// <summary>Confirm: the unit's address (slug), typed by the System Manager.</summary>
+    public record DeleteSiteRequest(string? Confirm);
+
+    /// <summary>
+    /// Permanently deletes this unit: every member (the System Manager too), all content, settings and stored files,
+    /// and the unit itself; its address becomes free. Only for units hosted on a multi-unit site: the System Admin unit
+    /// (and a single-unit site's one unit) runs the site, so it can be reset but not deleted. The same confirmation as a
+    /// reset (X-Reauth; never while emulating), plus the unit's address typed in Confirm. Recorded in the System Admin
+    /// unit's audit log, since this unit's own log goes with it.
+    /// </summary>
+    [HttpPost("delete-site")]
+    public async Task<IActionResult> DeleteSite([FromBody] DeleteSiteRequest req, [FromServices] Reauth reauth, [FromServices] UnitDeletion deletion,
+        [FromServices] OrgDirectory orgs)
+    {
+        if (!IsSm) return Forbidden();
+        var unit = Tenant.Require;
+        if (!settings.MultiUnit || unit.IsSystemAdmin)
+            return Problem400("This unit runs the site, so it can't be deleted. Reset it instead.");
+        if (!string.Equals(req.Confirm?.Trim(), unit.Slug, StringComparison.OrdinalIgnoreCase))
+            return Problem400($"Type the unit's address, {unit.Slug}, to confirm.");
+        var me = await users.FindByIdAsync(Me.Id.ToString());
+        if (me == null) return Forbidden();
+        if (reauth.Check(Request) is { } refused)
+        {
+            await audit.LogAsync("SiteDeleteDenied", "User", me.Id, "identity not confirmed");
+            return refused;
+        }
+        var r = await deletion.DeleteAsync(unit.Id);
+        log.LogWarning("Unit {Id} ({Slug}, {Name}) deleted by {User} ({Email}): {Rows} rows, {Files} files ({Failed} not deleted)",
+            unit.Id, unit.Slug, unit.Name, me.DisplayName, me.Email, r.Rows, r.Files, r.FilesFailed);
+        if (orgs.SystemAdmin is { } root)
+        {
+            db.AuditLogs.Add(new AuditLog
+            {
+                OrganizationId = root.Id, Action = "UnitDeleted", EntityType = "Organization", EntityId = unit.Id,
+                Detail = $"{unit.Name} ({unit.Slug}) deleted by its System Manager {me.DisplayName} ({me.Email}): {r.Rows} rows, {r.Files} files",
+                IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString(),
+            });
+            await db.SaveChangesAsync();
+        }
+        return Ok(new { rows = r.Rows, files = r.Files, filesFailed = r.FilesFailed });
+    }
+
+    // ───────────── Unit type files (the site's operator) ─────────────
+
+    /// <summary>
+    /// The System Admin unit's (or a single-unit site's) System Managers: makes the unit type files, icons and lists in
+    /// storage ("config/unit-types/") match the ones that come with ScoutPages, then reads the types again. Every file it
+    /// replaces is backed up first; the site's own types, images and lists are left alone. Units keep the ranks,
+    /// positions and icons they already have.
+    /// </summary>
+    [HttpPost("unit-types/refresh")]
+    public async Task<IActionResult> RefreshUnitTypes([FromServices] IBlobStore blobs)
+    {
+        if (!IsSiteOperator) return Forbidden();
+        var r = await UnitTypes.RefreshFromBundledAsync(blobs, log);
+        await audit.LogAsync("UnitTypesRefreshed", detail: $"types={r.Types} icons={r.Icons} lists={r.Lists} unchanged={r.Unchanged} backup={r.Backup ?? "none"}");
+        return Ok(new { types = r.Types, icons = r.Icons, lists = r.Lists, unchanged = r.Unchanged, backup = r.Backup });
     }
 }

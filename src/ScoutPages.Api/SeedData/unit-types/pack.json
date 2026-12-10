@@ -1,5 +1,5 @@
 {
-  "_about": "A unit type. Copy a file from templates/ to active/ (or edit one in active/) and restart the site. id: a number used for no other type (100 and up for your own); key: lower-case letters, digits and dashes. Set enabled to false to stop offering a type for new units (units already of that type keep working). icon and logo: a file name (\"troop_eagle.jpg\") in active/icons/, where the emblems that come with ScoutPages are put on first start; put your own images there too.",
+  "_about": "A unit type. Copy a file from templates/ to active/ (or edit one in active/) and restart the site. id: a number used for no other type (100 and up for your own); key: lower-case letters, digits and dashes. Set enabled to false to stop offering a type for new units (units already of that type keep working). icon and logo: a file name (\"troop_eagle.jpg\") in active/icons/, where the emblems that come with ScoutPages are put on first start; put your own images there too. lists: a new unit's lists, each a CSV file (name, description, cost, icon columns) in active/lists/. eventPositions: what Event Master and Health Officer are called (always there), and a new unit's other event positions, which it can rename or remove; access keeps a position's permissions when it's renamed.",
   "id": 2,
   "key": "pack",
   "name": "Pack",
@@ -384,6 +384,27 @@
         "title": "Annual Health and Medical Record (680-001) A/B/C",
         "short": "A/B/C",
         "url": "https://filestore.scouting.org/filestore/HealthSafety/pdf/680-001_AB.pdf"
+      }
+    ]
+  },
+  "lists": [
+    {
+      "name": "T-shirt sizes",
+      "description": "Youth and adult T-shirt sizes.",
+      "file": "t-shirt-sizes.csv"
+    }
+  ],
+  "eventPositions": {
+    "eventMaster": "Event Master",
+    "healthOfficer": "Health Officer",
+    "items": [
+      {
+        "title": "Quartermaster",
+        "access": "quartermaster"
+      },
+      {
+        "title": "Grubmaster",
+        "access": "grubmaster"
       }
     ]
   },

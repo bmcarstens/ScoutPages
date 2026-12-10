@@ -58,6 +58,7 @@ Every setting is an environment variable. See [`.env.example`](.env.example) for
 | `STORAGE_PROVIDER` | `local` · `azure` · `s3` · `gcs` |
 | `STORAGE_ENCRYPTION_KEY` | Base64 32-byte key. Blank = a key is generated and kept in `DATA_PROTECTION_PATH/storage.key` (back it up) |
 | `EMAIL_PROVIDER` | `none` · `smtp` · `sendgrid` · `mailgun` |
+| `SMTP_BACKUP_SERVERS` | Optional JSON list of backup SMTP relays, tried in order when the provider fails: `[{"host":"smtp2.example.org","port":587,"security":"starttls","username":"…","password":"…"}]` |
 | `AUTH_MICROSOFT_*`, `AUTH_GOOGLE_*`, `AUTH_APPLE_*`, `AUTH_FACEBOOK_*` | A provider is enabled when its client/app id is set |
 | `AUTH_ALLOW_LOCAL_LOGIN` | `true` / `false`: email + password accounts |
 | `DEPLOYMENT_MODE` | `single` (default): the site is one unit · `multi`: it hosts many units (see below) |
@@ -78,7 +79,7 @@ lost their phone (on the member's page; audited, and the member is emailed).
 **Forgot password.** **Forgot password?** on the sign-in page emails a link to choose a new password (it works for
 2 hours, once). The page answers the same whether or not the email has an account, so it can't be used to find out who's
 a member. Resetting clears a lockout, signs the account out everywhere else and signs you in. It needs email set up
-(`EMAIL_PROVIDER`); with `EMAIL_PROVIDER=none`, set `Logging__LogLevel__ScoutPages.Infrastructure.Email.LogOnlyEmailSender=Debug`
+(`EMAIL_PROVIDER`, then each of `SMTP_BACKUP_SERVERS` if it fails; a unit can also use its own SMTP server, SendGrid or Mailgun account from Admin > Email, which is tried first, and only relays on the public internet are allowed for it); with `EMAIL_PROVIDER=none`, set `Logging__LogLevel__ScoutPages.Infrastructure.Email.LogOnlyEmailSender=Debug`
 to see the link in the log while trying things out.
 
 **Linking a social login to an existing account.** On their own profile (**Sign-in methods**), a member can link
@@ -96,7 +97,8 @@ makes earlier documents unreadable. Documents are stored under random names, nev
 The kinds of unit (troop, pack, district, custom) are JSON files in the storage location, stored unencrypted, not
 built into the code. Each file sets the type's words (Scout/Cub Scout, patrol/den/committee, Scoutmaster…), a new
 unit's defaults (colors, logo, member ID label, user-menu link, whether youth get email and Messaging), its features
-(`scoutbookSync`) and its official ranks, positions, awards and health forms, with emblem file names.
+(`scoutbookSync`), its official ranks, positions, awards and health forms, with emblem file names, and the lists a new
+unit starts with (`lists`).
 
 - `config/unit-types/templates/`: the types that come with ScoutPages. Any that's missing is written at start-up; a
   template is never used as it is.
@@ -106,7 +108,10 @@ unit's defaults (colors, logo, member ID label, user-menu link, whether youth ge
   the file does the same for the built-in types).
 - `config/unit-types/active/icons/`: the images named by file name: a rank's, position's or award's `icon`
   (`"troop_eagle.jpg"`), a type's `logo` (`"district.svg"`) and the `icon` column of list CSVs (the default merit badge
-  list's `"merit-badge_camping.png"`). Every emblem that comes with ScoutPages is copied here
+  list's `"merit-badge_camping.png"`).
+- `config/unit-types/active/lists/`: the CSV files of the types' `lists` (`{ "name", "description", "file":
+  "merit-badges.csv" }`), copied once each at start-up like the icons (`config/unit-types/lists-installed.txt`).
+  Troops and districts start with T-shirt sizes and merit badges; packs and custom units with T-shirt sizes. Every emblem that comes with ScoutPages is copied here
   at start-up, each one once (listed in `config/unit-types/icons-installed.txt`): replace a file to change an emblem,
   delete it to have none, and add your own images for your own types. In source control they're all in
   `src/ScoutPages.Api/SeedData/unit-types/icons/`. (Type files from earlier versions without `icon`s still work: their
@@ -241,7 +246,11 @@ gender and date of birth.
 
 **Admin page.** One page, with a tab for each area, shown to the members who manage it. System Managers: **Unit**
 (name, address, type, sign-in, features), **Appearance**, **Email** (welcome emails, notifications, a test email), **Logs**,
-**Tools** (test accounts, sample content, site reset), and on the site's own unit **Environment** and **Units**. User
+**Tools** (test accounts, sample content, site reset; on a hosted unit of a multi-unit site, **Delete site**, which
+removes the unit with its members, content, settings and stored files after the same identity check as a reset and
+its address typed in; on the site's own unit, **Unit type files**, which puts back the unit type files, emblems and
+lists that come with ScoutPages, backing up each file it replaces in `config/unit-types/backup/`), and on the site's
+own unit **Environment** and **Units**. User
 Managers: **Groups & positions** (dens/patrols, positions, event positions, roles), **Ranks & awards** and **Health
 forms**. The earlier `/system` addresses redirect to it.
 
@@ -450,9 +459,16 @@ the columns `name`, `description`, `cost` and `icon` (only `name` is required). 
 a `data:` URL, the file name of an image in `config/unit-types/active/icons/` (`merit-badge_camping.png`), or a web
 address the server downloads; downloads only go to public internet addresses (never the
 server's own network, checked when connecting), up to 256 KB and 15 seconds each, and must be images. A CSV with any
-problem saves nothing and lists every problem by row. Two lists are added on first start: T-shirt sizes and all 141
-merit badges with their emblems (from scouting.org, Eagle-required ones marked). A list deleted later isn't re-added,
-and a list with the same name as an existing one is skipped. List item icons are kept in `icons/listitems/`.
+problem saves nothing and lists every problem by row. A new unit gets its unit type's lists (a troop: T-shirt sizes and
+all 141 merit badges with their emblems from scouting.org, Eagle-required ones marked). A list deleted later isn't
+re-added, and a list with the same name as an existing one is skipped. List item icons are kept in `icons/listitems/`.
+
+**Choosing list items per event.** A question that takes its options from a list shows every item with a checkbox
+(and a filter for long lists): an event offers only the items checked for it, and on events each item's cost can be
+set for that event (a merit badge session that costs more at one event than another). A cost left at the list's
+follows the list when it changes; one set for the event stays. Unchecking an item that was already chosen hides it
+and keeps the answers; checking it again brings them back. Items added to the list later are offered on questions
+that offer the whole list, and left unchecked on those that offer only some.
 
 **Drop-downs with icons.** Choices for ranks, dens/patrols, awards and question options show their icons; a
 drop-down falls back to the browser's own when none of its choices has an icon.
@@ -488,9 +504,13 @@ that earlier versions kept in the database) are moved into the unit's folder aut
 **Event attendees and positions.** Each event page lists everyone attending, grouped by den/patrol with their
 positions. Positions can only be given to attending scouts and registered leaders, and Event Managers can remove them
 from the attendee list or the RSVPs & positions page. The Events page and the dashboard show your own response and
-positions. The list of event positions is kept on Admin > Groups & positions. Built-in positions can't be removed: Event Master,
-Health Officer, Quartermaster, Senior Patrol Leader and Assistant Senior Patrol Leader (which also give access at the
-event), Patrol Leader, Assistant Patrol Leader and Grubmaster. Positions added there can.
+positions. The list of event positions is kept on Admin > Groups & positions. They come from the unit type's file
+(`eventPositions`): Event Master and Health Officer are always there, named by the file (`eventMaster`, `healthOfficer`)
+and can't be renamed or removed on the Admin page. A new unit gets the type's other positions (a troop: Senior Patrol
+Leader, Assistant Senior Patrol Leader, Patrol Leader, Assistant Patrol Leader, Quartermaster and Grubmaster; other types:
+Quartermaster and Grubmaster). The unit can rename or remove each of them, and add its own. A position's `access`
+(Quartermaster, Senior Patrol Leader and Assistant Senior Patrol Leader give access to the event's equipment and roster)
+stays with it when it's renamed. **Add the … event positions** brings back the type's positions that were removed.
 
 **Badges and dialogs.** Status badges sit at the right end of their row with even spacing. Dialogs open centered on
 the screen, and attaching an existing document closes the document finder.

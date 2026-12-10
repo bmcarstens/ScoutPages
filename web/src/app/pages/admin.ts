@@ -13,7 +13,8 @@ import { unitTypeInfo } from '../core/unit-types';
   imports: [FormsModule, LowerCasePipe, IconEdit, AdminTabs],
   template: `
   <app-admin-tabs [active]="section()" />
-  <p class="muted small">This is a {{ ut().name }} (its type is on the Unit tab), so only {{ ut().name | lowercase }} ranks, {{ unitWord() }}s, positions and health forms are shown.</p>
+  <p class="muted small">This is a {{ ut().name }} (its type is on the Unit tab), so only {{ ut().name | lowercase }} ranks, {{ unitWord() }}s, positions and health forms are shown.
+    <button class="secondary small" (click)="refreshDefaults()" title="Update the ranks, positions, awards, health forms and event position names that match the {{ ut().name | lowercase }} defaults, with their emblems">Refresh unit type defaults</button></p>
   @if (err()) { <div class="error">{{ err() }}</div> }
   @if (msg()) { <div class="ok">{{ msg() }}</div> }
   <div class="stack">
@@ -164,18 +165,36 @@ import { unitTypeInfo } from '../core/unit-types';
     </div>
     <div class="card">
       <h2 style="margin-top:0">Event positions <span class="muted small">({{ lookups.data().eventPositions.length }})</span></h2>
-      <p class="muted small">Positions Event Managers give to youth and registered leaders attending an event. Built-in positions can't be
-        removed: Event Master, Health Officer, Quartermaster, Senior Patrol Leader and Assistant Senior Patrol Leader (these also give access at
-        the event), Patrol Leader, Assistant Patrol Leader and Grubmaster.</p>
+      <p class="muted small">Positions Event Managers give to youth and registered leaders attending an event. The first two are always there and
+        named by the {{ ut().name | lowercase }} unit type; the others can be renamed or removed. Positions marked "gives access" (from the unit type)
+        let the person see the event's equipment and roster, and keep that when renamed.</p>
       @for (p of lookups.data().eventPositions; track p.id) {
-        <div class="between admin-row"><span>{{ p.title }}</span>
-          @if (p.canRemove) { <a href="" class="small" (click)="$event.preventDefault(); removeEventPos(p)">remove</a> }
-          @else { <span class="badge" title="Built-in positions can't be removed">built in</span> }</div>
+        <div class="between admin-row">
+          @if (renamingPos === p.id) {
+            <span class="row" style="flex:1;align-items:center;gap:.4rem">
+              <input [(ngModel)]="renameTitle" maxlength="100" aria-label="New title" (keydown.enter)="renameEventPos(p)" (keydown.escape)="renamingPos = null">
+              <button class="small" style="flex:0 0 auto" (click)="renameEventPos(p)" [disabled]="!renameTitle.trim()">Save</button>
+              <button class="small secondary" style="flex:0 0 auto" (click)="renamingPos = null">Cancel</button></span>
+          } @else {
+            <span>{{ p.title }}
+              @if (p.fixed) { <span class="badge" title="Always there; the unit type names it">always there</span> }
+              @else if (p.access) { <span class="badge" title="Sees the event's equipment and roster">gives access</span> }</span>
+            @if (!p.fixed) {
+              <span class="small" style="flex:0 0 auto">
+                <a href="" (click)="$event.preventDefault(); startRenameEventPos(p)">rename</a> ·
+                <a href="" (click)="$event.preventDefault(); removeEventPos(p)">remove</a></span>
+            }
+          }
+        </div>
       }
       <div class="row" style="margin-top:.6rem">
-        <label>Title <input [(ngModel)]="eventPos" maxlength="100" placeholder="Grubmaster"></label>
+        <label>Title <input [(ngModel)]="eventPos" maxlength="100" placeholder="Bugler"></label>
         <button style="flex:0 0 auto" (click)="addEventPos()" [disabled]="!eventPos.trim()">Add</button>
       </div>
+      <div class="actions" style="margin-top:.4rem">
+        <button class="secondary" (click)="addDefaultEventPos()">Add the {{ ut().name | lowercase }} event positions</button>
+      </div>
+      <p class="small muted">Brings back the unit type's event positions that were removed; renamed ones stay as they are.</p>
     </div>
     <div class="card">
       <h2 style="margin-top:0">Roles <span class="muted small">({{ lookups.data().roles.length }})</span></h2>
@@ -265,9 +284,34 @@ export class AdminPage {
   removeAward(id: number) { if (confirm('Remove this award from the list? Members who have it keep it.')) this.run(() => this.api.delete(`/api/lookups/awards/${id}`)); }
   eventPos = '';
   addEventPos() { this.run(async () => { await this.api.post('/api/lookups/event-positions', { title: this.eventPos }); this.eventPos = ''; }); }
+  renamingPos: number | null = null;
+  renameTitle = '';
+  startRenameEventPos(p: { id: number; title: string }) { this.renamingPos = p.id; this.renameTitle = p.title; }
+  renameEventPos(p: { id: number; title: string }) {
+    const title = this.renameTitle.trim();
+    if (!title || title === p.title) { this.renamingPos = null; return; }
+    this.run(async () => { await this.api.put(`/api/lookups/event-positions/${p.id}`, { title }); this.renamingPos = null; });
+  }
+  addDefaultEventPos() {
+    this.run(async () => {
+      const r = await this.api.post<{ added: number; restored: number }>('/api/lookups/event-positions/defaults');
+      this.msg.set(r.added || r.restored ? `Added ${r.added} and brought back ${r.restored} event position(s).` : 'All of the unit type\'s event positions are already there.');
+    });
+  }
   removeEventPos(p: { id: number; title: string }) {
     if (confirm(`Remove ${p.title} from the event positions? Events that already used it keep showing it.`))
       this.run(() => this.api.delete(`/api/lookups/event-positions/${p.id}`));
+  }
+  /** Updates the items that match the unit type's defaults (names, details, emblems); nothing is added or removed. */
+  refreshDefaults() {
+    const t = this.ut().name.toLowerCase();
+    if (!confirm(`Refresh from the ${t} defaults? Ranks, positions, awards and health forms with the same names as the ${t} defaults get the defaults' spelling, details and emblems (an emblem you uploaded for one of them is replaced). Event Master and Health Officer get the ${t}'s names. Anything else, including items you renamed or added, is left as it is.`)) return;
+    this.run(async () => {
+      const r = await this.api.post<any>('/api/lookups/refresh-defaults');
+      const parts = [['rank', r.ranks], ['position', r.positions], ['award', r.awards], ['health form', r.healthForms], ['event position name', r.eventPositions]]
+        .filter(([, n]) => n).map(([w, n]) => `${n} ${w}${n === 1 ? '' : 's'}`);
+      this.msg.set(parts.length ? `Updated ${parts.join(', ')} (${r.icons} emblem${r.icons === 1 ? '' : 's'} replaced).` : `Everything that matches the ${t} defaults is already up to date.`);
+    });
   }
   /** Adds the official positions (set cub or scouts) or the common awards, with emblems. */
   addDefaults(kind: 'positions' | 'awards', set?: string) {

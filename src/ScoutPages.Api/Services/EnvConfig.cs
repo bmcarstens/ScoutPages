@@ -37,6 +37,7 @@ public static class EnvConfig
         ("SMTP_SECURITY", "Email:SmtpSecurity", "SMTP encryption: auto, ssl, starttls or none."),
         ("SMTP_USERNAME", "Email:SmtpUsername", "User name for the SMTP relay. Blank = no sign-in."),
         ("SMTP_PASSWORD", "Email:SmtpPassword", "Password for the SMTP relay."),
+        ("SMTP_BACKUP_SERVERS", "Email:SmtpBackups", "Optional: backup SMTP relays tried in order when the email provider fails, as a JSON list: [{\"host\": \"smtp.example.org\", \"port\": 587, \"security\": \"starttls\", \"username\": \"…\", \"password\": \"…\"}] (security and sign-in as for SMTP_SECURITY and SMTP_USERNAME; works with any EMAIL_PROVIDER, including none)."),
         ("EMAIL_API_KEY", "Email:ApiKey", "API key for SendGrid or Mailgun."),
         ("EMAIL_API_DOMAIN", "Email:ApiDomain", "Mailgun only: the sending domain."),
         ("EMAIL_API_BASE_URL", "Email:ApiBaseUrl", "Mailgun only: the API address (https://api.eu.mailgun.net for EU accounts)."),

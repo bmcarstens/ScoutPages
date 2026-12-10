@@ -78,6 +78,36 @@ public class EmailSettings
     public string ApiDomain { get; set; } = string.Empty;
     /// <summary>Mailgun API base (https://api.mailgun.net or https://api.eu.mailgun.net).</summary>
     public string ApiBaseUrl { get; set; } = string.Empty;
+    /// <summary>
+    /// SMTP_BACKUP_SERVERS: a JSON list of SMTP servers tried in order when the provider above fails:
+    /// [{ "host": "smtp.example.org", "port": 587, "security": "starttls", "username": "…", "password": "…" }].
+    /// </summary>
+    public string SmtpBackups { get; set; } = string.Empty;
+
+    /// <summary>The backup SMTP servers (SmtpBackups); an error when it isn't a JSON list of servers with a host.</summary>
+    public List<SmtpServer> BackupServers()
+    {
+        if (string.IsNullOrWhiteSpace(SmtpBackups)) return [];
+        var list = System.Text.Json.JsonSerializer.Deserialize<List<SmtpServer>>(SmtpBackups,
+            new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
+        if (list.Any(s => string.IsNullOrWhiteSpace(s.Host)))
+            throw new FormatException("Every backup SMTP server needs a host.");
+        return list;
+    }
+
+    /// <summary>The primary SMTP server (Provider smtp).</summary>
+    public SmtpServer PrimarySmtp() => new() { Host = SmtpHost, Port = SmtpPort, Security = SmtpSecurity, Username = SmtpUsername, Password = SmtpPassword };
+}
+
+/// <summary>An SMTP relay and its sign-in (none when Username is blank).</summary>
+public class SmtpServer
+{
+    public string Host { get; set; } = string.Empty;
+    public int Port { get; set; } = 587;
+    /// <summary>auto | ssl | starttls | none</summary>
+    public string Security { get; set; } = "auto";
+    public string Username { get; set; } = string.Empty;
+    public string Password { get; set; } = string.Empty;
 }
 
 public class AuthSettings

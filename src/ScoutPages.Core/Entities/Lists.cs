@@ -28,6 +28,11 @@ public interface IListOption
     string Text { get; set; }
     int SortOrder { get; set; }
     int? ListItemId { get; set; }
+    /// <summary>
+    /// Its list item was unchecked on this question: kept (soft-deleted) so the item stays off when the list changes,
+    /// and brought back with its answers when it's checked again.
+    /// </summary>
+    bool Excluded { get; set; }
     bool IsDeleted { get; set; }
     DateTime? DeletedAt { get; set; }
 }

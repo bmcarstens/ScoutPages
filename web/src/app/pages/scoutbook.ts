@@ -73,6 +73,7 @@ interface Sets { both: string[]; onlyScoutbook: string[]; onlyScoutPages: string
       @if (synced(); as sy) {
         <div class="ok small" style="margin-top:.4rem">Saved {{ sy.displayName }}'s Member Record{{ sy.rank?.status === 'updated' ? ' and rank' : '' }}.
           <a [routerLink]="['/people', sy.userId]">See their profile</a></div>
+        @if (sy.nameNote) { <div class="warn small">Synced, but the names differ: {{ sy.nameNote }}</div> }
         <div class="table-wrap small" style="margin-top:.4rem"><table>
           <tr><th>Matched on</th><th>Scoutbook</th><th>ScoutPages</th><th></th></tr>
           <tr><td>Member ID</td><td>{{ sy.match.memberId.scoutbook }}</td><td>{{ sy.match.memberId.scoutPages }}</td><td>{{ sy.match.memberId.matches ? '✓ same' : '≠ differs' }}</td></tr>
@@ -91,7 +92,8 @@ interface Sets { both: string[]; onlyScoutbook: string[]; onlyScoutPages: string
       @if (allResult(); as a) {
         <div style="margin-top:.6rem">
           <div [class.ok]="!a.stopped && !a.failed" [class.warn]="a.stopped || a.failed" class="small">
-            Synced {{ a.synced }} · ranks updated {{ a.ranksUpdated ?? 0 }} · not in Scoutbook {{ a.notFound }} · failed {{ a.failed }}@if (a.stopped) { · {{ a.stopped }} }</div>
+            Synced {{ a.synced }} · ranks updated {{ a.ranksUpdated ?? 0 }} · not in Scoutbook {{ a.notFound }} · failed {{ a.failed }}@if (namesDiffer(a)) { · names differ {{ namesDiffer(a) }} }@if (a.stopped) { · {{ a.stopped }} }</div>
+          <div class="actions" style="margin-top:.3rem"><button class="secondary" (click)="downloadAll(a)">Download results (CSV)</button></div>
           @for (e of a.rosterErrors; track $index) { <div class="warn small">{{ e }}</div> }
           <details style="margin-top:.4rem"><summary class="small">Each member ({{ a.results.length }})</summary>
             <div class="table-wrap"><table>
@@ -99,6 +101,7 @@ interface Sets { both: string[]; onlyScoutbook: string[]; onlyScoutPages: string
               @for (x of a.results; track x.userId) {
                 <tr><td><a [routerLink]="['/people', x.userId]">{{ x.displayName }}</a></td><td>{{ x.memberId }}</td>
                   <td>{{ x.status === 'synced' ? 'Synced' : x.status === 'notFound' ? 'Not on the Scoutbook rosters' : 'Failed' }}
+                    @if (x.nameNote) { <div class="warn small">{{ x.nameNote }}</div> }
                     @for (e of x.errors ?? []; track $index) { <div class="muted small">{{ e }}</div> }</td>
                   <td class="small">
                     @if (x.match?.name) {
@@ -131,7 +134,7 @@ interface Sets { both: string[]; onlyScoutbook: string[]; onlyScoutPages: string
           <div><strong>{{ r.scoutbook.name }}</strong> <span class="muted small">{{ r.scoutbook.isYouth ? 'Youth' : 'Adult' }}</span></div>
           <div class="small">Member ID {{ r.scoutbook.memberId }}@if (r.scoutbook.userId) { · Scoutbook user {{ r.scoutbook.userId }} }</div>
           @if (r.scoutbook.isYouth) { <div>Rank: {{ r.scoutbook.rank || '—' }}</div> }
-          @else { <div>Youth Protection Training: {{ r.scoutbook.yptExpiresOn ? (r.scoutbook.yptStatus === 'expired' ? 'expired ' : 'expires ') + (r.scoutbook.yptExpiresOn | date: 'mediumDate') : 'not found in the roster' }}</div> }
+          @else { <div>Youth Protection Training: {{ r.scoutbook.yptExpiresOn ? (r.scoutbook.yptStatus === 'expired' ? 'expired ' : 'expires ') + (r.scoutbook.yptExpiresOn | date: 'mediumDate') : 'not found in Scoutbook' }}</div> }
           @for (s of sections; track s.key) {
             @if (s.key !== 'meritBadges' && s.key !== 'ranks' || r.scoutbook.isYouth) {
               <h3 class="group-heading" style="margin-top:.8rem">{{ s.label }} ({{ r.scoutbook[s.key].length }})</h3>
@@ -238,6 +241,38 @@ export class ScoutbookPage {
   }
   syncingAll = signal(false);
   allResult = signal<any>(null);
+
+  /** How many synced members have a different name in Scoutbook. */
+  namesDiffer(a: any) { return (a.results ?? []).filter((x: any) => x.nameNote).length; }
+
+  /** Saves the Sync all results as a CSV file. */
+  downloadAll(a: any) {
+    const cell = (v: unknown) => {
+      let t = v == null ? '' : String(v);
+      if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;  // not run as a formula by spreadsheets
+      return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+    };
+    const status = (x: any) => x.status === 'synced' ? 'Synced' : x.status === 'notFound' ? 'Not on the Scoutbook rosters' : 'Failed';
+    const rows: unknown[][] = [['Member', 'Member ID', 'Result', 'Scoutbook name', 'Name note', 'Roster', 'Member type (Scoutbook / ScoutPages)',
+      'Rank before', 'Rank after', 'Rank result', 'Ranks', 'Merit badges', 'Awards', 'Positions', 'YPT expires', 'YPT updated', 'Problems']];
+    for (const x of a.results ?? []) {
+      const m = x.match, r = x.rank && x.rank.status !== 'notYouth' ? x.rank : null;
+      rows.push([x.displayName, x.memberId, status(x), m?.name?.scoutbook ?? x.scoutbookName, x.nameNote, m?.roster,
+        m?.memberType ? `${m.memberType.scoutbook} / ${m.memberType.scoutPages}` : '',
+        r?.before, r?.status === 'updated' ? r.after : r?.before, r ? this.rankText(r) : '',
+        x.counts?.ranks, x.counts?.meritBadges, x.counts?.awards, x.counts?.positions,
+        x.yptExpiresOn, x.status === 'synced' && x.yptExpiresOn ? (x.yptUpdated ? 'Yes' : 'No') : '',
+        [...(x.errors ?? []), ...(m?.memberId?.note ? [m.memberId.note] : [])].join(' ')]);
+    }
+    rows.push([], ['Synced', a.synced], ['Ranks updated', a.ranksUpdated ?? 0], ['Not in Scoutbook', a.notFound], ['Failed', a.failed]);
+    if (a.stopped) rows.push(['Stopped', a.stopped]);
+    for (const e of a.rosterErrors ?? []) rows.push(['Roster problem', e]);
+    const csv = rows.map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
+    const el = document.createElement('a');
+    el.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' }));
+    el.download = `scoutbook-sync-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}.csv`; el.click();
+    setTimeout(() => URL.revokeObjectURL(el.href), 10000);
+  }
 
   async syncAll() {
     if (!this.org.trim()) return;

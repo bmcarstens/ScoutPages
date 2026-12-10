@@ -166,17 +166,15 @@ public class ScoutbookController(ScoutbookClient scoutbook, IMemoryCache cache, 
         try { f = await FetchAsync(Current!, memberId, req.OrganizationGuid!.Trim(), ct); }
         catch (ExpiredException) { return Expired(); }
         if (!f.Found) return Problem400($"Member ID {memberId} isn't on this unit's Scoutbook rosters, so there's nothing to sync.");
-        if (!SameSurname(user.DisplayName, f.Name))
-            return BadRequest(new { error = $"Scoutbook's member {memberId} is {f.Name ?? "unnamed"}, not {user.DisplayName}. Check the member ID on their profile.",
-                match = Match(user, f, memberId) });
+        var nameNote = NameNote(user, f, memberId);
         var record = f.ToRecord();
         user.MemberRecord = record.ToJson();
         var ypt = ApplyYpt(user, f);
         var rank = ApplyRank(user, f, await UnitRanksAsync(ct));
         await db.SaveChangesAsync(ct);
         await audit.LogAsync("MemberRecordSynced", "User", user.Id,
-            $"source=Scoutbook; memberId={memberId}; ranks={record.Ranks.Count}; meritBadges={record.MeritBadges.Count}; awards={record.Awards.Count}; positions={record.Positions.Count}; ypt={ypt}; rank={rank.Audit}");
-        return Ok(new { userId = user.Id, user.DisplayName, memberRecord = record, f.Errors, yptUpdated = ypt != "unchanged",
+            $"source=Scoutbook; memberId={memberId}; ranks={record.Ranks.Count}; meritBadges={record.MeritBadges.Count}; awards={record.Awards.Count}; positions={record.Positions.Count}; ypt={ypt}; rank={rank.Audit}{(nameNote == null ? "" : $"; scoutbookName={f.Name}")}");
+        return Ok(new { userId = user.Id, user.DisplayName, memberRecord = record, f.Errors, nameNote, yptUpdated = ypt != "unchanged",
             rank = rank.Result, rankUpdated = rank.Result.Status == "updated", match = Match(user, f, memberId) });
     }
 
@@ -231,23 +229,17 @@ public class ScoutbookController(ScoutbookClient scoutbook, IMemoryCache cache, 
             try
             {
                 var f = await FetchAsync(s, memberId, org, ct, rosters);
-                if (!SameSurname(u.DisplayName, f.Name))
-                {
-                    failed++;
-                    results.Add(new { userId = u.Id, u.DisplayName, memberId, status = "failed", errors = new[] { $"Scoutbook's member {memberId} is {f.Name ?? "unnamed"}." },
-                        match = Match(u, f, memberId) });
-                    continue;
-                }
+                var nameNote = NameNote(u, f, memberId);
                 var record = f.ToRecord();
                 u.MemberRecord = record.ToJson();
                 var ypt = ApplyYpt(u, f);
                 var rank = ApplyRank(u, f, unitRanks);
                 await db.SaveChangesAsync(ct);
                 await audit.LogAsync("MemberRecordSynced", "User", u.Id,
-                    $"source=Scoutbook; memberId={memberId}; ranks={record.Ranks.Count}; meritBadges={record.MeritBadges.Count}; awards={record.Awards.Count}; positions={record.Positions.Count}; ypt={ypt}; rank={rank.Audit}; all=true");
+                    $"source=Scoutbook; memberId={memberId}; ranks={record.Ranks.Count}; meritBadges={record.MeritBadges.Count}; awards={record.Awards.Count}; positions={record.Positions.Count}; ypt={ypt}; rank={rank.Audit}{(nameNote == null ? "" : $"; scoutbookName={f.Name}")}; all=true");
                 synced++;
                 if (rank.Result.Status == "updated") ranksUpdated++;
-                results.Add(new { userId = u.Id, u.DisplayName, memberId, status = "synced", f.Errors,
+                results.Add(new { userId = u.Id, u.DisplayName, memberId, status = "synced", f.Errors, nameNote, scoutbookName = f.Name,
                     counts = new { ranks = record.Ranks.Count, meritBadges = record.MeritBadges.Count, awards = record.Awards.Count, positions = record.Positions.Count },
                     yptExpiresOn = record.YptExpiresOn, yptUpdated = ypt != "unchanged", rank = rank.Result, match = Match(u, f, memberId) });
             }
@@ -269,10 +261,13 @@ public class ScoutbookController(ScoutbookClient scoutbook, IMemoryCache cache, 
         return Ok(new { synced, notFound, failed, ranksUpdated, stopped = (string?)null, rosterErrors = rosters.Errors, results });
     }
 
-    /// <summary>
-    /// Whether Scoutbook's name for a member ID has the same last name as the ScoutPages member: a member ID typed onto the
-    /// wrong profile (or someone else's, on purpose) doesn't bring another person's training dates and records with it.
-    /// </summary>
+    /// <summary>Whether Scoutbook's name for a member ID has the same last name as the ScoutPages member (shown in the match details).</summary>
+    /// <summary>A note when Scoutbook's name for the member ID isn't the ScoutPages member's name (synced anyway); else null.</summary>
+    private static string? NameNote(User u, Fetched f, string memberId) =>
+        SameName(u.DisplayName, f.Name) ? null
+        : SameSurname(u.DisplayName, f.Name) ? $"Scoutbook calls member {memberId} {f.Name ?? "(no name)"}, not {u.DisplayName}."
+        : $"Scoutbook's member {memberId} is {f.Name ?? "unnamed"}, a different last name from {u.DisplayName}. Check the member ID on their profile.";
+
     private static bool SameSurname(string? ours, string? theirs)
     {
         static string? Last(string? name) => name?.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries)
@@ -442,11 +437,57 @@ public class ScoutbookController(ScoutbookClient scoutbook, IMemoryCache cache, 
             .Select(kv => kv.Value!.DeepClone()).ToArray()));
         var positions = leadership.Items.Concat(rosterPositions).DistinctBy(p => (p.Name, p.StartDate)).ToList();
         var rank = LatestRank(ranks.Items) ?? Pick(entry, "currentRank", "rankName", "highestRanksAwarded", "rank");
+
+        // Youth Protection Training (adults): the later of the roster's date and the one in their training record.
+        DateOnly? ypt = null; JsonNode? trainingRaw = null;
+        if (!isYouth)
+        {
+            ypt = YptExpiration(entry);
+            if (userId != null)
+            {
+                var (date, raw, error) = await TrainingYptAsync(s, userId, ct);
+                trainingRaw = raw;
+                if (date is { } d && (ypt == null || d > ypt)) ypt = d;
+                if (error != null && ypt == null) errors.Add(error);
+            }
+        }
         return new Fetched(true, errors, name, Pick(entry, "memberId", "memberID", "bsaMemberId"), userId, isYouth, rank,
             ranks.Items, badges.Items, awards.Items, positions,
-            new { roster = Redact(entry), ranks = ranks.Raw, meritBadges = badges.Raw, awards = awards.Raw, leadership = leadership.Raw },
-            // Youth Protection Training: adults, from the adult roster (when Scoutbook includes it).
-            isYouth ? null : YptExpiration(entry));
+            new { roster = Redact(entry), ranks = ranks.Raw, meritBadges = badges.Raw, awards = awards.Raw, leadership = leadership.Raw, training = trainingRaw },
+            ypt);
+    }
+
+    /// <summary>
+    /// Scoutbook paths for an adult's training record, tried in order until one gives a Youth Protection Training
+    /// expiration (Scoutbook's API is undocumented, so more than one is tried).
+    /// </summary>
+    private static readonly string[] TrainingPaths = ["/advancements/v2/{0}/trainings/ypt", "/advancements/v2/users/{0}/trainings"];
+
+    /// <summary>
+    /// When an adult's Youth Protection Training expires, from their Scoutbook training record. An error only when no
+    /// path could be read. Reads only.
+    /// </summary>
+    private async Task<(DateOnly? Date, JsonNode? Raw, string? Error)> TrainingYptAsync(Session s, string userId, CancellationToken ct)
+    {
+        string? error = null; JsonNode? firstRaw = null;
+        foreach (var path in TrainingPaths)
+        {
+            try
+            {
+                var json = await scoutbook.GetAsync(s, string.Format(path, Uri.EscapeDataString(userId)), ct);
+                firstRaw ??= Redact(json);
+                // The YPT path's whole answer is about Youth Protection, so its dates count wherever they're kept.
+                var dates = path.EndsWith("/ypt") ? new JsonObject { ["ypt"] = json?.DeepClone() } : json;
+                if (YptExpiration(dates) is { } d) return (d, Redact(json), null);
+                error = null;
+            }
+            catch (ScoutbookException ex)
+            {
+                if (ex.Status == 401) throw new ExpiredException();
+                if (firstRaw == null) error = "Training record: " + ex.Message;
+            }
+        }
+        return (null, firstRaw, error);
     }
 
     private const string BadgeCatalogKey = "scoutbook:merit-badge-images";

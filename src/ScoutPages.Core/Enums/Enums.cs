@@ -141,6 +141,12 @@ public static class EventPositions
         _ => p.ToString(),
     };
 
+    /// <summary>
+    /// Always there, named by the unit type and not editable on the Admin page: Event Master and Health Officer. The
+    /// other positions come from the unit type too but each unit can rename or remove them.
+    /// </summary>
+    public static bool IsFixed(EventPosition p) => p is EventPosition.EventMaster or EventPosition.HealthOfficer;
+
     /// <summary>Positions only one person can hold at an event.</summary>
     public static bool OnePerEvent(EventPosition p) => p is EventPosition.EventMaster or EventPosition.HealthOfficer;
 

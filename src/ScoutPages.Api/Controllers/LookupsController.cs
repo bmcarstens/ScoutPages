@@ -31,9 +31,17 @@ public class LookupsController(AppDbContext db, Audit audit, SiteAssets assets, 
             positions = (await db.Positions.AsNoTracking().Where(p => p.OrgType == org).OrderBy(p => p.Ordinal).ThenBy(p => p.Title)
                     .Select(p => new { p.Id, p.Title, p.OrgType, p.UserType, p.Ordinal, p.IconVersion }).ToListAsync())
                 .Select(p => new { p.Id, p.Title, p.OrgType, p.UserType, p.Ordinal, iconUrl = ImageSniffer.IconUrl("positions", p.Id, p.IconVersion) }),
+            // fixed: Event Master and Health Officer (named by the unit type); access: the permissions a position carries.
             eventPositions = (await db.EventPositionTypes.AsNoTracking().Where(p => p.OrgType == null || p.OrgType == org).OrderBy(p => p.Title)
                     .Select(p => new { p.Id, p.Title, p.Builtin }).ToListAsync())
-                .Select(p => new { p.Id, p.Title, p.Builtin, canRemove = p.Builtin == null }),
+                .OrderBy(p => p.Builtin is { } b && EventPositions.IsFixed(b) ? (int)b : 100).ThenBy(p => p.Title)
+                .Select(p => new
+                {
+                    p.Id, p.Title, p.Builtin,
+                    @fixed = p.Builtin is { } b && EventPositions.IsFixed(b),
+                    canRemove = !(p.Builtin is { } f && EventPositions.IsFixed(f)),
+                    access = p.Builtin is { } a && EventPositions.GrantsAccess(a),
+                }),
             roles = await db.Roles.AsNoTracking().OrderBy(r => r.Title).Select(r => new { r.Id, r.Title, r.UserTypes }).ToListAsync(),
             awards = (await db.Awards.AsNoTracking().OrderBy(a => a.Title).Select(a => new { a.Id, a.Title, a.Description, a.IconVersion }).ToListAsync())
                 .Select(a => new { a.Id, a.Title, a.Description, iconUrl = ImageSniffer.IconUrl("awards", a.Id, a.IconVersion) }),
@@ -67,17 +75,27 @@ public class LookupsController(AppDbContext db, Audit audit, SiteAssets assets, 
 
     public record EventPositionRequest(string Title);
 
-    /// <summary>User Manager or Event Manager: adds an event position. Added positions are titles only; built-in ones carry the permissions.</summary>
+    private bool CanEditEventPositions => Me.Has(SystemRoles.UserManager) || Me.Has(SystemRoles.EventManager);
+
+    /// <summary>The title, or why it can't be used (empty, too long, or another of the unit's event positions has it).</summary>
+    private async Task<(string Title, string? Problem)> EventPositionTitleAsync(string? requested, int? except = null)
+    {
+        var title = requested?.Trim() ?? "";
+        if (title.Length is 0 or > 100) return (title, "Enter a title of up to 100 characters.");
+        var org = UnitType;
+        if (await db.EventPositionTypes.AnyAsync(p => p.Id != except && p.Title == title && (p.OrgType == null || p.OrgType == org)))
+            return (title, $"There's already an event position called {title}.");
+        return (title, null);
+    }
+
+    /// <summary>User Manager or Event Manager: adds an event position (a title only; the unit type's positions carry the permissions).</summary>
     [Authorize, HttpPost("event-positions")]
     public async Task<IActionResult> AddEventPosition([FromBody] EventPositionRequest req)
     {
-        if (!Me.Has(SystemRoles.UserManager) && !Me.Has(SystemRoles.EventManager)) return Forbidden();
-        var title = req.Title?.Trim() ?? "";
-        if (title.Length is 0 or > 100) return Problem400("Enter a title of up to 100 characters.");
-        var org = UnitType;
-        if (await db.EventPositionTypes.AnyAsync(p => p.Title == title && (p.OrgType == null || p.OrgType == org)))
-            return Problem400($"There's already an event position called {title}.");
-        var p = new EventPositionType { Title = title };
+        if (!CanEditEventPositions) return Forbidden();
+        var (title, problem) = await EventPositionTitleAsync(req.Title);
+        if (problem != null) return Problem400(problem);
+        var p = new EventPositionType { Title = title, OrgType = UnitType };
         db.EventPositionTypes.Add(p);
         await db.SaveChangesAsync();
         await audit.LogAsync("EventPositionTypeAdded", "EventPositionType", p.Id, title);
@@ -85,21 +103,50 @@ public class LookupsController(AppDbContext db, Audit audit, SiteAssets assets, 
     }
 
     /// <summary>
-    /// User Manager or Event Manager: removes an event position added on the Admin page. Built-in positions (Event Master,
-    /// Health Officer, Quartermaster, SPL, ASPL, Patrol Leader, Assistant Patrol Leader, Grubmaster) can't be removed.
-    /// Events that already used it keep showing it.
+    /// User Manager or Event Manager: renames an event position. A position that carries permissions keeps them. Event
+    /// Master and Health Officer are named by the unit type (its file's eventPositions), not here.
+    /// </summary>
+    [Authorize, HttpPut("event-positions/{id:int}")]
+    public async Task<IActionResult> RenameEventPosition(int id, [FromBody] EventPositionRequest req)
+    {
+        if (!CanEditEventPositions) return Forbidden();
+        var p = await db.EventPositionTypes.FirstOrDefaultAsync(x => x.Id == id);
+        if (p == null) return NotFound();
+        if (p.Builtin is { } b && EventPositions.IsFixed(b)) return Problem400($"{p.Title} is named by the unit type, so it can't be renamed here.");
+        var (title, problem) = await EventPositionTitleAsync(req.Title, id);
+        if (problem != null) return Problem400(problem);
+        var old = p.Title;
+        p.Title = title;
+        await db.SaveChangesAsync();
+        await audit.LogAsync("EventPositionTypeRenamed", "EventPositionType", id, $"{old} → {title}");
+        return NoContent();
+    }
+
+    /// <summary>
+    /// User Manager or Event Manager: removes an event position; Event Master and Health Officer can't be removed. Events
+    /// that already used it keep showing it, and "Add the event positions" brings back the unit type's.
     /// </summary>
     [Authorize, HttpDelete("event-positions/{id:int}")]
     public async Task<IActionResult> RemoveEventPosition(int id)
     {
-        if (!Me.Has(SystemRoles.UserManager) && !Me.Has(SystemRoles.EventManager)) return Forbidden();
+        if (!CanEditEventPositions) return Forbidden();
         var p = await db.EventPositionTypes.FirstOrDefaultAsync(x => x.Id == id);
         if (p == null) return NotFound();
-        if (p.Builtin != null) return Problem400($"{p.Title} is built in, so it can't be removed.");
+        if (p.Builtin is { } b && EventPositions.IsFixed(b)) return Problem400($"{p.Title} is always there, so it can't be removed.");
         db.EventPositionTypes.Remove(p);
         await db.SaveChangesAsync();
         await audit.LogAsync("EventPositionTypeRemoved", "EventPositionType", id, p.Title);
         return NoContent();
+    }
+
+    /// <summary>User Manager or Event Manager: adds the unit type's event positions (bringing back removed ones; renamed ones stay as they are).</summary>
+    [Authorize, HttpPost("event-positions/defaults")]
+    public async Task<IActionResult> AddDefaultEventPositions()
+    {
+        if (!CanEditEventPositions) return Forbidden();
+        var r = await catalog.AddEventPositionsAsync(UnitTypes.Get(UnitType));
+        await audit.LogAsync("DefaultEventPositionsAdded", detail: $"added={r.Added} restored={r.Restored}");
+        return Ok(new { added = r.Added, restored = r.Restored });
     }
 
     public record PositionRequest(string Title, UserType UserType);
@@ -227,6 +274,21 @@ public class LookupsController(AppDbContext db, Audit audit, SiteAssets assets, 
         var r = await catalog.AddPositionsAsync(type);
         await audit.LogAsync("DefaultPositionsAdded", detail: $"{r.SetName}: added={r.Added} restored={r.Restored} icons={r.Icons}");
         return Ok(new { added = r.Added, restored = r.Restored, icons = r.Icons, set = r.SetName, shown = true });
+    }
+
+    /// <summary>
+    /// User Manager: brings the unit's ranks, positions, awards, health forms and Event Master / Health Officer names that
+    /// match its unit type's file (by title) up to date with it, emblems included. Nothing is added or removed: the
+    /// unit's own items, and ones it renamed, are left as they are.
+    /// </summary>
+    [Authorize, HttpPost("refresh-defaults")]
+    public async Task<IActionResult> RefreshDefaults()
+    {
+        if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        var r = await catalog.RefreshDefaultsAsync(UnitTypes.Get(UnitType));
+        await audit.LogAsync("UnitTypeDefaultsRefreshed",
+            detail: $"ranks={r.Ranks} positions={r.Positions} awards={r.Awards} healthForms={r.HealthForms} eventPositions={r.EventPositions} icons={r.Icons}");
+        return Ok(new { ranks = r.Ranks, positions = r.Positions, awards = r.Awards, healthForms = r.HealthForms, eventPositions = r.EventPositions, icons = r.Icons });
     }
 
     // ───────────── Awards: remove all, add the common awards ─────────────

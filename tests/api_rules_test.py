@@ -246,6 +246,24 @@ check("profile card shows position icon", card2["positions"][0]["iconUrl"], card
 check("member page shows rank icon", req("GET", f"/api/users/{ids['S']}", token=A)[1]["rankIconUrl"])
 check("UM removes an icon", req("DELETE", f"/api/lookups/ranks/{tender['id']}/icon", token=A)[0] == 204
       and req("GET", f"/api/users/{ids['S']}", token=A)[1]["rankIconUrl"] is None)
+# Refresh unit type defaults: matching items get the file's details and emblems; the unit's own are left alone
+check("only User Managers refresh the unit type defaults", req("POST", "/api/lookups/refresh-defaults", token=G)[0] == 403)
+own_rank = req("POST", "/api/lookups/ranks", {"title": "Dragon"}, A)[1]["id"]
+req("PUT", f"/api/lookups/ranks/{own_rank}/icon", token=A, files=icon_file)
+before = {r["title"]: r["iconUrl"] for r in req("GET", "/api/lookups")[1]["ranks"]}
+pos_before = {p["id"]: p["iconUrl"] for p in req("GET", "/api/lookups")[1]["positions"]}
+s, b = req("POST", "/api/lookups/refresh-defaults", token=A)
+L2 = req("GET", "/api/lookups")[1]
+after = {r["title"]: r["iconUrl"] for r in L2["ranks"]}
+pos_after = {p["id"]: p["iconUrl"] for p in L2["positions"]}
+check("refreshing replaces the emblems of matching ranks, positions and awards (uploaded or removed)", s == 200 and b["icons"] == 4
+      and b["ranks"] == 2 and b["positions"] == 1 and b["awards"] >= 1 and after["Star"] != before["Star"] and after["Tenderfoot"]
+      and pos_after[sm_pos["id"]] != pos_before[sm_pos["id"]]
+      and req("GET", after["Star"], raw=True)[1] != req("GET", before["Dragon"], raw=True)[1], (b, before, after))
+check("...leaves the unit's own items as they are", after["Dragon"] == before["Dragon"] and req("GET", after["Dragon"], raw=True)[1] == png_icon)
+check("...and a second refresh finds nothing to change", req("POST", "/api/lookups/refresh-defaults", token=A)[1]
+      == {"ranks": 0, "positions": 0, "awards": 0, "healthForms": 0, "eventPositions": 0, "icons": 0})
+req("DELETE", f"/api/lookups/ranks/{own_rank}", token=A)
 check("full profile still restricted", req("GET", f"/api/users/{ids['D']}", token=S)[0] == 403)
 check("contact declines", req("POST", f"/api/users/relationship-requests/{creq['id']}/decline", token=C)[0] == 204
       and req("GET", f"/api/users/{ids['S']}", token=S)[1]["emergencyContacts"] == [] and req("GET", "/api/users/relationship-requests", token=C)[1] == [])
@@ -281,6 +299,12 @@ check("files are in the unit's folder (its organization id)", all(os.path.relpat
       and any(os.path.relpath(f, root).split(os.sep)[0] == "1" for f in files), [os.path.relpath(f, root) for f in files][:5])
 check("unit type files are written to storage on first start, unencrypted", any(os.path.relpath(f, root).replace(os.sep, "/") == "config/unit-types/active/troop.json"
       and b'"key": "troop"' in open(f, "rb").read() for f in files) and any("config/unit-types/templates/district.json" in f.replace(os.sep, "/") for f in files))
+rel = {os.path.relpath(f, root).replace(os.sep, "/") for f in files}
+check("the emblems and list files that come with ScoutPages are copied beside the unit types",
+      {"config/unit-types/active/icons/troop_eagle.jpg", "config/unit-types/active/icons/merit-badge_camping.png",
+       "config/unit-types/active/lists/merit-badges.csv", "config/unit-types/active/lists/t-shirt-sizes.csv"} <= rel)
+types = {t["key"]: t for t in req("GET", "/api/units/types")[1]}
+check("each unit type names its lists", types["troop"]["lists"] == ["T-shirt sizes", "Merit badges"] and types["pack"]["lists"] == ["T-shirt sizes"], types.get("pack"))
 def confirm(token, password="Password1234"):
     """Confirms identity (re-login) and returns the X-Reauth header for opening health forms."""
     s, b = req("POST", "/api/auth/reauth", {"password": password}, token)
@@ -372,12 +396,17 @@ check("questions replaced, not duplicated", len(d2["questions"]) == 3, len(d2["q
 shirt, badge, mb = d2["questions"]; xxl = shirt["options"][1]["id"]
 # Positions
 EP = {p["title"]: p for p in req("GET", "/api/lookups")[1]["eventPositions"]}
-check("default event positions include Grubmaster and the built-in ones",
-      {"Grubmaster", "Event Master", "Health Officer", "Quartermaster", "Senior Patrol Leader"} <= set(EP), sorted(EP))
-check("built-in positions can't be removed (including Patrol Leader, Assistant Patrol Leader and Grubmaster)",
-      not any(EP[t]["canRemove"] for t in ["Event Master", "Quartermaster", "Patrol Leader", "Assistant Patrol Leader", "Grubmaster"])
-      and all(EP[t]["builtin"] for t in ["Patrol Leader", "Assistant Patrol Leader", "Grubmaster"]), EP)
-check("removing a built-in position is refused", req("DELETE", f"/api/lookups/event-positions/{EP['Grubmaster']['id']}", token=A)[0] == 400)
+check("a new troop has its unit type's event positions", set(EP) == {"Event Master", "Health Officer", "Senior Patrol Leader", "Assistant Senior Patrol Leader",
+      "Patrol Leader", "Assistant Patrol Leader", "Quartermaster", "Grubmaster"}, sorted(EP))
+check("Event Master and Health Officer are fixed and listed first; the others can be renamed or removed",
+      [p["title"] for p in req("GET", "/api/lookups")[1]["eventPositions"]][:2] == ["Event Master", "Health Officer"]
+      and EP["Event Master"]["fixed"] and not EP["Event Master"]["canRemove"] and not EP["Health Officer"]["canRemove"]
+      and all(EP[t]["canRemove"] and not EP[t]["fixed"] for t in ["Quartermaster", "Patrol Leader", "Grubmaster"]), EP)
+check("positions that give access at the event are marked", EP["Quartermaster"]["access"] and EP["Senior Patrol Leader"]["access"]
+      and not EP["Grubmaster"]["access"] and not EP["Patrol Leader"]["access"], EP)
+check("removing Event Master is refused", req("DELETE", f"/api/lookups/event-positions/{EP['Event Master']['id']}", token=A)[0] == 400)
+check("renaming Health Officer is refused (the unit type names it)",
+      req("PUT", f"/api/lookups/event-positions/{EP['Health Officer']['id']}", {"title": "Medic"}, A)[0] == 400)
 EM, HO = EP["Event Master"]["id"], EP["Health Officer"]["id"]
 req("POST", f"/api/events/{eid}/rsvp/{ids['B']}", {"status": 1, "answers": [{"questionId": shirt["id"], "optionIds": [xxl]}], "availableToDrive": True, "vehicleSeats": 4}, Bt)
 check("positions only for attendees", req("POST", f"/api/events/{eid}/assignments", {"userId": ids['C'], "position": EM}, A)[0] == 400)
@@ -498,6 +527,19 @@ check("remove an event position", req("DELETE", f"/api/lookups/event-positions/{
       and not any(p["title"] == "Chaplain Aide" for p in req("GET", "/api/lookups")[1]["eventPositions"]))
 check("events that used a removed position still show it",
       any(a["title"] == "Chaplain Aide" for a in req("GET", f"/api/events/{eid}", token=A)[1]["assignments"]))
+EP = {p["title"]: p for p in req("GET", "/api/lookups")[1]["eventPositions"]}
+check("only User/Event Managers rename event positions", req("PUT", f"/api/lookups/event-positions/{EP['Quartermaster']['id']}", {"title": "Gear Guru"}, G)[0] == 403)
+check("a rename can't take another position's title", req("PUT", f"/api/lookups/event-positions/{EP['Quartermaster']['id']}", {"title": "Grubmaster"}, A)[0] == 400)
+check("rename a position that gives access", req("PUT", f"/api/lookups/event-positions/{EP['Quartermaster']['id']}", {"title": "Gear Guru"}, A)[0] == 204)
+EP2 = {p["title"]: p for p in req("GET", "/api/lookups")[1]["eventPositions"]}
+check("...it keeps its access", "Quartermaster" not in EP2 and EP2["Gear Guru"]["access"] and EP2["Gear Guru"]["id"] == EP["Quartermaster"]["id"], EP2)
+check("remove a position from the unit type", req("DELETE", f"/api/lookups/event-positions/{EP['Grubmaster']['id']}", token=A)[0] == 204
+      and "Grubmaster" not in {p["title"] for p in req("GET", "/api/lookups")[1]["eventPositions"]})
+s, b = req("POST", "/api/lookups/event-positions/defaults", token=A)
+EP2 = {p["title"]: p for p in req("GET", "/api/lookups")[1]["eventPositions"]}
+check("adding the unit type's event positions brings back removed ones and leaves renamed ones", s == 200 and b["restored"] == 1 and b["added"] == 0
+      and EP2["Grubmaster"]["id"] == EP["Grubmaster"]["id"] and "Gear Guru" in EP2 and "Quartermaster" not in EP2, (b, sorted(EP2)))
+check("only User/Event Managers add the unit type's event positions", req("POST", "/api/lookups/event-positions/defaults", token=G)[0] == 403)
 check("removal still keeps two adult leaders", req("DELETE", f"/api/channels/{cid}/members/{ids['C']}", token=S)[0] == 400)
 
 # Documents
@@ -753,6 +795,52 @@ q3 = req("GET", f"/api/events/{qeid}", token=A)[1]["questions"][0]
 check("deleting a list keeps the questions' options", req("DELETE", f"/api/lists/{lid}", token=A)[0] == 204
       and (lambda x: x["listId"] is None and [o["text"] for o in x["options"]] == ["Only"])(req("GET", f"/api/events/{qeid}", token=A)[1]["questions"][0]), q3)
 
+# Each event chooses which of a list's items it offers, and what they cost there.
+s, b = req("POST", "/api/lists", {"name": "Badge sessions", "items": [{"name": "Camping", "cost": 10}, {"name": "Cooking", "cost": 10},
+                                                                       {"name": "Swimming", "cost": 10}, {"name": "First Aid"}]}, A)
+blid = b["id"]
+bitems = {i["name"]: i["id"] for i in req("GET", f"/api/lists/{blid}", token=A)[1]["items"]}
+def badge_q(qid=None, choices=None):
+    return {"id": qid, "text": "Sessions", "type": 3, "isRequired": False, "yesCost": 0, "choiceCount": 0, "options": [], "listId": blid, "listItems": choices}
+def badge_ev(title, q):
+    return {**ev, "title": title, "costs": [], "questions": [q]}
+def event_q(eid): return req("GET", f"/api/events/{eid}", token=A)[1]["questions"][0]
+def bopts(q): return [(o["text"], o["additionalCost"]) for o in q["options"]]
+pick = [{"itemId": bitems["Camping"], "included": True, "cost": 10}, {"itemId": bitems["Cooking"], "included": True, "cost": 15},
+        {"itemId": bitems["Swimming"], "included": False, "cost": 10}, {"itemId": bitems["First Aid"], "included": False, "cost": 0}]
+s, b = req("POST", "/api/events", badge_ev("Merit badge day", badge_q(choices=pick)), A); be1 = b["id"]
+s, b = req("POST", "/api/events", badge_ev("Merit badge weekend", badge_q()), A); be2 = b["id"]
+bq1, bq2 = event_q(be1), event_q(be2)
+check("an event offers only the list items checked for it, at its own costs", bopts(bq1) == [("Camping", 10), ("Cooking", 15)]
+      and [o["listItemId"] for o in bq1["options"]] == [bitems["Camping"], bitems["Cooking"]], bq1)
+check("another event using the list offers every item at the list's costs",
+      bopts(bq2) == [("Camping", 10), ("Cooking", 10), ("Swimming", 10), ("First Aid", 0)], bq2)
+cooking = bq1["options"][1]["id"]
+check("RSVP with a checked item costs this event's price", req("POST", f"/api/events/{be1}/rsvp/{ids['A']}", {"status": 1, "answers": [{"questionId": bq1["id"], "optionIds": [cooking]}]}, A)[0] == 200
+      and req("GET", f"/api/events/{be1}", token=A)[1]["people"][0]["cost"] == 15, req("GET", f"/api/events/{be1}", token=A)[1]["people"][0])
+blist = req("GET", f"/api/lists/{blid}", token=A)[1]
+bedit = [{"id": i["id"], "name": i["name"], "description": i["description"], "cost": {"Camping": 12, "Cooking": 11}.get(i["name"], i["cost"])}
+         for i in blist["items"]] + [{"id": None, "name": "Hiking", "cost": 5}]
+check("edit the badge list's costs and add an item", req("PUT", f"/api/lists/{blid}", {"name": "Badge sessions", "items": bedit}, A)[0] == 204)
+bq1, bq2 = event_q(be1), event_q(be2)
+check("list cost changes reach items left at the list's cost but not costs set for the event; new items stay off where some are unchecked",
+      bopts(bq1) == [("Camping", 12), ("Cooking", 15)], bq1)
+check("an event offering the whole list gets new items", bopts(bq2) == [("Camping", 12), ("Cooking", 11), ("Swimming", 10), ("First Aid", 0), ("Hiking", 5)], bq2)
+s, b = req("PUT", f"/api/events/{be1}", badge_ev("Merit badge day", badge_q(bq1["id"])), A)
+check("saving an event without choices keeps them", s in (200, 204) and bopts(event_q(be1)) == [("Camping", 12), ("Cooking", 15)], (s, b))
+bitems = {i["name"]: i["id"] for i in req("GET", f"/api/lists/{blid}", token=A)[1]["items"]}
+off_cooking = [{"itemId": bitems["Camping"], "included": True, "cost": 12}, {"itemId": bitems["Cooking"], "included": False, "cost": 15},
+               {"itemId": bitems["Swimming"], "included": True, "cost": None}]
+s, b = req("PUT", f"/api/events/{be1}", badge_ev("Merit badge day", badge_q(bq1["id"], off_cooking)), A)
+check("unchecking an answered item hides it; an item not sent is unchecked; a null cost is the list's",
+      s in (200, 204) and bopts(event_q(be1)) == [("Camping", 12), ("Swimming", 10)], (s, b, event_q(be1)))
+back = off_cooking[:1] + [{"itemId": bitems["Cooking"], "included": True, "cost": 15}] + off_cooking[2:]
+req("PUT", f"/api/events/{be1}", badge_ev("Merit badge day", badge_q(bq1["id"], back)), A)
+bq1 = event_q(be1)
+check("checking it again brings back the same option, with its answer", bopts(bq1) == [("Camping", 12), ("Cooking", 15), ("Swimming", 10)]
+      and bq1["options"][1]["id"] == cooking
+      and req("GET", f"/api/events/{be1}", token=A)[1]["people"][0]["rsvp"]["answers"][0]["optionIds"] == [cooking], bq1)
+
 # Rosters
 check("scout can't see member roster", req("GET", "/api/users/roster", token=S)[0] == 403)
 s, r = req("GET", "/api/users/roster", token=D)
@@ -762,6 +850,26 @@ check("leader sees member roster without health download", s == 200 and not any(
 roles = {r["title"]: r for r in req("GET", "/api/lookups")[1]["roles"]}
 SM, UM, YPO = roles["System Manager"]["id"], roles["User Manager"]["id"], roles["Youth Protection Officer"]["id"]
 check("non-SM can't see system settings", req("GET", "/api/system", token=D)[0] == 403)
+check("a single-unit site can't be deleted (it runs the site)",
+      req("POST", "/api/system/delete-site", {"confirm": "x"}, A, headers=confirm(A))[0] == 400)
+
+# Refreshing the unit type files from the ones that come with ScoutPages (the site's System Managers)
+ut_dir = os.path.join(root, "config", "unit-types")
+seed_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "ScoutPages.Api", "SeedData", "unit-types")
+troop_file, eagle_file, own_file = (os.path.join(ut_dir, "active", *p) for p in (["troop.json"], ["icons", "troop_eagle.jpg"], ["icons", "my-own.png"]))
+edited = open(troop_file, "rb").read().replace(b'"name": "Troop"', b'"name": "Troop (edited)"', 1)
+os.remove(troop_file); open(troop_file, "wb").write(edited)
+os.remove(eagle_file)
+open(own_file, "wb").write(png_icon)
+check("only the site's System Managers refresh the unit type files", req("POST", "/api/system/unit-types/refresh", token=D)[0] == 403)
+s, b = req("POST", "/api/system/unit-types/refresh", token=A)
+check("refresh puts back the type files and emblems that come with ScoutPages", s == 200 and b["types"] == 1 and b["icons"] == 1 and b["lists"] == 0
+      and open(troop_file, "rb").read() == open(os.path.join(seed_dir, "troop.json"), "rb").read()
+      and open(eagle_file, "rb").read() == open(os.path.join(seed_dir, "icons", "troop_eagle.jpg"), "rb").read(), b)
+check("...backing up the file it replaced, and leaving the site's own images alone", b["backup"] and os.path.isfile(own_file)
+      and open(os.path.join(root, *b["backup"].rstrip("/").split("/"), "active", "troop.json"), "rb").read() == edited, b)
+s, b = req("POST", "/api/system/unit-types/refresh", token=A)
+check("refreshing again changes nothing", s == 200 and b["types"] == b["icons"] == b["lists"] == 0 and b["backup"] is None, b)
 check("non-SM can't see the environment variables", req("GET", "/api/system/environment", token=D)[0] == 403)
 s, env = req("GET", "/api/system/environment", token=A)
 names = {v["name"] for v in env} if s == 200 else set()

@@ -93,13 +93,14 @@ public static class Seeder
     }
 
     /// <summary>
-    /// One row for each built-in event position, restored if it was removed. Grubmaster was added as a plain position
-    /// first and became built in later, so an existing row with its name is taken over rather than duplicated.
+    /// Event Master and Health Officer, restored if they were removed (an existing row with the name is taken over rather
+    /// than duplicated). The unit type names them (UnitCatalog), and gives a new unit its other event positions, which
+    /// the unit can rename or remove.
     /// </summary>
     private static async Task EnsureBuiltInEventPositionsAsync(AppDbContext db, CancellationToken ct)
     {
         var rows = await db.EventPositionTypes.IgnoreQueryFilters(QueryFilters.AllButTenant).ToListAsync(ct);
-        foreach (var p in Enum.GetValues<EventPosition>())
+        foreach (var p in Enum.GetValues<EventPosition>().Where(EventPositions.IsFixed))
         {
             var title = EventPositions.Title(p);
             var row = rows.FirstOrDefault(r => r.Builtin == p)

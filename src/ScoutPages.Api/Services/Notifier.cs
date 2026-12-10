@@ -45,13 +45,13 @@ public class Notifier(EmailQueue queue, AppSettings settings, BrandingStore bran
         EmailMessage? first = null;
         foreach (var c in copied)
         {
-            var m = new EmailMessage(c.To, fullSubject, html, text, fromAddress, fromName, c.Cc);
+            var m = new EmailMessage(c.To, fullSubject, html, text, fromAddress, fromName, c.Cc, tenant.Org?.Id);
             queue.Enqueue(m);
             first ??= m;
         }
         if (rest.Count > 0)
         {
-            var m = new EmailMessage(rest, fullSubject, html, text, fromAddress, fromName);
+            var m = new EmailMessage(rest, fullSubject, html, text, fromAddress, fromName, null, tenant.Org?.Id);
             queue.Enqueue(m);
             first = m;
         }

@@ -182,13 +182,15 @@ builder.Services.AddHttpClient(ScoutbookClient.HttpClientName, c =>
     c.DefaultRequestHeaders.UserAgent.ParseAdd("ScoutPages/1.0 (read-only Scoutbook test)");
 });
 builder.Services.AddScoped<ScoutbookClient>();
-builder.Services.AddScoped<IEmailSender>(sp => settings.Email.Provider.Trim().ToLowerInvariant() switch
+// A unit's own provider (if it has one), then EMAIL_PROVIDER, then the backup SMTP servers (see RoutingEmailSender).
+try { settings.Email.BackupServers(); }
+catch (Exception ex) when (ex is System.Text.Json.JsonException or FormatException)
 {
-    "smtp" => new SmtpEmailSender(settings.Email),
-    "sendgrid" => new SendGridEmailSender(sp.GetRequiredService<IHttpClientFactory>().CreateClient(), settings.Email),
-    "mailgun" => new MailgunEmailSender(sp.GetRequiredService<IHttpClientFactory>().CreateClient(), settings.Email),
-    _ => ActivatorUtilities.CreateInstance<LogOnlyEmailSender>(sp)
-});
+    Console.Error.WriteLine($"SMTP_BACKUP_SERVERS isn't a JSON list of SMTP servers, so it's not used: {ex.Message}");
+}
+builder.Services.AddScoped<UnitEmail>();
+builder.Services.AddScoped<RoutingEmailSender>();
+builder.Services.AddScoped<IEmailSender>(sp => sp.GetRequiredService<RoutingEmailSender>());
 builder.Services.AddSingleton<EmailQueue>();
 builder.Services.AddHostedService<EmailWorker>();
 builder.Services.AddHostedService<ScheduledAnnouncements>();
@@ -206,6 +208,7 @@ builder.Services.AddScoped<TenantContext>();
 // The database context filters by the request's unit (TenantContext).
 builder.Services.AddScoped<ScoutPages.Core.Interfaces.ITenantProvider>(sp => sp.GetRequiredService<TenantContext>());
 builder.Services.AddScoped<UnitCatalog>();
+builder.Services.AddScoped<UnitDeletion>();
 builder.Services.AddScoped<MfaService>();
 builder.Services.AddSingleton<UnitSetup>();
 builder.Services.AddScoped<CurrentUser>();

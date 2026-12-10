@@ -11,6 +11,15 @@ import { questionAudience } from './question-form';
  * Edits the questions asked on an event RSVP or a post: Yes/No, select one, select many and rank choice, with options
  * typed in or taken from a managed list (Event Managers). Costs are only for events. Edits the array in place.
  */
+/**
+ * What to send as a list question's ListItems: each item, whether it's offered and (events) its cost there. Null keeps
+ * the question's current choices (not a list question, or its list's items weren't loaded, as for youth editors).
+ */
+export function listChoices(q: any, withCosts: boolean) {
+  if (q.type === 1 || !q.listId || q.choicesFor !== q.listId || !q.choices) return null;
+  return q.choices.map((c: any) => ({ itemId: c.itemId, included: !!c.included, cost: withCosts ? Math.max(0, +c.cost || 0) : null }));
+}
+
 @Component({
   selector: 'app-question-editor',
   imports: [FormsModule, CurrencyPipe, ListDialog],
@@ -49,11 +58,36 @@ import { questionAudience } from './question-form';
         }
         @if (q.type !== 1 && q.listId) {
           <div class="small" style="margin:.4rem 0">
-            @for (it of listItems()[q.listId] ?? []; track it.id) {
-              <div class="title-row">@if (it.iconUrl) { <img class="patch" [src]="it.iconUrl" alt=""> }<span>{{ it.name }}</span>
-                @if (showCosts() && it.cost) { <span class="muted">+{{ it.cost | currency }}</span> }</div>
-            } @empty { <span class="muted">This list has no items yet.</span> }
-            <div class="muted" style="margin-top:.3rem">The options are the list's items{{ showCosts() ? ' (name and cost)' : '' }}. They update when the list changes.</div>
+            @if (q.choices && q.choicesFor === q.listId) {
+              @if (q.choices.length) {
+                <div class="row" style="align-items:center;gap:.5rem">
+                  <span class="muted" style="flex:0 0 auto">{{ offered(q) }} of {{ q.choices.length }} offered</span>
+                  @if (q.choices.length > 12) { <input style="flex:1;max-width:220px" [(ngModel)]="q.filter" placeholder="Filter" aria-label="Filter the items"> }
+                  <button type="button" class="small secondary" style="flex:0 0 auto" (click)="setAll(q, true)" [disabled]="locked()">Check {{ q.filter ? 'shown' : 'all' }}</button>
+                  <button type="button" class="small secondary" style="flex:0 0 auto" (click)="setAll(q, false)" [disabled]="locked()">Uncheck {{ q.filter ? 'shown' : 'all' }}</button>
+                </div>
+                <div style="max-height:24rem;overflow:auto;margin-top:.3rem">
+                  @for (c of shown(q); track c.itemId) {
+                    <div class="title-row" style="gap:.5rem">
+                      <label class="check" style="flex:1;margin:0"><input type="checkbox" [(ngModel)]="c.included" [disabled]="locked()">
+                        @if (c.iconUrl) { <img class="patch" [src]="c.iconUrl" alt=""> }<span>{{ c.name }}</span></label>
+                      @if (showCosts()) {
+                        @if (c.included && +c.cost !== c.listCost) { <span class="muted" style="flex:0 0 auto">list: {{ c.listCost | currency }}</span> }
+                        <input type="number" step="0.01" min="0" style="flex:0 0 6.5rem" [(ngModel)]="c.cost" [disabled]="locked() || !c.included"
+                          [attr.aria-label]="'Cost of ' + c.name">
+                      }
+                    </div>
+                  } @empty { <span class="muted">No items match.</span> }
+                </div>
+              } @else { <span class="muted">This list has no items yet.</span> }
+              <div class="muted" style="margin-top:.3rem">Check the items offered here{{ showCosts() ? ' and set what each costs at this event (the list\'s cost unless you change it)' : '' }}.
+                Names update when the list changes; items added to it later are offered here too, unless some are unchecked.</div>
+            } @else {
+              @for (o of q.options; track $index) {
+                <div class="title-row">@if (o.iconUrl) { <img class="patch" [src]="o.iconUrl" alt=""> }<span>{{ o.text }}</span>
+                  @if (showCosts() && o.additionalCost) { <span class="muted">+{{ o.additionalCost | currency }}</span> }</div>
+              } @empty { <span class="muted">Loading the list…</span> }
+            }
           </div>
         }
         @if (q.type !== 1 && !q.listId) {
@@ -96,6 +130,8 @@ export class QuestionEditor {
   private listFor: any = null;
 
   ngOnInit() {
+    // The list each saved question had, so its options say which items it offers (see setChoices).
+    for (const q of this.questions()) q.savedListId = q.id ? q.listId ?? null : null;
     if (!this.canUseLists()) return;
     this.loadLists();
     for (const id of new Set<number>(this.questions().map(q => q.listId).filter(Boolean))) this.loadListItems(id);
@@ -104,9 +140,43 @@ export class QuestionEditor {
   async loadLists() { this.lists.set(await this.api.get('/api/lists').catch(() => [])); }
   async loadListItems(id: number) {
     const l = await this.api.get(`/api/lists/${id}`).catch(() => null);
-    if (l) this.listItems.update(m => ({ ...m, [id]: l.items }));
+    if (!l) return;
+    this.listItems.update(m => ({ ...m, [id]: l.items }));
+    for (const q of this.questions()) if (q.listId === id) this.setChoices(q, l.items);
   }
-  useList(q: any, id: number | null) { q.listId = id; if (id) this.loadListItems(id); }
+  useList(q: any, id: number | null) {
+    q.listId = id;
+    if (!id) return;
+    const items = this.listItems()[id];
+    if (items) this.setChoices(q, items); else this.loadListItems(id);
+  }
+
+  /**
+   * One row per list item: whether the question offers it and its cost here. A saved question offers the items it has
+   * options for (at their cost); a new question, or one just given this list, offers them all at the list's cost. After
+   * the list is edited, the rows keep their choices; new items are checked unless some are unchecked (as on the server),
+   * and a cost left at the list's follows it.
+   */
+  private setChoices(q: any, items: any[]) {
+    const prev: Map<number, any> | null = q.choicesFor === q.listId ? new Map(q.choices.map((c: any) => [c.itemId, c])) : null;
+    const saved: Map<number, any> | null = !prev && q.savedListId === q.listId
+      ? new Map(q.options.filter((o: any) => o.listItemId).map((o: any) => [o.listItemId, o])) : null;
+    const someOff = prev ? [...prev.values()].some(c => !c.included) : false;
+    q.choices = items.map(it => {
+      const listCost = +it.cost || 0;
+      const p = prev?.get(it.id);
+      if (p) return { ...p, name: it.name, iconUrl: it.iconUrl, listCost, cost: +p.cost === p.listCost ? listCost : p.cost };
+      const o = saved?.get(it.id);
+      return { itemId: it.id, name: it.name, iconUrl: it.iconUrl, listCost, included: saved ? !!o : !someOff, cost: o ? +o.additionalCost || 0 : listCost };
+    });
+    q.choicesFor = q.listId;
+  }
+  offered(q: any) { return q.choices.filter((c: any) => c.included).length; }
+  shown(q: any) {
+    const f = (q.filter ?? '').trim().toLowerCase();
+    return f ? q.choices.filter((c: any) => c.name.toLowerCase().includes(f)) : q.choices;
+  }
+  setAll(q: any, on: boolean) { for (const c of this.shown(q)) c.included = on; }
   editList(q: any) { this.listFor = null; this.listDlg().open(q.listId); }
   newList(q: any) { this.listFor = q; this.listDlg().open(null, q.text?.trim() ?? ''); }
   async listSaved(id: number) {

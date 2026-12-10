@@ -10,8 +10,8 @@ B = os.environ.get("BASE_URL", "http://localhost:5091")
 ok = True
 
 
-def req(method, path, body=None, token=None, org=None, host=None, raw=False):
-    headers = {}
+def req(method, path, body=None, token=None, org=None, host=None, raw=False, headers=None):
+    headers = dict(headers or {})
     data = None
     if body is not None:
         data = json.dumps(body).encode(); headers["Content-Type"] = "application/json"
@@ -31,8 +31,8 @@ def req(method, path, body=None, token=None, org=None, host=None, raw=False):
 # Each new unit's claim (from its registerUrl): only a registration with it becomes the unit's first account.
 CLAIMS = {}
 _req = req
-def req(method, path, body=None, token=None, org=None, host=None, raw=False):
-    s, b = _req(method, path, body, token, org, host, raw)
+def req(method, path, body=None, token=None, org=None, host=None, raw=False, headers=None):
+    s, b = _req(method, path, body, token, org, host, raw, headers)
     if method == "POST" and path == "/api/units" and s == 200:
         CLAIMS[b["unit"]["slug"]] = urllib.parse.parse_qs(urllib.parse.urlsplit(b["registerUrl"]).query)["claim"][0]
     return s, b
@@ -179,7 +179,9 @@ req("POST", "/api/units/current/verify-domain", {}, T)
 if os.environ.get("STORAGE_DIR"):
     ids = {u["slug"]: u["id"] for u in req("GET", "/api/units")[1]}
     top = set(os.listdir(os.environ["STORAGE_DIR"]))
-    check("storage has a folder per unit (its id) and nothing else at the top", {str(ids["troop-12"]), str(ids["pack-7"])} <= top and all(t.isdigit() for t in top), top)
+    # (config/ holds the site's unit type files, shared by every unit.)
+    check("storage has a folder per unit (its id) and nothing else at the top", {str(ids["troop-12"]), str(ids["pack-7"])} <= top
+          and all(t.isdigit() or t == "config" for t in top), top)
     check("a unit's icons are in its folder", os.path.isdir(os.path.join(os.environ["STORAGE_DIR"], str(ids["pack-7"]), "icons", "ranks")))
 
 # The System Admin unit
@@ -258,6 +260,37 @@ check("...but still opens at its own address", req("GET", "/api/units/context?or
 check("leaving it out of a save keeps it unlisted", req("PUT", "/api/units/current", pack, P)[1]["unlisted"] is True)
 check("...and it can be listed again", req("PUT", "/api/units/current", {**pack, "unlisted": False}, P)[0] == 200
       and any(u["slug"] == "pack-7" for u in req("GET", "/api/units")[1]))
+
+# Deleting a unit: its System Manager, after confirming who they are and typing its address; never the System Admin unit.
+def reauth(token, org):
+    s, b = req("POST", "/api/auth/reauth", {"password": "Password1234"}, token, org=org)
+    return {"X-Reauth": b["ticket"]} if s == 200 and b.get("ticket") else {}
+s, b = req("POST", "/api/units", {"name": "Troop 99", "slug": "troop-99", "unitType": 1})
+gone_id = b["unit"]["id"]
+D = register("troop-99", "gone@x.org", "Leaving Leader")
+D2 = register("troop-99", "gone-parent@x.org", "Leaving Parent", t=2)
+check("the unit to delete has its type's ranks, lists and stored emblems", len(req("GET", "/api/lookups", org="troop-99")[1]["ranks"]) > 5
+      and len(req("GET", "/api/lists", token=D, org="troop-99")[1]) == 2)
+check("the System Admin unit can't be deleted",
+      req("POST", "/api/system/delete-site", {"confirm": "council"}, A, org="council", headers=reauth(A, "council"))[0] == 400)
+check("only a System Manager deletes a unit", req("POST", "/api/system/delete-site", {"confirm": "troop-99"}, D2, org="troop-99", headers=reauth(D2, "troop-99"))[0] == 403)
+check("the unit's address must be typed", req("POST", "/api/system/delete-site", {"confirm": "troop-12"}, D, org="troop-99", headers=reauth(D, "troop-99"))[0] == 400)
+s, b = req("POST", "/api/system/delete-site", {"confirm": "troop-99"}, D, org="troop-99")
+check("deleting needs the identity confirmed", s == 403 and b.get("reauthRequired"), b)
+s, b = req("POST", "/api/system/delete-site", {"confirm": "Troop-99"}, D, org="troop-99", headers=reauth(D, "troop-99"))
+check("a System Manager deletes their unit, with its stored files", s == 200 and b["rows"] > 100 and b["files"] > 0 and b["filesFailed"] == 0, b)
+check("the unit is gone from the site", all(u["slug"] != "troop-99" for u in req("GET", "/api/units")[1])
+      and (req("GET", "/api/units/context?org=troop-99")[1].get("unit") or {}).get("slug") != "troop-99")
+check("its members' sign-ins stop working", req("GET", "/api/auth/me", token=D, org="troop-99")[0] in (400, 401, 404)
+      and req("GET", "/api/auth/me", token=D2)[0] in (400, 401, 404))
+if os.environ.get("STORAGE_DIR"):
+    left = [f for f in __import__("glob").glob(os.path.join(os.environ["STORAGE_DIR"], str(gone_id), "**", "*"), recursive=True) if os.path.isfile(f)]
+    check("nothing of it is left in storage", left == [], left[:5])
+check("other units are untouched", len(req("GET", "/api/lookups", org="troop-12")[1]["ranks"]) > 5 and me(P)["displayName"] == "Pack Leader")
+check("the System Admin unit's audit log records it",
+      any(l["action"] == "UnitDeleted" and "troop-99" in (l["detail"] or "") for l in req("GET", "/api/audit?take=50", token=A, org="council")[1]["rows"]))
+s, b = req("POST", "/api/units", {"name": "Troop 99", "slug": "troop-99", "unitType": 1})
+check("its address can be used again, by a new unit with its own setup", s == 200 and len(req("GET", "/api/lookups", org="troop-99")[1]["ranks"]) > 5, b)
 
 print("ALL OK" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)

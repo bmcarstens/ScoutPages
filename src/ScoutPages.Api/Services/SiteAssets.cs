@@ -69,6 +69,29 @@ public class SiteAssets(IBlobStore blobs, TenantContext tenant, ILogger<SiteAsse
     }
 
     /// <summary>
+    /// Replaces an item's icon with an emblem from the unit types' icons folder, whatever it had. False when there's no
+    /// such image or the item already shows the same picture.
+    /// </summary>
+    public async Task<bool> ReplaceSeedIconAsync(AppDbContext db, string kind, int id, IHasIcon owner, string name)
+    {
+        if (await IconFileAsync(name) is not { } bytes || ImageSniffer.Detect(bytes) is not { } type) return false;
+        var (clean, _) = IconImage.Clean(bytes, type);
+        if (owner.IconVersion != null && await db.Icons.FirstOrDefaultAsync(i => i.Kind == kind && i.ItemId == id) is { StoragePath: { } path })
+        {
+            try
+            {
+                await using var s = await blobs.OpenReadAsync(path);
+                using var ms = new MemoryStream();
+                await s.CopyToAsync(ms);
+                if (ms.ToArray().AsSpan().SequenceEqual(clean)) return false;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FileNotFoundException) { }
+        }
+        await SaveIconAsync(db, kind, id, owner, bytes, type);
+        return true;
+    }
+
+    /// <summary>
     /// An image from the unit types' icons folder in storage ("config/unit-types/active/icons/", where the emblems that
     /// come with ScoutPages are copied at startup; see UnitTypes). Null when there's none (or it's over 2 MB).
     /// </summary>

@@ -31,10 +31,11 @@ public interface IDocumentStorage
 /// <summary>
 /// An email to send. FromAddress / FromName replace EMAIL_FROM / EMAIL_FROM_NAME when given (a unit's own sender).
 /// Without Cc, each recipient gets their own copy and can't see the others. With Cc (a youth member's guardians), it's one
-/// email: the To and Cc addresses are visible to everyone on it.
+/// email: the To and Cc addresses are visible to everyone on it. OrganizationId: the unit it's from, whose own email
+/// provider (if it has one) is tried first.
 /// </summary>
 public record EmailMessage(IReadOnlyList<string> To, string Subject, string HtmlBody, string? TextBody = null,
-    string? FromAddress = null, string? FromName = null, IReadOnlyList<string>? Cc = null)
+    string? FromAddress = null, string? FromName = null, IReadOnlyList<string>? Cc = null, int? OrganizationId = null)
 {
     public bool HasCc => Cc is { Count: > 0 };
 }

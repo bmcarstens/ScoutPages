@@ -190,7 +190,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             questions = ev.Questions.OrderBy(q => q.SortOrder).Select(q => new
             {
                 q.Id, q.Text, q.Type, q.IsRequired, q.SortOrder, q.YesCost, q.ChoiceCount, q.ListId, q.ForUserTypes,
-                options = q.Options.OrderBy(o => o.SortOrder).Select(o => new { o.Id, o.Text, o.AdditionalCost, o.SortOrder,
+                options = q.Options.OrderBy(o => o.SortOrder).Select(o => new { o.Id, o.Text, o.AdditionalCost, o.SortOrder, o.ListItemId,
                     iconUrl = o.ListItemId is int li && optionIcons.TryGetValue(li, out var url) ? url : null })
             }),
             documents = docs, equipment, assignments, people, attendees,
@@ -227,9 +227,13 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
 
     public record CostDto(int? Id, string Label, decimal Amount, DateTime? AppliesUntil, UserType AppliesToUserTypes);
     public record OptionDto(int? Id, string Text, decimal AdditionalCost);
-    /// <summary>ListId: take the options from a managed list (Event Managers' Lists tab); Options is then ignored.</summary>
+    /// <summary>
+    /// ListId: take the options from a managed list (Event Managers' Lists tab); Options is then ignored. ListItems: which
+    /// of the list's items this event offers and what each costs here (a null cost is the list's); null keeps the
+    /// question's current choices (a new question offers every item).
+    /// </summary>
     public record QuestionDto(int? Id, string Text, QuestionType Type, bool IsRequired, decimal YesCost, int ChoiceCount, List<OptionDto>? Options, int? ListId = null,
-        UserType ForUserTypes = UserType.None);
+        UserType ForUserTypes = UserType.None, List<ListChoice>? ListItems = null);
     public record EventRequest(
         string Title, string? Description, string? Location, int? MinAge, int? MinRankId, DateTime StartDateTime, DateTime EndDateTime,
         UserType RsvpUserTypes, bool IsPublic, DateTime? RsvpBy, bool DriversNeeded, int? SwimClassificationId,
@@ -296,7 +300,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             var q = rq.Id == null ? null : ev.Questions.FirstOrDefault(x => x.Id == rq.Id);
             return rq with
             {
-                YesCost = q?.YesCost ?? 0, ForUserTypes = q?.ForUserTypes ?? UserType.None, ListId = q?.ListId,
+                YesCost = q?.YesCost ?? 0, ForUserTypes = q?.ForUserTypes ?? UserType.None, ListId = q?.ListId, ListItems = null,
                 Options = rq.Options?.Select(ro => ro with
                 {
                     AdditionalCost = (ro.Id == null ? null : q?.Options.FirstOrDefault(o => o.Id == ro.Id))?.AdditionalCost ?? 0
@@ -394,6 +398,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         var listItems = new Dictionary<int, List<ItemListItem>>();
         foreach (var lid in listIds)
             if (await db.ItemLists.AnyAsync(l => l.Id == lid)) listItems[lid] = await ListOptions.ItemsAsync(db, lid);
+        await ListOptions.LoadExcludedAsync(db, questions);
         foreach (var q in questions.Where(q => reqQs.All(r => r.Id != q.Id)))
         {
             // Soft delete in place (Remove() would try to sever the loaded options).
@@ -408,7 +413,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             q.Text = rq.Text; q.Type = rq.Type; q.IsRequired = rq.IsRequired; q.YesCost = rq.YesCost; q.ChoiceCount = Math.Max(0, rq.ChoiceCount); q.SortOrder = i;
             q.ForUserTypes = rq.ForUserTypes;
             q.ListId = rq.Type != QuestionType.Boolean && rq.ListId is int l && listItems.ContainsKey(l) ? l : null;
-            if (q.ListId is int listId) { ListOptions.Apply(q, listItems[listId]); continue; }
+            if (q.ListId is int listId) { ListOptions.Apply(q, listItems[listId], rq.ListItems); continue; }
             var reqOpts = rq.Type == QuestionType.Boolean ? [] : rq.Options ?? [];
             foreach (var o in q.Options.Where(o => !o.IsDeleted && reqOpts.All(r => r.Id != o.Id)).ToList()) { o.IsDeleted = true; o.DeletedAt = DateTime.UtcNow; }
             for (var j = 0; j < reqOpts.Count; j++)
@@ -416,7 +421,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
                 var ro = reqOpts[j];
                 var o = ro.Id == null ? null : q.Options.FirstOrDefault(x => x.Id == ro.Id);
                 if (o == null) { o = new EventQuestionOption(); q.Options.Add(o); }
-                o.Text = ro.Text; o.AdditionalCost = ro.AdditionalCost; o.SortOrder = j;
+                o.Text = ro.Text; o.AdditionalCost = ro.AdditionalCost; o.SortOrder = j; o.ListItemId = null; o.CustomCost = false;
             }
         }
 

@@ -99,6 +99,9 @@ public class UnitSetup(IServiceScopeFactory scopes, OrgDirectory orgs, BrandingS
         await Seeder.EnsureNoRankAsync(db, org.UnitType, ct);
         var catalog = scope.ServiceProvider.GetRequiredService<UnitCatalog>();
         if (isNew) await catalog.SetUpAsync(org.UnitType);
+        // Event Master and Health Officer go by the unit type's names; a new unit gets its type's other event positions.
+        await catalog.NameFixedEventPositionsAsync(UnitTypes.Get(org.UnitType));
+        if (isNew && !org.IsSystemAdmin) await catalog.AddEventPositionsAsync(UnitTypes.Get(org.UnitType));
         // Health forms recorded as A/B or A/B/C before the types were configurable, and each unit's first set of types.
         await catalog.MigrateHealthFormsAsync(org.UnitType);
         // Positions from before they had an order get the official one.
@@ -117,9 +120,9 @@ public class UnitSetup(IServiceScopeFactory scopes, OrgDirectory orgs, BrandingS
         await assets.MoveLegacyAsync(db, ct);
         await assets.MoveIntoUnitFolderAsync(db, ct);
         await assets.CleanExistingIconsAsync(db, ct);
-        // Default lists (T-shirt sizes, merit badges) are for units with scouts (not the System Admin unit).
+        // The unit type's lists (T-shirt sizes, merit badges…), not for the System Admin unit.
         if (!org.IsSystemAdmin && org.UnitType != OrgType.Admin)
-            await scope.ServiceProvider.GetRequiredService<ListImport>().SeedDefaultsAsync(Path.Combine(AppContext.BaseDirectory, "SeedData", "lists"), log, ct);
+            await scope.ServiceProvider.GetRequiredService<ListImport>().SeedDefaultsAsync(UnitTypes.Get(org.UnitType), log, ct);
         await branding.ReloadAsync(org.Id, ct);
     }
 }

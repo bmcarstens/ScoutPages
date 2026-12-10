@@ -102,6 +102,9 @@ public class EventQuestionOption : BaseEntity, IListOption
     public int SortOrder { get; set; }
     /// <summary>The list item this option was made from, for questions that use a list.</summary>
     public int? ListItemId { get; set; }
+    public bool Excluded { get; set; }
+    /// <summary>A list item's cost set for this event: kept when the list's cost changes (otherwise it follows the list).</summary>
+    public bool CustomCost { get; set; }
 }
 
 /// <summary>

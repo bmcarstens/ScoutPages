@@ -8,7 +8,7 @@ import { BrandingService } from '../core/branding';
 import { LookupService } from '../core/lookups';
 import { MarkdownEditor } from '../shared/markdown';
 import { DocumentPicker } from '../shared/document-picker';
-import { QuestionEditor } from '../shared/question-editor';
+import { QuestionEditor, listChoices } from '../shared/question-editor';
 import { IconSelect, iconOptions } from '../shared/icon-select';
 import { entries, questionTypeLabels, userTypeOptions } from '../core/enums';
 import { flip, hasFlag, UserType } from '../core/enums';
@@ -206,7 +206,8 @@ export class EventEditPage {
       attendanceEnabled: !!m.attendanceEnabled, selfCheckIn: !!m.attendanceEnabled && !!m.selfCheckIn, rsvpUserTypes: m.rsvpUserTypes, isPublic: m.isPublic, unitIds: m.unitIds, documentIds: m.documentIds, focusDocumentId: m.focusDocumentId, isPublished: m.isPublished,
       costs: m.costs.map((c: any) => ({ id: c.id ?? null, label: c.label, amount: +c.amount || 0, appliesUntil: toIso(c.appliesUntil), appliesToUserTypes: c.appliesToUserTypes || 0 })),
       questions: m.questions.map((q: any) => ({ id: q.id ?? null, text: q.text, type: q.type, isRequired: q.isRequired, yesCost: +q.yesCost || 0,
-        choiceCount: +q.choiceCount || 0, listId: q.type !== 1 ? q.listId ?? null : null, forUserTypes: q.forUserTypes ?? 0, options: q.options.map((o: any) => ({ id: o.id ?? null, text: o.text, additionalCost: +o.additionalCost || 0 })) }))
+        choiceCount: +q.choiceCount || 0, listId: q.type !== 1 ? q.listId ?? null : null, forUserTypes: q.forUserTypes ?? 0, options: q.options.map((o: any) => ({ id: o.id ?? null, text: o.text, additionalCost: +o.additionalCost || 0 })),
+        listItems: listChoices(q, true) }))
     };
     try {
       if (this.id()) { await this.api.put(`/api/events/${this.id()}`, body); this.router.navigate(['/events', this.id()]); }

@@ -8,6 +8,9 @@ namespace ScoutPages.Api.Services;
 /// <summary>How many items an "add the official…" run added, brought back (removed before) and gave an emblem.</summary>
 public record CatalogResult(int Added, int Restored, int Icons, string SetName);
 
+/// <summary>How many of the unit's items a "refresh unit type defaults" run updated, and how many emblems it replaced.</summary>
+public record RefreshDefaultsResult(int Ranks, int Positions, int Awards, int HealthForms, int EventPositions, int Icons);
+
 /// <summary>
 /// The official ranks, positions, awards and health forms of each unit type (see UnitTypes: they're in the type's JSON
 /// file), with the emblems the file names from the icons folder beside the type files. Used by the Admin page's
@@ -82,6 +85,48 @@ public class UnitCatalog(AppDbContext db, SiteAssets assets)
         var i = 0;
         foreach (var p in positions.OrderBy(Rank).ThenBy(p => p.Title)) p.Ordinal = i++;
         await db.SaveChangesAsync();
+    }
+
+    /// <summary>The event position types the unit sees (its own type's, and those for every type).</summary>
+    private async Task<List<EventPositionType>> EventPositionRowsAsync(OrgType unitType) =>
+        await db.EventPositionTypes.IgnoreQueryFilters(QueryFilters.AllButTenant).Where(p => p.OrgType == null || p.OrgType == unitType).ToListAsync();
+
+    /// <summary>Startup: Event Master and Health Officer take the names the unit type gives them.</summary>
+    public async Task NameFixedEventPositionsAsync(UnitTypeDef type)
+    {
+        var set = type.EventPositionSet;
+        foreach (var p in await EventPositionRowsAsync(type.Type))
+        {
+            var title = p.Builtin switch { EventPosition.EventMaster => set.EventMaster, EventPosition.HealthOfficer => set.HealthOfficer, _ => null };
+            if (title != null && p.Title != title) p.Title = title;
+        }
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// The unit type's event positions (besides Event Master and Health Officer). One the unit already has (the same
+    /// permissions, or the same title for a title only) is kept as it is, renamed or not, and brought back if removed.
+    /// </summary>
+    public async Task<CatalogResult> AddEventPositionsAsync(UnitTypeDef type)
+    {
+        var existing = await EventPositionRowsAsync(type.Type);
+        int added = 0, restored = 0;
+        foreach (var item in type.EventPositionSet.Items.Where(i => !string.IsNullOrWhiteSpace(i.Title)))
+        {
+            var title = item.Title.Trim();
+            var builtin = item.Builtin;
+            var row = existing.Where(p => builtin != null ? p.Builtin == builtin : string.Equals(p.Title, title, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(p => p.IsDeleted).FirstOrDefault();
+            if (row == null)
+            {
+                db.EventPositionTypes.Add(row = new EventPositionType { Title = title, Builtin = builtin, OrgType = type.Type });
+                existing.Add(row);
+                added++;
+            }
+            else if (row.IsDeleted) { row.IsDeleted = false; row.DeletedAt = null; restored++; }
+        }
+        await db.SaveChangesAsync();
+        return new CatalogResult(added, restored, 0, "Event positions");
     }
 
     /// <summary>The unit type's awards; nothing for a type without any.</summary>
@@ -165,6 +210,88 @@ public class UnitCatalog(AppDbContext db, SiteAssets assets)
         foreach (var u in users) { u.HealthFormTypeId ??= byLegacy[u.HealthDocumentType!.Value].Id; u.HealthDocumentType = null; }
         foreach (var d in docs) { d.HealthFormTypeId ??= byLegacy[d.HealthDocumentType!.Value].Id; d.HealthDocumentType = null; }
         await db.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// Brings the unit's items that match its type's file (by title; removed ones are left removed) up to date with it:
+    /// the file's spelling of the title, rank order, a position's member type, an award's description, a health form's
+    /// short title and link, Event Master's and Health Officer's names, and the emblems the file names. Items the file
+    /// doesn't have, and the file's items the unit doesn't have, are left as they are.
+    /// </summary>
+    public async Task<RefreshDefaultsResult> RefreshDefaultsAsync(UnitTypeDef type)
+    {
+        var org = type.Type;
+        int ranks = 0, positions = 0, awards = 0, forms = 0, eventPositions = 0, icons = 0;
+        static bool Same(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
+
+        if (type.Ranks is { } rs)
+        {
+            var existing = await db.Ranks.Where(r => r.OrgType == org).ToListAsync();
+            var items = rs.All.Where(i => !string.IsNullOrWhiteSpace(i.Title)).ToList();
+            for (var i = 0; i < items.Count; i++)
+            {
+                var title = items[i].Title.Trim();
+                if (existing.FirstOrDefault(r => Same(r.Title, title)) is not { } rank) continue;
+                var changed = rank.Title != title || rank.Ordinal != 100 + i;
+                rank.Title = title; rank.Ordinal = 100 + i;
+                await db.SaveChangesAsync();
+                if (await assets.ReplaceSeedIconAsync(db, "ranks", rank.Id, rank, IconName(type, title, items[i].Icon))) { icons++; changed = true; }
+                if (changed) ranks++;
+            }
+        }
+        if (type.Positions is { } ps)
+        {
+            var existing = await db.Positions.Where(p => p.OrgType == org).ToListAsync();
+            foreach (var item in ps.Items.Where(i => !string.IsNullOrWhiteSpace(i.Title)))
+            {
+                var title = item.Title.Trim();
+                if (existing.FirstOrDefault(p => Same(p.Title, title)) is not { } pos) continue;
+                var changed = pos.Title != title || pos.UserType != item.UserType;
+                pos.Title = title; pos.UserType = item.UserType;
+                await db.SaveChangesAsync();
+                if (await assets.ReplaceSeedIconAsync(db, "positions", pos.Id, pos, IconName(type, title, item.Icon))) { icons++; changed = true; }
+                if (changed) positions++;
+            }
+        }
+        if (type.Awards is { } aw)
+        {
+            var existing = await db.Awards.ToListAsync();
+            foreach (var item in aw.Items.Where(a => !string.IsNullOrWhiteSpace(a.Title)))
+            {
+                var title = item.Title.Trim();
+                if (existing.FirstOrDefault(a => Same(a.Title, title)) is not { } award) continue;
+                var description = string.IsNullOrWhiteSpace(item.Description) ? award.Description : item.Description;
+                var changed = award.Title != title || award.Description != description;
+                award.Title = title; award.Description = description;
+                await db.SaveChangesAsync();
+                if (await assets.ReplaceSeedIconAsync(db, "awards", award.Id, award, AwardIconName(item))) { icons++; changed = true; }
+                if (changed) awards++;
+            }
+        }
+        if (type.HealthForms is { } hf)
+        {
+            var existing = await db.HealthFormTypes.Where(h => h.OrgType == org).ToListAsync();
+            foreach (var item in hf.Items.Where(h => !string.IsNullOrWhiteSpace(h.Title)))
+            {
+                var title = item.Title.Trim();
+                if (existing.FirstOrDefault(h => Same(h.Title, title)) is not { } form) continue;
+                var shortTitle = string.IsNullOrWhiteSpace(item.Short) ? form.ShortTitle : item.Short;
+                var url = string.IsNullOrWhiteSpace(item.Url) ? form.Url : item.Url;
+                if (form.Title == title && form.ShortTitle == shortTitle && form.Url == url) continue;
+                form.Title = title; form.ShortTitle = shortTitle; form.Url = url;
+                forms++;
+            }
+            await db.SaveChangesAsync();
+        }
+        // Event Master and Health Officer: the names the type gives them.
+        var set = type.EventPositionSet;
+        foreach (var p in await db.EventPositionTypes.Where(p => p.OrgType == null || p.OrgType == org).ToListAsync())
+        {
+            var title = p.Builtin switch { EventPosition.EventMaster => set.EventMaster, EventPosition.HealthOfficer => set.HealthOfficer, _ => null };
+            if (title != null && p.Title != title) { p.Title = title; eventPositions++; }
+        }
+        await db.SaveChangesAsync();
+        return new RefreshDefaultsResult(ranks, positions, awards, forms, eventPositions, icons);
     }
 
     /// <summary>

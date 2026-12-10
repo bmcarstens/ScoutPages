@@ -1,12 +1,13 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using ScoutPages.Core.Entities;
+using ScoutPages.Core.Interfaces;
 using ScoutPages.Infrastructure.Data;
 
 namespace ScoutPages.Api.Services;
 
 /// <summary>Loads list items from CSV (the Lists tab's upload and the default lists) and saves list item icons.</summary>
-public class ListImport(AppDbContext db, SiteAssets assets)
+public class ListImport(AppDbContext db, SiteAssets assets, IBlobStore blobs)
 {
     public const string IconKind = "listitems";
     public const int MaxItems = 2000;
@@ -181,36 +182,40 @@ public class ListImport(AppDbContext db, SiteAssets assets)
     }
 
     /// <summary>
-    /// The default lists (T-shirt sizes, merit badges with their icons) from SeedData/lists/*.csv, added once; their
-    /// icons are named by file in the unit types' icons folder, where the ones that come with ScoutPages are. A list
-    /// someone deletes isn't added again, and a list with the same name as an existing one is skipped.
+    /// A new unit's lists from its unit type ("lists": T-shirt sizes, merit badges with their icons…), each loaded from
+    /// its CSV in the unit types' lists folder (see UnitTypes), with icons named by file from the icons folder. Added
+    /// once: a list someone deletes isn't added again, and a list with the same name as an existing one is skipped.
     /// </summary>
-    public async Task SeedDefaultsAsync(string folder, ILogger log, CancellationToken ct = default)
+    public async Task SeedDefaultsAsync(UnitTypeDef type, ILogger log, CancellationToken ct = default)
     {
         const string flag = "Lists.DefaultsAdded";
-        if (await db.SiteSettings.AnyAsync(s => s.Key == flag, ct) || !Directory.Exists(folder)) return;
+        if (await db.SiteSettings.AnyAsync(s => s.Key == flag, ct)) return;
         var creator = await db.Users.OrderBy(u => u.Id).Select(u => u.Id).FirstOrDefaultAsync(ct); // 0 before anyone signs up
         var names = (await db.ItemLists.Select(l => l.Name).ToListAsync(ct)).Select(n => n.Trim().ToLowerInvariant()).ToHashSet();
-        foreach (var (file, title, description) in Defaults)
+        foreach (var def in type.Lists ?? [])
         {
-            var path = Path.Combine(folder, file);
-            if (!File.Exists(path) || names.Contains(title.ToLowerInvariant())) continue; // someone already made one by that name
-            var (rows, errors) = Parse(await File.ReadAllTextAsync(path, ct));
+            var title = def.Name.Trim();
+            if (names.Contains(title.ToLowerInvariant())) continue; // someone already made one by that name
+            if (UnitTypes.StoredList(def.File) is not { } path) { log.LogWarning("Default list {Name} skipped: {File} isn't in {Folder}", title, def.File, UnitTypes.ListsFolder); continue; }
+            string text;
+            try
+            {
+                await using var s = await blobs.OpenReadAsync(path, ct);
+                using var reader = new StreamReader(s, detectEncodingFromByteOrderMarks: true);
+                text = await reader.ReadToEndAsync(ct);
+            }
+            catch (IOException ex) { log.LogWarning("Default list {Name} skipped: couldn't read {Path} ({Error})", title, path, ex.Message); continue; }
+            var (rows, errors) = Parse(text);
             if (errors.Count == 0) (rows, errors) = await ReadIconFilesAsync(rows);
-            if (errors.Count > 0) { log.LogWarning("Default list {File} skipped: {Errors}", file, string.Join(" ", errors)); continue; }
-            var list = new ItemList { Name = title, Description = description, CreatedByUserId = creator };
+            if (errors.Count > 0) { log.LogWarning("Default list {File} skipped: {Errors}", def.File, string.Join(" ", errors)); continue; }
+            var list = new ItemList { Name = title, Description = def.Description?.Trim(), CreatedByUserId = creator };
             db.ItemLists.Add(list);
             await db.SaveChangesAsync(ct);
             await AddAsync(list.Id, rows, replace: false);
+            names.Add(title.ToLowerInvariant());
             log.LogInformation("Added the default list {Name} ({Count} items)", title, rows.Count);
         }
         db.SiteSettings.Add(new SiteSetting { Key = flag, Value = DateTime.UtcNow.ToString("O") });
         await db.SaveChangesAsync(ct);
     }
-
-    private static readonly (string File, string Title, string Description)[] Defaults =
-    [
-        ("t-shirt-sizes.csv", "T-shirt sizes", "Youth and adult T-shirt sizes."),
-        ("merit-badges.csv", "Merit badges", "Every Scouting America merit badge, with its emblem (from scouting.org). Eagle-required badges are marked."),
-    ];
 }

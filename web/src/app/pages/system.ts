@@ -243,6 +243,84 @@ import { offeredUnitTypes, unitTypeInfo } from '../core/unit-types';
   </div>
   }
 
+  @if (mailProvider(); as mp) {
+  <div class="card">
+    <h2 style="margin-top:0">Email provider</h2>
+    @if (!mailEditing()) {
+      @if (mp.own; as o) {
+        <p class="small">This unit sends its email through its own <strong>{{ providerNames[o.provider] }}</strong>
+          @if (o.provider === 'smtp') { server {{ o.smtpHost }}:{{ o.smtpPort }} }@else if (o.provider === 'mailgun') { domain {{ o.apiDomain }} },
+          from <strong>{{ o.fromName ? o.fromName + ' <' + o.fromAddress + '>' : o.fromAddress }}</strong>.
+          @if (o.backups.length) { If it fails, {{ o.backups.length }} backup SMTP server{{ o.backups.length === 1 ? ' is' : 's are' }} tried ({{ backupList(o.backups) }}). }
+          If none of them can send, the site's email is used.</p>
+        <div class="actions">
+          <button class="secondary" (click)="editMailProvider()">Change…</button>
+          <button class="secondary" (click)="clearMailProvider()" [disabled]="busy()">Use the site's email instead</button>
+        </div>
+      } @else {
+        <p class="small">This unit's email goes through the site's email ({{ mp.site === 'none' ? 'not set up: emails are only logged' : providerNames[mp.site] ?? mp.site }}).
+          You can send it through your own SMTP server, SendGrid or Mailgun account instead, from your own address.</p>
+        <button class="secondary" (click)="editMailProvider()">Use our own email provider…</button>
+      }
+    } @else {
+      <div>
+        <div class="row">
+          <label>Provider <select name="mp-provider" [(ngModel)]="mailForm2.provider">
+            <option value="smtp">SMTP server</option><option value="sendgrid">SendGrid</option><option value="mailgun">Mailgun</option></select></label>
+          <label style="flex:2">From address <input type="email" name="mp-from" [(ngModel)]="mailForm2.fromAddress" required placeholder="troop12@example.org"
+            title="An address this provider is allowed to send from"></label>
+          <label style="flex:2">Sender name <input name="mp-name" [(ngModel)]="mailForm2.fromName" maxlength="100" [placeholder]="info()?.siteName ?? ''"></label>
+        </div>
+        @if (mailForm2.provider === 'smtp') {
+          <div class="row">
+            <label style="flex:2">Server <input name="mp-host" [(ngModel)]="mailForm2.smtpHost" placeholder="smtp.example.org" required></label>
+            <label>Port <input type="number" name="mp-port" [(ngModel)]="mailForm2.smtpPort" min="1" max="65535"></label>
+            <label>Security <select name="mp-sec" [(ngModel)]="mailForm2.smtpSecurity">
+              @for (s of securities; track s) { <option [value]="s">{{ s }}</option> }</select></label>
+          </div>
+          <div class="row">
+            <label>User name <input name="mp-user" [(ngModel)]="mailForm2.smtpUsername" autocomplete="off" placeholder="Blank: no sign-in"></label>
+            <label>Password <input type="password" name="mp-pass" [(ngModel)]="mailForm2.smtpPassword" autocomplete="new-password"
+              [placeholder]="mp.own?.hasSmtpPassword ? 'Saved (blank keeps it)' : ''"></label>
+          </div>
+        } @else {
+          <div class="row">
+            <label style="flex:2">API key <input type="password" name="mp-key" [(ngModel)]="mailForm2.apiKey" autocomplete="new-password"
+              [placeholder]="mp.own?.hasApiKey && mp.own?.provider === mailForm2.provider ? 'Saved (blank keeps it)' : ''"></label>
+            @if (mailForm2.provider === 'mailgun') {
+              <label>Sending domain <input name="mp-domain" [(ngModel)]="mailForm2.apiDomain" placeholder="mg.example.org"></label>
+              <label>Region <select name="mp-region" [(ngModel)]="mailForm2.apiBaseUrl">
+                <option value="">US</option><option value="https://api.eu.mailgun.net">EU</option></select></label>
+            }
+          </div>
+        }
+        <h3 style="margin:.8rem 0 .2rem">Backup SMTP servers</h3>
+        <p class="small muted" style="margin:0">Tried in order when the provider above can't send (at most 5). A blank password keeps the saved one for the same server and user name.</p>
+        @for (b of mailForm2.backups; track $index; let i = $index) {
+          <div class="row">
+            <label style="flex:2">Server <input [name]="'bk-host' + i" [(ngModel)]="b.host" placeholder="smtp2.example.org"></label>
+            <label>Port <input type="number" [name]="'bk-port' + i" [(ngModel)]="b.port" min="1" max="65535"></label>
+            <label>Security <select [name]="'bk-sec' + i" [(ngModel)]="b.security">@for (s of securities; track s) { <option [value]="s">{{ s }}</option> }</select></label>
+            <label>User name <input [name]="'bk-user' + i" [(ngModel)]="b.username" autocomplete="off"></label>
+            <label>Password <input type="password" [name]="'bk-pass' + i" [(ngModel)]="b.password" autocomplete="new-password" [placeholder]="b.hasPassword ? 'Saved' : ''"></label>
+            <button type="button" class="small secondary" style="align-self:flex-end" (click)="mailForm2.backups.splice(i, 1)">Remove</button>
+          </div>
+        }
+        @if (mailForm2.backups.length < 5) { <button type="button" class="small secondary" (click)="addBackup()">Add a backup SMTP server</button> }
+        <p class="small muted">All of this unit's email, including password resets and sign-in codes, will go through these. Confirm it's you to save.</p>
+        @if (reauth.notice()) { <div class="warn small">{{ reauth.notice() }}</div> }
+        @if (!reauth.confirmed()) {
+          <app-reauth-form emulatingText="The email provider can't be changed while emulating someone." (leaving)="rememberMailProvider()" />
+        } @else { <p class="small ok" style="margin:.4rem 0">✔ Identity confirmed.</p> }
+        <div class="actions" style="margin-top:.6rem">
+          <button type="button" (click)="saveMailProvider()" [disabled]="busy() || !reauth.confirmed()">{{ busy() ? 'Saving…' : 'Save' }}</button>
+          <button type="button" class="secondary" (click)="mailEditing.set(false)">Cancel</button>
+        </div>
+      </div>
+    }
+  </div>
+  }
+
   <div class="card">
     <h2 style="margin-top:0">Email test</h2>
     <p class="small">Sends one email right away from this unit's sender, so you can check that mail is set up and arrives (look in
@@ -339,6 +417,48 @@ import { offeredUnitTypes, unitTypeInfo } from '../core/unit-types';
       </div>
     }
   </div>
+
+  @if (info()?.multiUnit && !info()?.unit?.isSystemAdmin) {
+  <div class="card" style="border-color:var(--red)">
+    <h2 style="margin-top:0">Delete site</h2>
+    <p class="small">Permanently deletes this {{ unitName() }}: every member (your account too), events, posts, documents and stored files
+      (including photos and health forms), equipment, message channels, settings and the audit log. Its address becomes free for another unit.
+      This can't be undone.</p>
+    @if (!deleteOpen()) {
+      <button class="danger" (click)="deleteOpen.set(true)">Delete site…</button>
+    } @else {
+      <div class="card" style="background:#fdecea;margin:0">
+        <strong>Are you sure? Confirm it's you by signing in again.</strong>
+        @if (reauth.notice()) { <div class="warn small">{{ reauth.notice() }}</div> }
+        <label>Type the unit's address, <strong>{{ info().unit.slug }}</strong>, to confirm
+          <input name="deleteConfirm" [(ngModel)]="deleteConfirm" autocomplete="off" spellcheck="false"></label>
+        @if (!reauth.confirmed()) {
+          <app-reauth-form emulatingText="The site can't be deleted while emulating someone." (leaving)="rememberDelete()" />
+        } @else {
+          <p class="small ok" style="margin:.4rem 0">✔ Identity confirmed.</p>
+        }
+        <div class="actions" style="margin-top:.6rem">
+          @if (reauth.confirmed()) {
+            <button type="button" class="danger" (click)="deleteSite()" [disabled]="busy() || deleteConfirm.trim().toLowerCase() !== info().unit.slug.toLowerCase()">
+              {{ busy() ? 'Deleting…' : 'Delete this site' }}</button>
+          }
+          <button type="button" class="secondary" (click)="cancelDelete()">Cancel</button>
+        </div>
+      </div>
+    }
+  </div>
+  }
+
+  @if (canSendAnywhere()) {
+  <div class="card">
+    <h2 style="margin-top:0">Unit type files</h2>
+    <p class="small">The unit types (troop, pack, district, custom) with their event positions, emblems and default lists are files in storage, in
+      <code>config/unit-types/</code>. Refresh puts back the ones that come with this version of ScoutPages, replacing any changes made to them:
+      each file it replaces is saved first in <code>config/unit-types/backup/</code>. Unit types, images and lists you added yourself are left alone,
+      and units keep the ranks, positions, event positions and icons they already have.</p>
+    <button (click)="refreshTypes()" [disabled]="busy()">Refresh from the built-in files</button>
+  </div>
+  }
   }`,
 })
 export class SystemPage {
@@ -361,6 +481,9 @@ export class SystemPage {
   busy = signal(false);
   resetOpen = signal(false);
   removeMembers = false;
+  deleteOpen = signal(false);
+  deleteConfirm = '';
+  unitName = () => this.lookups.data().unitTypeInfo?.name?.toLowerCase() ?? 'unit';
   reauth = inject(ReauthTicket);
   types = userTypeLabels;
   mailForm = { to: '', subject: '', body: '' };
@@ -386,6 +509,7 @@ export class SystemPage {
 
   /** Loads only what the tab shows. */
   async ngOnInit() {
+    if (sessionStorage.getItem('sp.siteDelete.pending')) { sessionStorage.removeItem('sp.siteDelete.pending'); this.deleteOpen.set(true); }
     const pending = sessionStorage.getItem('sp.siteReset.pending');
     if (pending) {
       sessionStorage.removeItem('sp.siteReset.pending');
@@ -410,6 +534,7 @@ export class SystemPage {
       }
       if (this.section() === 'email') {
         this.resetMailForm();
+        await this.loadMailProvider();
         await this.loadNotify();
         this.welcome.set((await this.api.get<any[]>('/api/system/welcome')).map(welcomeForm));
       }
@@ -644,6 +769,50 @@ export class SystemPage {
     });
   }
 
+  /** The unit's own email provider (Admin > Email), or the site's. */
+  mailProvider = signal<any>(null);
+  mailEditing = signal(false);
+  providerNames: Record<string, string> = { smtp: 'SMTP server', sendgrid: 'SendGrid', mailgun: 'Mailgun' };
+  securities = ['auto', 'starttls', 'ssl', 'none'];
+  mailForm2: any = { backups: [] };
+  async loadMailProvider() {
+    this.mailProvider.set(await this.api.get('/api/system/email-provider'));
+    if (sessionStorage.getItem('sp.mailProvider.pending')) { sessionStorage.removeItem('sp.mailProvider.pending'); this.editMailProvider(); }
+  }
+  backupList(b: { host: string; port: number }[]) { return b.map(x => `${x.host}:${x.port}`).join(', '); }
+  editMailProvider() {
+    const o = this.mailProvider()?.own;
+    this.mailForm2 = {
+      provider: o?.provider ?? 'smtp', fromAddress: o?.fromAddress ?? '', fromName: o?.fromName ?? '',
+      smtpHost: o?.smtpHost ?? '', smtpPort: o?.smtpPort ?? 587, smtpSecurity: o?.smtpSecurity ?? 'auto', smtpUsername: o?.smtpUsername ?? '', smtpPassword: '',
+      apiKey: '', apiDomain: o?.apiDomain ?? '', apiBaseUrl: o?.apiBaseUrl ?? '',
+      backups: (o?.backups ?? []).map((b: any) => ({ ...b, password: '' })),
+    };
+    this.mailEditing.set(true);
+  }
+  addBackup() { this.mailForm2.backups.push({ host: '', port: 587, security: 'auto', username: '', password: '' }); }
+  /** Confirming with a social account leaves the page: reopen the form when it comes back (passwords aren't kept). */
+  rememberMailProvider() { sessionStorage.setItem('sp.mailProvider.pending', '1'); }
+  saveMailProvider() {
+    this.run(async () => {
+      let r: any;
+      try { r = await this.api.put('/api/system/email-provider', this.mailForm2, this.reauth.headers()); }
+      catch (e) { if ((e as any)?.error?.reauthRequired) this.reauth.ticket.set(null); throw e; }
+      this.mailProvider.set(r); this.mailEditing.set(false);
+      this.info.set({ ...this.info(), emailFrom: r.from });
+      return 'Email provider saved. Send a test email to check it.';
+    });
+  }
+  clearMailProvider() {
+    if (!confirm('Stop using this unit\'s own email provider? Its settings are deleted and its email goes through the site\'s email again.')) return;
+    this.run(async () => {
+      await this.api.delete('/api/system/email-provider');
+      await this.loadMailProvider();
+      this.info.set({ ...this.info(), emailFrom: this.mailProvider().from });
+      return 'This unit uses the site\'s email again.';
+    });
+  }
+
   cancelReset() { this.resetOpen.set(false); this.removeMembers = false; this.reauth.notice.set(''); }
   /** Confirming with a social account leaves the page: reopen the reset form when it comes back. */
   rememberReset() { sessionStorage.setItem('sp.siteReset.pending', JSON.stringify({ removeMembers: this.removeMembers })); }
@@ -661,6 +830,33 @@ export class SystemPage {
       return `Site reset: removed ${c.events} event(s), ${c.posts} post(s), ${c.documents} document(s), ${c.equipment} equipment item(s), `
         + `${c.channels} channel(s)${c.members !== undefined ? `, ${c.members} member(s)` : ''}.`
         + (r.filesFailed ? ` ${r.filesFailed} stored file(s) couldn't be deleted (see the server log).` : '');
+    });
+  }
+
+  cancelDelete() { this.deleteOpen.set(false); this.deleteConfirm = ''; this.reauth.notice.set(''); }
+  /** Confirming with a social account leaves the page: reopen the delete form when it comes back. */
+  rememberDelete() { sessionStorage.setItem('sp.siteDelete.pending', '1'); }
+  /** Deletes this unit, then leaves for the list of units (the account is gone too). */
+  deleteSite() {
+    this.run(async () => {
+      const leaveTo = this.units.allUnitsUrl();
+      try { await this.api.post('/api/system/delete-site', { confirm: this.deleteConfirm }, this.reauth.headers()); }
+      catch (e) { if ((e as any)?.error?.reauthRequired) this.reauth.ticket.set(null); throw e; }
+      this.reauth.ticket.set(null);
+      this.auth.logout(false);
+      location.assign(leaveTo);
+      return 'The site was deleted.';
+    });
+  }
+
+  refreshTypes() {
+    if (!confirm('Put back the unit type files, emblems and lists that come with ScoutPages? Changes made to them are replaced (each replaced file is backed up first).')) return;
+    this.run(async () => {
+      const r = await this.api.post<any>('/api/system/unit-types/refresh');
+      await this.lookups.load();
+      const changed = r.types + r.icons + r.lists;
+      return changed === 0 ? 'The unit type files already match the ones that come with ScoutPages.'
+        : `Refreshed ${r.types} unit type file(s), ${r.icons} image(s) and ${r.lists} list file(s).` + (r.backup ? ` The files replaced were saved in ${r.backup}.` : '');
     });
   }
 

@@ -13,8 +13,11 @@ export interface Lookups {
   units: { id: number; name: string; orgType: number; iconUrl?: string | null }[];
   /** In order, highest first (the unit's order on the Admin page). */
   positions: { id: number; title: string; orgType: number; userType: number; ordinal?: number; iconUrl?: string | null }[];
-  /** Positions held at events; builtin is set for the ones that come with permissions (only some of those can be removed). */
-  eventPositions: { id: number; title: string; builtin: number | null; canRemove: boolean }[];
+  /**
+   * Positions held at events. fixed: Event Master and Health Officer (named by the unit type, always there); access: it
+   * lets the person see the event's equipment and roster. Every other position can be renamed or removed.
+   */
+  eventPositions: { id: number; title: string; builtin: number | null; fixed: boolean; canRemove: boolean; access: boolean }[];
   roles: { id: number; title: string; userTypes: number }[];
   awards: { id: number; title: string; description?: string; iconUrl?: string | null }[];
   /** The health forms the unit collects (for its type), in order, with an optional link to the blank form. */

@@ -48,6 +48,12 @@ public sealed class UnitTypeDef
     public PositionSetDef? Positions { get; set; }
     public AwardSetDef? Awards { get; set; }
     public HealthFormSetDef? HealthForms { get; set; }
+    /// <summary>A new unit's lists (Lists tab), each loaded from a CSV file in the lists folder.</summary>
+    public List<ListDef>? Lists { get; set; }
+    /// <summary>The names of Event Master and Health Officer, and a new unit's other event positions.</summary>
+    public EventPositionSetDef? EventPositions { get; set; }
+    /// <summary>EventPositions, or for files from earlier versions without it the positions those versions had.</summary>
+    [JsonIgnore] public EventPositionSetDef EventPositionSet => EventPositions ?? EventPositionSetDef.Legacy(Type);
     /// <summary>The email footer template (footer.{emailFooter}.html); the general footer when missing.</summary>
     public string? EmailFooter { get; set; }
     public SampleDef Sample { get; set; } = new();
@@ -131,6 +137,46 @@ public sealed class AwardDef
     public string? Icon { get; set; }
 }
 
+public sealed class ListDef
+{
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    /// <summary>The CSV's file name in the lists folder ("merit-badges.csv"; see ListImport.Parse for its columns).</summary>
+    public string File { get; set; } = "";
+}
+
+public sealed class EventPositionSetDef
+{
+    /// <summary>What Event Master (runs the event: attendance, check-in) is called. Always there; not editable on the Admin page.</summary>
+    public string EventMaster { get; set; } = "Event Master";
+    /// <summary>What Health Officer (sees the event's health forms) is called. Always there; not editable on the Admin page.</summary>
+    public string HealthOfficer { get; set; } = "Health Officer";
+    /// <summary>A new unit's other event positions (it can rename or remove them, and add its own).</summary>
+    public List<EventPositionDef> Items { get; set; } = [];
+
+    /// <summary>The event positions of units before they came from the unit type: the troop's youth leaders only in troops.</summary>
+    public static EventPositionSetDef Legacy(OrgType type) => new()
+    {
+        Items = Enum.GetValues<EventPosition>()
+            .Where(p => !ScoutPages.Core.Enums.EventPositions.IsFixed(p) && (type == OrgType.Troop || !ScoutPages.Core.Enums.EventPositions.IsTroopOnly(p)))
+            .Select(p => new EventPositionDef { Title = ScoutPages.Core.Enums.EventPositions.Title(p), Access = JsonNamingPolicy.CamelCase.ConvertName(p.ToString()) })
+            .ToList(),
+    };
+}
+
+public sealed class EventPositionDef
+{
+    public string Title { get; set; } = "";
+    /// <summary>
+    /// The permissions it carries, kept when the unit renames it: "quartermaster" and "seniorPatrolLeader" or
+    /// "assistantSeniorPatrolLeader" (event equipment, rosters and health forms of those attending), "patrolLeader",
+    /// "assistantPatrolLeader", "grubmaster". Null: a title only.
+    /// </summary>
+    public string? Access { get; set; }
+    [JsonIgnore] public EventPosition? Builtin =>
+        Enum.TryParse<EventPosition>(Access, ignoreCase: true, out var p) && Enum.IsDefined(p) && !ScoutPages.Core.Enums.EventPositions.IsFixed(p) ? p : null;
+}
+
 public sealed class HealthFormSetDef
 {
     public string Name { get; set; } = "Health forms";
@@ -165,6 +211,8 @@ public sealed class SampleDef
 /// "icon", a type's "logo"). The emblems that come with ScoutPages (SeedData/unit-types/icons/) are copied here at
 /// startup, each once: a file the site replaced is kept, and one it deleted doesn't come back. Put your own images here
 /// too.</item>
+/// <item>"config/unit-types/active/lists/": the CSV files of the lists a type gives a new unit ("lists"), copied from
+/// SeedData/unit-types/lists/ the same way.</item>
 /// </list>
 /// Changes take effect when the site restarts. The custom type is always offered (built in when its file is missing or
 /// off), and units of a type whose file was removed keep working with the built-in definition (or the custom one).
@@ -175,10 +223,9 @@ public static partial class UnitTypes
     public const string TemplatesFolder = Folder + "templates/";
     public const string ActiveFolder = Folder + "active/";
     public const string IconsFolder = ActiveFolder + "icons/";
+    public const string ListsFolder = ActiveFolder + "lists/";
     /// <summary>Written once the templates were first copied to active/, so emptying active/ later doesn't bring them back.</summary>
     private const string Installed = Folder + "installed.txt";
-    /// <summary>The bundled emblems already copied to icons/, one file name a line, so each is copied only once.</summary>
-    private const string IconsInstalled = Folder + "icons-installed.txt";
     private const int MaxFileBytes = 1 << 20;
 
     /// <summary>The files an image in the icons folder can be.</summary>
@@ -194,7 +241,8 @@ public static partial class UnitTypes
     /// <summary>The built-in types' fixed ids, whatever a file says.</summary>
     private static readonly Dictionary<string, int> BuiltInIds = new() { ["troop"] = 1, ["pack"] = 2, ["custom"] = 4, ["district"] = 5 };
 
-    private sealed record State(IReadOnlyDictionary<int, UnitTypeDef> ById, IReadOnlyList<UnitTypeDef> Offered, IReadOnlySet<string> Icons);
+    /// <summary>Files: the paths under active/ (type files, icons/ and lists/).</summary>
+    private sealed record State(IReadOnlyDictionary<int, UnitTypeDef> ById, IReadOnlyList<UnitTypeDef> Offered, IReadOnlySet<string> Files);
 
     private static volatile State state = Build(Bundled(), [], new HashSet<string>());
 
@@ -237,13 +285,19 @@ public static partial class UnitTypes
         positions = d.Positions == null ? null : new { d.Positions.Key, d.Positions.Name, count = d.Positions.Items.Count },
         awards = d.Awards == null ? null : new { d.Awards.Name, count = d.Awards.Items.Count },
         healthForms = d.HealthForms == null ? null : new { d.HealthForms.Name, count = d.HealthForms.Items.Count },
+        lists = (d.Lists ?? []).Select(l => l.Name),
     };
 
     /// <summary>
     /// The path in storage of an image in the icons folder: "troop_eagle.jpg" is that file; a name without an extension
     /// ("troop_eagle", from files of earlier versions) is any image of that name. Null when there's none.
     /// </summary>
-    public static string? StoredIcon(string name) => state.Icons.Order(StringComparer.Ordinal).FirstOrDefault(p => IsIcon(p, name));
+    public static string? StoredIcon(string name) => state.Files.Where(p => p.StartsWith(IconsFolder, StringComparison.OrdinalIgnoreCase))
+        .Order(StringComparer.Ordinal).FirstOrDefault(p => IsIcon(p, name));
+
+    /// <summary>The path in storage of a list's CSV file in the lists folder ("merit-badges.csv"), if it's there.</summary>
+    public static string? StoredList(string file) => state.Files.FirstOrDefault(p => p.StartsWith(ListsFolder, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(p[ListsFolder.Length..], file, StringComparison.OrdinalIgnoreCase));
 
     private static bool IsIcon(string path, string name) =>
         ImageExtensions.Contains(Path.GetExtension(path)) && string.Equals(
@@ -270,7 +324,10 @@ public static partial class UnitTypes
             active = await blobs.ListAsync(ActiveFolder, ct);
             log.LogInformation("Unit types: copied {Count} templates to {Folder}", bundled.Count, ActiveFolder);
         }
-        if (await CopyIconsAsync(blobs, active, log, ct)) active = await blobs.ListAsync(ActiveFolder, ct);
+        var anyCopied = false;
+        foreach (var (bundledDir, folder, extensions, what) in Copied)
+            anyCopied |= await CopyBundledAsync(blobs, active, bundledDir, folder, extensions, what, log, ct);
+        if (anyCopied) active = await blobs.ListAsync(ActiveFolder, ct);
 
         var loaded = new List<UnitTypeDef>();
         foreach (var path in active.Where(p => p.EndsWith(".json", StringComparison.OrdinalIgnoreCase) && !p[ActiveFolder.Length..].Contains('/')))
@@ -306,8 +363,7 @@ public static partial class UnitTypes
                 log.LogWarning("Unit types: couldn't read {Path}: {Error}", path, ex.Message);
             }
         }
-        var icons = active.Where(p => p.StartsWith(IconsFolder, StringComparison.OrdinalIgnoreCase)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        state = Build(Bundled(), loaded, icons);
+        state = Build(Bundled(), loaded, active.ToHashSet(StringComparer.OrdinalIgnoreCase));
         log.LogInformation("Unit types: {Types}", string.Join(", ", state.Offered.Select(d => $"{d.Key} ({d.Id})")));
     }
 
@@ -334,7 +390,19 @@ public static partial class UnitTypes
         if (d.HealthForms?.Items.Any(h => h.Url is { Length: > 0 } url && !(Uri.TryCreate(url, UriKind.Absolute, out var hu) && hu.Scheme is "https" or "http")) == true)
             return "health form urls must be web links";
         if (d.EmailFooter != null && !KeyShape().IsMatch(d.EmailFooter)) return "emailFooter must be lower-case letters, digits and dashes";
-        if (d.Logo != null && !NameShape().IsMatch(d.Logo)) return "logo must be a file name without extension";
+        if (d.Logo != null && !NameShape().IsMatch(d.Logo)) return "logo must be a file name";
+        if (d.Lists?.Any(l => l == null || string.IsNullOrWhiteSpace(l.Name) || l.Name.Trim().Length > 200
+                              || !NameShape().IsMatch(l.File ?? "") || !l.File!.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)) == true)
+            return "lists need a name and a file (a .csv file name)";
+        if (d.EventPositions is { } ep)
+        {
+            ep.Items ??= [];
+            ep.EventMaster = ep.EventMaster?.Trim() ?? ""; ep.HealthOfficer = ep.HealthOfficer?.Trim() ?? "";
+            if (ep.EventMaster.Length is 0 or > 100 || ep.HealthOfficer.Length is 0 or > 100) return "eventPositions needs eventMaster and healthOfficer names of up to 100 characters";
+            if (ep.Items.Any(i => i == null || string.IsNullOrWhiteSpace(i.Title) || i.Title.Trim().Length > 100)) return "event positions need a title of up to 100 characters";
+            if (ep.Items.FirstOrDefault(i => i.Access != null && i.Builtin == null) is { } bad)
+                return $"event position {bad.Title}: access must be quartermaster, seniorPatrolLeader, assistantSeniorPatrolLeader, patrolLeader, assistantPatrolLeader or grubmaster";
+        }
         return null;
     }
 
@@ -342,46 +410,148 @@ public static partial class UnitTypes
     [GeneratedRegex("^#[0-9a-fA-F]{6}$")] private static partial Regex ColorShape();
     [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}$")] private static partial Regex NameShape();
 
+    /// <summary>The folders of files that come with ScoutPages copied to storage once each (see CopyBundledAsync).</summary>
+    private static readonly (string Bundled, string Folder, IReadOnlySet<string> Extensions, string What)[] Copied =
+    [
+        ("icons", IconsFolder, ImageExtensions, "emblems"),
+        ("lists", ListsFolder, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".csv" }, "list files"),
+    ];
+
     /// <summary>
-    /// Copies the bundled emblems not copied before to icons/ (one already there, replaced by the site, is kept), and
-    /// notes them in icons-installed.txt so one the site deletes isn't copied again. True when it copied any.
+    /// Copies the files in SeedData/unit-types/{bundled}/ not copied before to {folder} in storage (one already there,
+    /// replaced by the site, is kept), and notes them in "{bundled}-installed.txt" so one the site deletes isn't copied
+    /// again. True when it copied any.
     /// </summary>
-    private static async Task<bool> CopyIconsAsync(IBlobStore blobs, IReadOnlyList<string> active, ILogger log, CancellationToken ct)
+    private static async Task<bool> CopyBundledAsync(IBlobStore blobs, IReadOnlyList<string> active, string bundled, string folder,
+        IReadOnlySet<string> extensions, string what, ILogger log, CancellationToken ct)
     {
-        if (!Directory.Exists(BundledIconsFolder)) return false;
+        var source = Path.Combine(BundledFolder, bundled);
+        var installed = $"{Folder}{bundled}-installed.txt";
+        if (!Directory.Exists(source)) return false;
         var done = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            if (await blobs.ExistsAsync(IconsInstalled, ct))
+            if (await blobs.ExistsAsync(installed, ct))
             {
-                await using var s = await blobs.OpenReadAsync(IconsInstalled, ct);
+                await using var s = await blobs.OpenReadAsync(installed, ct);
                 using var reader = new StreamReader(s);
                 while (await reader.ReadLineAsync(ct) is { } line) if (line.Trim() is { Length: > 0 } n && !n.StartsWith('#')) done.Add(n);
             }
         }
-        catch (IOException ex) { log.LogWarning("Unit types: couldn't read {Path} ({Error}); icons not copied this time", IconsInstalled, ex.Message); return false; }
+        catch (IOException ex) { log.LogWarning("Unit types: couldn't read {Path} ({Error}); {What} not copied this time", installed, ex.Message, what); return false; }
 
-        var stored = active.Where(p => p.StartsWith(IconsFolder, StringComparison.OrdinalIgnoreCase)).Select(Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var stored = active.Where(p => p.StartsWith(folder, StringComparison.OrdinalIgnoreCase)).Select(Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var copied = 0;
         var noted = false;
-        foreach (var file in Directory.GetFiles(BundledIconsFolder).Order(StringComparer.Ordinal))
+        foreach (var file in Directory.GetFiles(source).Order(StringComparer.Ordinal))
         {
             var name = Path.GetFileName(file);
-            if (!ImageExtensions.Contains(Path.GetExtension(name)) || done.Contains(name)) continue;
+            if (!extensions.Contains(Path.GetExtension(name)) || done.Contains(name)) continue;
             if (!stored.Contains(name))
             {
-                if (!await SaveQuietlyAsync(blobs, IconsFolder + name, await File.ReadAllBytesAsync(file, ct), log, ct)) continue;
+                if (!await SaveQuietlyAsync(blobs, folder + name, await File.ReadAllBytesAsync(file, ct), log, ct)) continue;
                 copied++;
             }
             done.Add(name);
             noted = true;
         }
         if (noted)
-            await SaveQuietlyAsync(blobs, IconsInstalled, Encoding.UTF8.GetBytes(
-                "# The emblems that came with ScoutPages, copied to active/icons/ once each. Remove a line to copy that one again.\n"
+            await ReplaceQuietlyAsync(blobs, installed, Encoding.UTF8.GetBytes(
+                $"# The {what} that came with ScoutPages, copied to {folder[Folder.Length..]} once each. Remove a line to copy that one again.\n"
                 + string.Join("\n", done.Order(StringComparer.OrdinalIgnoreCase)) + "\n"), log, ct);
-        if (copied > 0) log.LogInformation("Unit types: copied {Count} emblems to {Folder}", copied, IconsFolder);
+        if (copied > 0) log.LogInformation("Unit types: copied {Count} {What} to {Folder}", copied, what, folder);
         return copied > 0;
+    }
+
+    /// <summary>Writes a file in place of the one there (the local store won't overwrite: it's removed first).</summary>
+    private static async Task ReplaceAsync(IBlobStore blobs, string path, byte[] bytes, CancellationToken ct)
+    {
+        if (await blobs.ExistsAsync(path, ct)) await blobs.DeleteAsync(path, ct);
+        await using var ms = new MemoryStream(bytes);
+        await blobs.SaveAsync(path, ms, ContentType(path), ct);
+    }
+
+    private static async Task ReplaceQuietlyAsync(IBlobStore blobs, string path, byte[] bytes, ILogger log, CancellationToken ct)
+    {
+        try { await ReplaceAsync(blobs, path, bytes, ct); }
+        catch (IOException ex) { log.LogInformation("Unit types: {Path} not written ({Error}); another instance may have just written it", path, ex.Message); }
+    }
+
+    private static async Task<byte[]?> ReadAsync(IBlobStore blobs, string path, CancellationToken ct)
+    {
+        await using var s = await blobs.OpenReadAsync(path, ct);
+        using var ms = new MemoryStream();
+        await s.CopyToAsync(ms, ct);
+        return ms.ToArray();
+    }
+
+    /// <summary>What a refresh from the files that come with ScoutPages changed, and where the files it replaced were put.</summary>
+    public record RefreshResult(int Types, int Icons, int Lists, int Unchanged, string? Backup);
+
+    /// <summary>
+    /// The root unit's System Managers (System > Tools): makes the type files (templates/ and active/), icons/ and lists/
+    /// match the ones that come with ScoutPages, then reads the types again. Each file it changes or replaces is copied
+    /// first to "config/unit-types/backup/{UTC time}/"; files the site added itself (its own types, images and lists) are
+    /// left alone. Other server instances read the new files when they restart.
+    /// </summary>
+    public static async Task<RefreshResult> RefreshFromBundledAsync(IBlobStore blobs, ILogger log, CancellationToken ct = default)
+    {
+        var backup = $"{Folder}backup/{DateTime.UtcNow:yyyyMMdd-HHmmss}/";
+        var existing = (await blobs.ListAsync(Folder, ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        int unchanged = 0, backedUp = 0;
+        async Task<bool> Put(string path, byte[] bytes)
+        {
+            if (existing.Contains(path))
+            {
+                var old = await ReadAsync(blobs, path, ct);
+                if (old != null && old.AsSpan().SequenceEqual(bytes)) { unchanged++; return false; }
+                if (old != null)
+                {
+                    await using var ms = new MemoryStream(old);
+                    await blobs.SaveAsync(backup + path[Folder.Length..], ms, ContentType(path), ct);
+                    backedUp++;
+                }
+            }
+            await ReplaceAsync(blobs, path, bytes, ct);
+            return true;
+        }
+
+        var types = 0;
+        foreach (var (name, bytes) in BundledFiles())
+        {
+            await Put(TemplatesFolder + name, bytes);
+            if (await Put(ActiveFolder + name, bytes)) types++;
+        }
+        var counts = new Dictionary<string, int>();
+        foreach (var (bundledDir, folder, extensions, _) in Copied)
+        {
+            var source = Path.Combine(BundledFolder, bundledDir);
+            if (!Directory.Exists(source)) continue;
+            var names = new List<string>();
+            var changed = 0;
+            foreach (var file in Directory.GetFiles(source).Order(StringComparer.Ordinal))
+            {
+                var name = Path.GetFileName(file);
+                if (!extensions.Contains(Path.GetExtension(name))) continue;
+                if (await Put(folder + name, await File.ReadAllBytesAsync(file, ct))) changed++;
+                names.Add(name);
+            }
+            counts[bundledDir] = changed;
+            // Every bundled file is in place again, so none is copied again at startup.
+            var installed = $"{Folder}{bundledDir}-installed.txt";
+            var noted = existing.Contains(installed) ? Encoding.UTF8.GetString(await ReadAsync(blobs, installed, ct) ?? [])
+                .Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0 && !l.StartsWith('#')) : [];
+            await ReplaceAsync(blobs, installed, Encoding.UTF8.GetBytes(
+                $"# The files that came with ScoutPages, copied to {folder[Folder.Length..]} once each. Remove a line to copy that one again.\n"
+                + string.Join("\n", noted.Concat(names).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)) + "\n"), ct);
+        }
+        if (!existing.Contains(Installed))
+            await ReplaceAsync(blobs, Installed, Encoding.UTF8.GetBytes($"The unit type files were refreshed on {DateTime.UtcNow:yyyy-MM-dd}.\n"), ct);
+        await LoadAsync(blobs, log, ct);
+        var result = new RefreshResult(types, counts.GetValueOrDefault("icons"), counts.GetValueOrDefault("lists"), unchanged, backedUp > 0 ? backup : null);
+        log.LogInformation("Unit types: refreshed from the files that come with ScoutPages: {Types} type file(s), {Icons} icon(s), {Lists} list(s) changed; {Backup}",
+            result.Types, result.Icons, result.Lists, result.Backup ?? "nothing replaced");
+        return result;
     }
 
     private static async Task<bool> SaveQuietlyAsync(IBlobStore blobs, string path, byte[] bytes, ILogger log, CancellationToken ct)
@@ -419,7 +589,7 @@ public static partial class UnitTypes
         return list;
     }
 
-    private static State Build(List<UnitTypeDef> bundled, List<UnitTypeDef> active, IReadOnlySet<string> icons)
+    private static State Build(List<UnitTypeDef> bundled, List<UnitTypeDef> active, IReadOnlySet<string> files)
     {
         var byId = new Dictionary<int, UnitTypeDef>();
         foreach (var d in bundled) byId[d.Id] = d;           // built in: for units of a type no longer active
@@ -429,7 +599,7 @@ public static partial class UnitTypes
             byId[(int)OrgType.Custom] = bundled.First(d => d.Key == "custom");
         byId[(int)OrgType.Admin] = new UnitTypeDef { Id = (int)OrgType.Admin, Key = "admin", Name = "Admin", Plural = "admin units", Order = 2000, Enabled = false };
         var offered = byId.Values.Where(d => d.Offered).OrderBy(d => d.Order).ThenBy(d => d.Id).ToList();
-        return new State(byId, offered, icons);
+        return new State(byId, offered, files);
     }
 
     private static UnitTypeDef Clone(UnitTypeDef d, Action<UnitTypeDef> change)

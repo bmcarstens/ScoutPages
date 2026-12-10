@@ -31,8 +31,15 @@ public class LogOnlyEmailSender(ILogger<LogOnlyEmailSender> log) : IEmailSender
     }
 }
 
-public class SmtpEmailSender(EmailSettings s) : IEmailSender
+/// <summary>
+/// Sends through an SMTP relay (the primary one in EmailSettings, or a backup or a unit's own). With blockPrivateHosts
+/// (a unit's own relay), a host on the server's own network (loopback, private, link-local addresses) is refused, so a
+/// unit can't use the relay settings to reach the server's network.
+/// </summary>
+public class SmtpEmailSender(SmtpServer server, EmailSettings s, bool blockPrivateHosts = false) : IEmailSender
 {
+    public SmtpEmailSender(EmailSettings s) : this(s.PrimarySmtp(), s) { }
+
     public async Task SendAsync(EmailMessage m, CancellationToken ct = default)
     {
         var (fromAddress, fromName) = Sender.Of(m, s);
@@ -54,19 +61,133 @@ public class SmtpEmailSender(EmailSettings s) : IEmailSender
         msg.Subject = m.Subject;
         msg.Body = new BodyBuilder { HtmlBody = m.HtmlBody, TextBody = m.TextBody }.ToMessageBody();
 
-        using var client = new SmtpClient();
-        var security = s.SmtpSecurity.ToLowerInvariant() switch
+        using var client = new SmtpClient { Timeout = 30000 };
+        var security = (server.Security ?? "auto").Trim().ToLowerInvariant() switch
         {
             "ssl" => SecureSocketOptions.SslOnConnect,
             "starttls" => SecureSocketOptions.StartTls,
             "none" => SecureSocketOptions.None,
             _ => SecureSocketOptions.Auto
         };
-        await client.ConnectAsync(s.SmtpHost, s.SmtpPort, security, ct);
-        if (!string.IsNullOrEmpty(s.SmtpUsername))
-            await client.AuthenticateAsync(s.SmtpUsername, s.SmtpPassword, ct);
+        if (blockPrivateHosts)
+        {
+            var socket = await PublicHost.ConnectAsync(server.Host, server.Port, ct);
+            await client.ConnectAsync(socket, server.Host, server.Port, security, ct);
+        }
+        else await client.ConnectAsync(server.Host, server.Port, security, ct);
+        if (!string.IsNullOrEmpty(server.Username))
+            await client.AuthenticateAsync(server.Username, server.Password, ct);
         await client.SendAsync(msg, ct);
         await client.DisconnectAsync(true, ct);
+    }
+}
+
+/// <summary>Connections only to hosts on the public internet (a unit's own mail relay).</summary>
+public static class PublicHost
+{
+    /// <summary>Whether an address is on the public internet (not loopback, private, link-local, shared or multicast).</summary>
+    public static bool IsPublic(System.Net.IPAddress ip)
+    {
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (System.Net.IPAddress.IsLoopback(ip) || ip.Equals(System.Net.IPAddress.Any) || ip.Equals(System.Net.IPAddress.IPv6Any)) return false;
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+            return !(ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast || ip.IsIPv6UniqueLocal);
+        var b = ip.GetAddressBytes();
+        return !(b[0] == 10 || b[0] == 0 || b[0] >= 224 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168)
+                 || (b[0] == 169 && b[1] == 254) || (b[0] == 100 && b[1] >= 64 && b[1] <= 127) || (b[0] == 192 && b[1] == 0 && b[2] == 0)
+                 || (b[0] == 198 && (b[1] == 18 || b[1] == 19)));
+    }
+
+    /// <summary>A connected socket to the host, refused when any of its addresses isn't public.</summary>
+    public static async Task<System.Net.Sockets.Socket> ConnectAsync(string host, int port, CancellationToken ct)
+    {
+        var addresses = System.Net.IPAddress.TryParse(host, out var literal) ? [literal] : await System.Net.Dns.GetHostAddressesAsync(host, ct);
+        if (addresses.Length == 0) throw new InvalidOperationException($"{host} has no address.");
+        if (addresses.Any(a => !IsPublic(a))) throw new InvalidOperationException($"{host} is on a private network, which a unit's own mail relay can't use.");
+        Exception? last = null;
+        foreach (var a in addresses)
+        {
+            var socket = new System.Net.Sockets.Socket(a.AddressFamily, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp);
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(30));
+                await socket.ConnectAsync(a, port, timeout.Token);
+                return socket;
+            }
+            catch (Exception ex) when (ex is System.Net.Sockets.SocketException or OperationCanceledException && !ct.IsCancellationRequested)
+            {
+                socket.Dispose(); last = ex;
+            }
+        }
+        throw last ?? new InvalidOperationException($"Couldn't connect to {host}.");
+    }
+}
+
+/// <summary>One way to send: its description ("SMTP smtp.example.org:587"), whether it's a unit's own, and the sender.</summary>
+public record EmailRoute(string Label, bool UnitOwn, IEmailSender Sender);
+
+/// <summary>Every way to send failed: what each one said.</summary>
+public class EmailSendException(IReadOnlyList<(EmailRoute Route, Exception Error)> failures)
+    : Exception("Sending failed: " + string.Join("; ", failures.Select(f => $"{f.Route.Label}: {f.Error.Message}")))
+{
+    public IReadOnlyList<(EmailRoute Route, Exception Error)> Failures { get; } = failures;
+}
+
+/// <summary>
+/// Tries each route in order until one sends: a unit's own provider and its backups, then the site's provider and its
+/// backup SMTP servers (SMTP_BACKUP_SERVERS). A route that fails is logged and the next is tried.
+/// </summary>
+public class FailoverEmailSender(IReadOnlyList<EmailRoute> routes, ILogger log) : IEmailSender
+{
+    public IReadOnlyList<EmailRoute> Routes => routes;
+
+    public Task SendAsync(EmailMessage m, CancellationToken ct = default) => SendAsync(m, null, ct);
+
+    /// <param name="messageFor">The message as each route sends it (a unit's own provider, from the unit's own address).</param>
+    public async Task SendAsync(EmailMessage m, Func<EmailRoute, EmailMessage>? messageFor, CancellationToken ct)
+    {
+        var failures = new List<(EmailRoute, Exception)>();
+        foreach (var route in routes)
+        {
+            try
+            {
+                await route.Sender.SendAsync(messageFor?.Invoke(route) ?? m, ct);
+                if (failures.Count > 0) log.LogInformation("Email '{Subject}' sent through {Route} after {Count} failed", m.Subject, route.Label, failures.Count);
+                return;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                log.LogWarning("Email '{Subject}' couldn't be sent through {Route}: {Error}", m.Subject, route.Label, ex.Message);
+                failures.Add((route, ex));
+            }
+        }
+        throw new EmailSendException(failures);
+    }
+
+    /// <summary>
+    /// The ways to send with an email configuration: its provider (none: no route), then its backup SMTP servers. unitOwn:
+    /// a unit's own configuration (relays on private networks refused).
+    /// </summary>
+    public static List<EmailRoute> RoutesFor(EmailSettings s, Func<HttpClient> http, bool unitOwn)
+    {
+        var who = unitOwn ? "Unit's " : "";
+        var routes = new List<EmailRoute>();
+        switch (s.Provider.Trim().ToLowerInvariant())
+        {
+            case "smtp":
+                routes.Add(new($"{who}SMTP {s.SmtpHost}:{s.SmtpPort}", unitOwn, new SmtpEmailSender(s.PrimarySmtp(), s, unitOwn)));
+                break;
+            case "sendgrid":
+                routes.Add(new($"{who}SendGrid", unitOwn, new SendGridEmailSender(http(), s)));
+                break;
+            case "mailgun":
+                routes.Add(new($"{who}Mailgun {s.ApiDomain}", unitOwn, new MailgunEmailSender(http(), s)));
+                break;
+        }
+        foreach (var b in s.BackupServers())
+            routes.Add(new($"{who}backup SMTP {b.Host}:{b.Port}", unitOwn, new SmtpEmailSender(b, s, unitOwn)));
+        return routes;
     }
 }
 

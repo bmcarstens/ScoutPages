@@ -79,6 +79,7 @@ public class PostQuestionOption : BaseEntity, IListOption
     public int SortOrder { get; set; }
     /// <summary>The list item this option was made from, for questions that use a list.</summary>
     public int? ListItemId { get; set; }
+    public bool Excluded { get; set; }
 }
 
 /// <summary>

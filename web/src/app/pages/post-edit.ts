@@ -7,7 +7,7 @@ import { EditorsPanel } from '../shared/editors-panel';
 import { userTypeOptions } from '../core/enums';
 import { MarkdownEditor } from '../shared/markdown';
 import { DocumentPicker } from '../shared/document-picker';
-import { QuestionEditor } from '../shared/question-editor';
+import { QuestionEditor, listChoices } from '../shared/question-editor';
 import { flip, hasFlag, UserType } from '../core/enums';
 import { toIso, toLocal } from '../core/schedule';
 
@@ -133,7 +133,7 @@ export class PostEditPage {
     const m = this.m;
     return { ...m, showOn: toIso(m.showOnLocal), hideAfter: toIso(m.hideAfterLocal), pageSlug: m.isPage ? (m.pageSlug ?? '').trim().toLowerCase() || null : null, questions: m.questions.map((q: any) => ({ id: q.id ?? null, text: q.text, type: q.type, isRequired: q.isRequired,
       choiceCount: +q.choiceCount || 0, listId: q.type !== 1 ? q.listId ?? null : null, forUserTypes: q.forUserTypes ?? 0,
-      options: q.options.map((o: any) => ({ id: o.id ?? null, text: o.text })) })) };
+      options: q.options.map((o: any) => ({ id: o.id ?? null, text: o.text })), listItems: listChoices(q, false) })) };
   }
   saveAs(published: boolean) { this.m.isPublished = published; this.save(); }
   async save() {

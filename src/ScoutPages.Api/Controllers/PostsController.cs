@@ -83,7 +83,7 @@ public partial class PostsController(AppDbContext db, AccessService access, Anno
                 forMe = Questions.AppliesTo(q.ForUserTypes, Me.Type),
                 options = q.Options.OrderBy(o => o.SortOrder).Select(o => new
                 {
-                    o.Id, o.Text, o.SortOrder, iconUrl = o.ListItemId is int li && icons.TryGetValue(li, out var url) ? url : null
+                    o.Id, o.Text, o.SortOrder, o.ListItemId, iconUrl = o.ListItemId is int li && icons.TryGetValue(li, out var url) ? url : null
                 }),
             }),
             respondedAt = mine?.CreatedAt,
@@ -175,9 +175,12 @@ public partial class PostsController(AppDbContext db, AccessService access, Anno
     }
 
     public record PostOptionDto(int? Id, string Text);
-    /// <summary>ListId: take the options from a managed list (Lists tab); Options is then ignored.</summary>
+    /// <summary>
+    /// ListId: take the options from a managed list (Lists tab); Options is then ignored. ListItems: which of the list's
+    /// items are offered (costs are ignored); null keeps the question's current choices (a new question offers every item).
+    /// </summary>
     public record PostQuestionDto(int? Id, string Text, QuestionType Type, bool IsRequired, int ChoiceCount, List<PostOptionDto>? Options, int? ListId = null,
-        UserType ForUserTypes = UserType.None);
+        UserType ForUserTypes = UserType.None, List<ListChoice>? ListItems = null);
     /// <summary>Questions: null leaves them as they are; an empty list removes them (answers already given are kept).</summary>
     public record PostRequest(string Title, string Description, UserType Audience, bool IsPublic, bool ReadRsvpRequired, List<int>? DocumentIds, bool Notify,
         int? FocusDocumentId = null, bool IsPublished = true, List<PostQuestionDto>? Questions = null, bool IsPage = false, string? PageSlug = null,
@@ -355,6 +358,7 @@ public partial class PostsController(AppDbContext db, AccessService access, Anno
         var listItems = new Dictionary<int, List<ItemListItem>>();
         foreach (var lid in reqQs.Where(q => q.Type != QuestionType.Boolean && q.ListId != null).Select(q => q.ListId!.Value).Distinct())
             if (await db.ItemLists.AnyAsync(l => l.Id == lid)) listItems[lid] = await ListOptions.ItemsAsync(db, lid);
+        await ListOptions.LoadExcludedAsync(db, questions);
         for (var i = 0; i < reqQs.Count; i++)
         {
             var rq = reqQs[i];
@@ -363,7 +367,7 @@ public partial class PostsController(AppDbContext db, AccessService access, Anno
             q.Text = rq.Text.Trim(); q.Type = rq.Type; q.IsRequired = rq.IsRequired; q.ChoiceCount = Math.Max(0, rq.ChoiceCount); q.SortOrder = i;
             q.ForUserTypes = rq.ForUserTypes;
             q.ListId = rq.Type != QuestionType.Boolean && rq.ListId is int l && listItems.ContainsKey(l) ? l : null;
-            if (q.ListId is int listId) { ListOptions.Apply(q, listItems[listId]); continue; }
+            if (q.ListId is int listId) { ListOptions.Apply(q, listItems[listId], rq.ListItems); continue; }
             var reqOpts = rq.Type == QuestionType.Boolean ? [] : (rq.Options ?? []).Where(o => !string.IsNullOrWhiteSpace(o.Text)).ToList();
             foreach (var o in q.Options.Where(o => !o.IsDeleted && reqOpts.All(r => r.Id != o.Id)).ToList()) { o.IsDeleted = true; o.DeletedAt = now; }
             for (var j = 0; j < reqOpts.Count; j++)
