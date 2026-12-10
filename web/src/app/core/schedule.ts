@@ -9,6 +9,10 @@ export const toIso = (local: string) => (local ? new Date(local).toISOString() :
 /** A date from the API (UTC, with or without the trailing Z). */
 const parseUtc = (iso: string) => new Date(iso.endsWith('Z') || iso.includes('+') ? iso : iso + 'Z');
 
+/** Under way: it has started and hasn't ended yet. */
+export const isHappeningNow = (e: { startDateTime?: string | null; endDateTime?: string | null }, now = Date.now()) =>
+  !!e.startDateTime && !!e.endDateTime && parseUtc(e.startDateTime).getTime() <= now && now < parseUtc(e.endDateTime).getTime();
+
 /**
  * Published, but outside its show-on / hide-after dates: members and visitors don't see it yet (or any more). Only
  * editors get it, and it's shown like a draft with a dashed border.

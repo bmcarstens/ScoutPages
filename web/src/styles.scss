@@ -216,6 +216,7 @@ app-focus-image.card-cover.compact img { width: 100%; max-width: 100%; max-heigh
 /* Event check-in (members checking themselves in); highlighted when opened from the event's QR code. */
 .checkin-card.highlight { border: 2px solid var(--button-bg); box-shadow: 0 0 0 4px rgba(0,0,0,.05); }
 .warn.scheduled-note { border: 2px dashed var(--amber); }
+.badge.happening-badge { background: var(--green); color: #fff !important; font-weight: 700; }
 .badge.draft-badge { background: #4a4a4a; color: #fff !important; font-weight: 700; letter-spacing: .04em; }
 /* One card per row (Admin page) */
 .stack { display: grid; gap: 1rem; grid-template-columns: 1fr; }

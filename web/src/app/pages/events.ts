@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { DatePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
@@ -9,7 +9,7 @@ import { UserType, rsvpLabels, rsvpOrder } from '../core/enums';
 import { errorText } from '../core/api';
 import { FocusImage } from '../shared/focus-image';
 import { CardLink } from '../shared/card-link';
-import { isScheduled, scheduleLabel } from '../core/schedule';
+import { isHappeningNow, isScheduled, scheduleLabel } from '../core/schedule';
 import { CalendarFeed } from '../shared/calendar-feed';
 import { CoverageBadge } from '../shared/coverage';
 
@@ -28,10 +28,11 @@ import { CoverageBadge } from '../shared/coverage';
       <div class="card" [cardLink]="['/events', e.id]" [class.draft]="e.isPublished === false" [class.scheduled]="scheduled(e)">
         @if (e.focusDocumentId) { <app-focus-image [docId]="e.focusDocumentId" [alt]="e.title" [compact]="true" [clickable]="false" class="card-cover" /> }
         <div class="title-row"><a [routerLink]="['/events', e.id]"><strong>{{ e.title }}</strong></a>
-          <span class="badges"><app-coverage-badge [coverage]="e.coverage" />@if (e.isPublished === false) { <span class="badge draft-badge">DRAFT</span> }
-            @if (scheduled(e)) { <span class="badge scheduled-badge">{{ scheduleLabel(e) }}</span> } @if (e.isPublic) { <span class="badge">Public</span> }
+          <span class="badges">@if (happening(e)) { <span class="badge happening-badge" title="This event has started and hasn't ended yet">Happening now</span> }
+            <app-coverage-badge [coverage]="e.coverage" />@if (e.isPublished === false) { <span class="badge draft-badge">DRAFT</span> }
+            @if (scheduled(e)) { <span class="badge scheduled-badge">{{ scheduleLabel(e) }}</span> } @if (e.isPublic) { <span class="badge" title="Public: visitors who aren't signed in see it too" aria-label="Public">📢</span> }
             @if (e.canEdit && !manager()) { <span class="badge green" title="An Event Manager made you an editor of this event">You can edit</span> }
-            @if (e.equipmentRequired && brand.equipmentEnabled()) { <span class="badge" title="Unit equipment is needed for this outing">Equipment</span> }</span></div>
+            @if (e.equipmentRequired && brand.equipmentEnabled()) { <span class="badge" title="Equipment: unit equipment is needed for this outing" aria-label="Equipment needed">⛺</span> }</span></div>
         <div class="small muted">{{ e.startDateTime | date: 'EEE MMM d, h:mm a' }} – {{ e.endDateTime | date: 'EEE MMM d, h:mm a' }}</div>
         @if (e.location) { <div class="small">{{ e.location }}</div> }
         @if (e.units.length) { <div class="small muted">For: {{ e.units.join(', ') }}</div> }
@@ -62,6 +63,13 @@ import { CoverageBadge } from '../shared/coverage';
 })
 export class EventsPage {
   scheduled = isScheduled; scheduleLabel = scheduleLabel;
+  /** The time "Happening now" is judged by: updated every minute, so the badge comes and goes while the page is open. */
+  private now = signal(Date.now());
+  happening = (e: any) => isHappeningNow(e, this.now());
+  constructor() {
+    const tick = setInterval(() => this.now.set(Date.now()), 60_000);
+    inject(DestroyRef).onDestroy(() => clearInterval(tick));
+  }
   auth = inject(Auth);
   brand = inject(BrandingService);
   private api = inject(Api);

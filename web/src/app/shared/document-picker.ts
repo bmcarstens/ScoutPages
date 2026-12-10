@@ -17,7 +17,7 @@ export interface PickerDoc { id: number; title?: string | null; fileName?: strin
   @for (d of attached(); track d.id) {
     <div class="between" style="gap:.5rem;padding:.25rem 0;border-bottom:1px solid var(--line)">
       <span class="title-row" style="flex:1 1 auto"><span>{{ icon(d.contentType) }} {{ d.title || d.fileName }}</span>
-        <span class="badges">@if (d.isPublic) { <span class="badge">Public</span> }</span></span>
+        <span class="badges">@if (d.isPublic) { <span class="badge" title="Public: visitors who aren't signed in can open it" aria-label="Public">📢</span> }</span></span>
       <span class="actions">
         @if (allowFocus() && isImage(d.contentType)) {
           <button type="button" class="small" [class.secondary]="focusId() !== d.id" [attr.aria-pressed]="focusId() === d.id"

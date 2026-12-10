@@ -53,12 +53,12 @@ interface Feed { userId: number | null; name: string; url: string }
       <button type="button" class="small" (click)="copy(f.url)">{{ copied() === f.url ? 'Copied' : 'Copy' }}</button>
     </div>
     <div class="actions" style="margin-top:.6rem;flex-wrap:wrap">
-      <a class="btn small" [href]="webcal(f.url)" (click)="restamp($event, webcal(stamped(f.url)))"
+      <a class="btn small" [href]="webcal(f.url)"
         title="On an iPhone, iPad or Mac: opens Calendar to subscribe, and the calendar goes in your iCloud account so it's on all your Apple devices">Apple Calendar (iPhone, iPad, Mac)</a>
-      <a class="btn small secondary" [href]="webcal(f.url)" (click)="restamp($event, webcal(stamped(f.url)))">Outlook desktop and other apps</a>
-      <a class="btn small secondary" [href]="google(f.url)" (click)="restamp($event, google(stamped(f.url)))" target="_blank" rel="noopener">Google Calendar</a>
-      <a class="btn small secondary" [href]="outlook(f, 'outlook.live.com')" (click)="restamp($event, outlook(f, 'outlook.live.com', stamped(f.url)))" target="_blank" rel="noopener">Outlook.com</a>
-      <a class="btn small secondary" [href]="outlook(f, 'outlook.office.com')" (click)="restamp($event, outlook(f, 'outlook.office.com', stamped(f.url)))" target="_blank" rel="noopener">Outlook (work or school)</a>
+      <a class="btn small secondary" [href]="webcal(f.url)">Outlook desktop and other apps</a>
+      <a class="btn small secondary" [href]="google(f.url)" target="_blank" rel="noopener">Google Calendar</a>
+      <a class="btn small secondary" [href]="outlook(f, 'outlook.live.com')" target="_blank" rel="noopener">Outlook.com</a>
+      <a class="btn small secondary" [href]="outlook(f, 'outlook.office.com')" target="_blank" rel="noopener">Outlook (work or school)</a>
     </div>
     <p class="small muted" style="margin:.4rem 0 0">Shared this address by mistake?
       <a href="" (click)="$event.preventDefault(); reset(f)">Get a new address</a> (calendars using the old one stop updating).</p>
@@ -110,20 +110,11 @@ export class CalendarFeed {
   };
 
   /**
-   * The feed address with the current date and time added (?added=20261208T153012Z; the server ignores it), so each
-   * subscription is a new, separate calendar: calendar apps treat an address they already have as the same calendar.
+   * Copies the address; the Copied label is keyed to the address shown. Links and copies are the plain feed address
+   * (they used to carry ?added=<time> for testing; the server ignores it, so calendars subscribed with it keep working).
    */
-  stamped(url: string) {
-    const added = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
-    return url + (url.includes('?') ? '&' : '?') + 'added=' + added;
-  }
-
-  /** On click, points the link at a freshly stamped address before the browser follows it. */
-  restamp(e: Event, href: string) { (e.currentTarget as HTMLAnchorElement).href = href; }
-
-  /** Copies the address, stamped at the moment it's copied; the Copied label is keyed to the address shown. */
   async copy(url: string) {
-    try { await navigator.clipboard.writeText(this.stamped(url)); this.copied.set(url); setTimeout(() => this.copied.set(''), 2000); }
+    try { await navigator.clipboard.writeText(url); this.copied.set(url); setTimeout(() => this.copied.set(''), 2000); }
     catch { this.err.set('Copy the address by selecting it.'); }
   }
 }

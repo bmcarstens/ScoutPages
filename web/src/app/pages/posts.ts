@@ -36,7 +36,7 @@ import { isScheduled, scheduleLabel } from '../core/schedule';
           @if (scheduled(p)) { <span class="badge scheduled-badge">{{ scheduleLabel(p) }}</span> }
           @if (p.isPage) { <span class="badge" title="Only Content Writers see pages in this list">{{ p.pageSlug ? 'Page: /pages/' + p.pageSlug : 'Home page content' }}</span> }
           <span class="badge" [title]="'Audience: ' + aud(p.audience)">For {{ aud(p.audience) }}</span>
-          @if (p.isPublic) { <span class="badge">Public</span> }
+          @if (p.isPublic) { <span class="badge" title="Public: visitors who aren't signed in see it too" aria-label="Public">📢</span> }
           @if (p.canEdit && !writer()) { <span class="badge green" title="A Content Writer made you an editor of this post">You can edit</span> }
           @if (p.hasQuestions) { <span class="badge" [class.green]="p.read" [class.amber]="!p.read">{{ p.read ? 'Answered' : 'Please answer' }}</span> }
           @else if (p.readRsvpRequired) { <span class="badge" [class.green]="p.read" [class.amber]="!p.read">{{ p.read ? 'Read' : 'Please read' }}</span> }</span>
@@ -81,7 +81,7 @@ export class PostsPage {
       @if (p.isPage) {
         <div class="small muted">{{ p.pageSlug ? 'A page at ' : 'A page shown on ' }}<a [routerLink]="p.pageSlug ? ['/pages', p.pageSlug] : ['/']">{{ p.pageSlug ? '/pages/' + p.pageSlug : 'the home page' }}</a></div>
       }
-      <div class="badges" style="margin-top:.3rem"><span class="badge">For {{ aud(p.audience) }}</span> @if (p.isPublic) { <span class="badge">Public</span> }</div>
+      <div class="badges" style="margin-top:.3rem"><span class="badge">For {{ aud(p.audience) }}</span> @if (p.isPublic) { <span class="badge" title="Public: visitors who aren't signed in see it too" aria-label="Public">📢</span> }</div>
       <div class="focus-wrap" style="margin:1rem 0">
         @if (p.focusDocumentId) { <app-focus-image [docId]="p.focusDocumentId" [alt]="p.title" /> }
         <app-markdown [text]="p.description" />
