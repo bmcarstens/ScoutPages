@@ -2,7 +2,7 @@ import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { NavigationEnd, Router } from '@angular/router';
 import { filter } from 'rxjs';
 import { Api } from '../core/api';
-import { orgTypeLabels } from '../core/enums';
+import { unitTypeName } from '../core/unit-types';
 
 interface Setting { label: string; value: string }
 interface SetupInfo {
@@ -76,6 +76,6 @@ export class DeploymentInfo {
   private load() { this.api.get<SetupInfo>('/api/units/setup').then(i => this.info.set(i), () => this.info.set(null)); }
 
   dbName = (d: string) => databaseNames[d] ?? d;
-  unitType = (t: number) => orgTypeLabels[t] ?? 'Unit';
+  unitType = unitTypeName;
   originMismatch = (i: SetupInfo) => !!i.publicUrl && i.publicUrl.replace(/\/+$/, '').toLowerCase() !== this.origin.toLowerCase();
 }

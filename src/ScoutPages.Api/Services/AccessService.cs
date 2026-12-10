@@ -11,11 +11,16 @@ public class AccessService(AppDbContext db, CurrentUser cu)
     /// <summary>How long after an event ends its assigned Health Officer keeps access to attendee health forms.</summary>
     public static readonly TimeSpan EventHealthAccessWindow = TimeSpan.FromDays(7);
 
+    /// <summary>
+    /// A guardian link grants something only while the member is a youth member (Scout): one who becomes an adult keeps
+    /// the link on their profile, but their parent no longer acts for them (email, profile, RSVPs).
+    /// </summary>
     public Task<bool> IsGuardianOfAsync(int guardianId, int scoutId) =>
-        db.UserRelationships.AnyAsync(r => r.Type == RelationshipType.Guardian && r.UserId == scoutId && r.RelatedUserId == guardianId);
+        db.UserRelationships.AnyAsync(r => r.Type == RelationshipType.Guardian && r.UserId == scoutId && r.RelatedUserId == guardianId
+                                           && r.User.UserType == UserType.Scout);
 
     public Task<List<int>> MyScoutIdsAsync() =>
-        db.UserRelationships.Where(r => r.Type == RelationshipType.Guardian && r.RelatedUserId == cu.Id)
+        db.UserRelationships.Where(r => r.Type == RelationshipType.Guardian && r.RelatedUserId == cu.Id && r.User.UserType == UserType.Scout)
             .Select(r => r.UserId).ToListAsync();
 
     /// <summary>Self, a guardian of the user, or a User Manager.</summary>
@@ -110,8 +115,20 @@ public class AccessService(AppDbContext db, CurrentUser cu)
         return await IsReachableThroughReferenceAsync(doc.Id);
     }
 
+    /// <summary>
+    /// A member's personal file: attached to a channel or direct message or an RSVP, or someone's profile photo. Only its
+    /// uploader may attach it anywhere else, share it, publish it or replace it: being able to see one (a Youth Protection
+    /// Officer sees every channel's, an Event Manager every RSVP's) doesn't let you pass it on.
+    /// </summary>
+    public async Task<bool> IsPersonalAsync(Document doc) =>
+        doc.UploadedByUserId != cu.Id && (await IsPrivateAttachmentAsync(doc.Id) || await db.Users.AnyAsync(u => u.PhotoDocumentId == doc.Id));
+
+    /// <summary>A document the member may attach to something they post (an event, post, message or RSVP).</summary>
+    public async Task<bool> CanAttachAsync(Document doc) =>
+        !doc.IsHealth && await CanViewDocumentAsync(doc) && !await IsPersonalAsync(doc);
+
     /// <summary>Attached to a channel or direct message, or to an RSVP.</summary>
-    private async Task<bool> IsPrivateAttachmentAsync(int docId) =>
+    public async Task<bool> IsPrivateAttachmentAsync(int docId) =>
         await db.ChannelMessageDocuments.AnyAsync(d => d.DocumentId == docId)
         || await db.ChannelMessagePhotos.AnyAsync(d => d.DocumentId == docId)
         || await db.EventRsvpDocuments.AnyAsync(d => d.DocumentId == docId);

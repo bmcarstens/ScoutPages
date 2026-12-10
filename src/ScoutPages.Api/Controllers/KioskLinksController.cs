@@ -25,6 +25,8 @@ public class KioskLinksController(AppDbContext db, AccessService access, Notifie
 {
     /// <summary>Times an event's check-in link can be emailed in an hour (up to 20 addresses each): not a way to send spam.</summary>
     private const int MaxSendsPerHour = 10;
+    /// <summary>Check-in link emails one member can send in an hour, over all events.</summary>
+    private const int MaxSendsPerSenderPerHour = 20;
     private sealed class SendCount { public int N; }
     private IDataProtector Protector => dp.CreateProtector("ScoutPages.KioskLinks.Token");
 
@@ -137,13 +139,17 @@ public class KioskLinksController(AppDbContext db, AccessService access, Notifie
         var bad = typed.Where(e => !MailAddress.TryCreate(e, out var a) || a.Address != e).ToList();
         if (bad.Count > 0) return Problem400($"Not a valid email address: {string.Join(", ", bad)}.");
         var ids = (req.UserIds ?? []).Distinct().ToList();
+        // Adults only: the link is for whoever runs the sign-in table (and youth aren't emailed one-to-one by a leader).
+        if (await db.Users.AnyAsync(u => ids.Contains(u.Id) && u.UserType == UserType.Scout))
+            return Problem400("Check-in links go to adults running the sign-in table, not to youth members.");
         var members = await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id) && u.IsActive && u.ApprovedAt != null && u.Email != null)
             .Select(u => u.Email!).ToListAsync();
         var to = typed.Concat(members).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (to.Count == 0) return Problem400("Enter an email address or choose a member.");
         if (to.Count > 20) return Problem400("Send it to at most 20 addresses at a time.");
         var sends = cache.GetOrCreate($"kiosk-send:{id}", e => { e.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(1); return new SendCount(); })!;
-        if (Interlocked.Increment(ref sends.N) > MaxSendsPerHour)
+        var mine = cache.GetOrCreate($"kiosk-send-by:{Tenant.Require.Id}:{Me.Id}", e => { e.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(1); return new SendCount(); })!;
+        if (Interlocked.Increment(ref sends.N) > MaxSendsPerHour || Interlocked.Increment(ref mine.N) > MaxSendsPerSenderPerHour)
             return Problem400("This event's check-in link has been emailed many times in the last hour. Try again later, or copy the link instead.");
 
         var link = await ActiveAsync(id);
@@ -172,9 +178,14 @@ public class KioskLinksController(AppDbContext db, AccessService access, Notifie
     private async Task<(EventKioskLink? Link, Event? Event)> ByTokenAsync(string token)
     {
         var hash = InvitationsController.Hash(token ?? "");
-        var link = await db.EventKioskLinks.AsNoTracking().Include(k => k.Event)
-            .FirstOrDefaultAsync(k => k.TokenHash == hash && k.ExpiresAt > DateTime.UtcNow);
-        return link == null || !link.Event.AttendanceEnabled ? (null, null) : (link, link.Event);
+        var now = DateTime.UtcNow;
+        var link = await db.EventKioskLinks.AsNoTracking().Include(k => k.Event).Include(k => k.CreatedBy)
+            .FirstOrDefaultAsync(k => k.TokenHash == hash && k.ExpiresAt > now);
+        // Works only while the event is published and its check-in is open (by its current end time, which may have
+        // moved since the link was made), and while whoever made the link is still an active member.
+        return link == null || !link.Event.AttendanceEnabled || !AccessService.IsShown(link.Event, now) || ExpiryFor(link.Event) <= now
+               || link.CreatedBy is not { IsActive: true, IsDeleted: false }
+            ? (null, null) : (link, link.Event);
     }
 
     private NotFoundObjectResult Gone() =>
@@ -190,13 +201,14 @@ public class KioskLinksController(AppDbContext db, AccessService access, Notifie
         var going = (await db.EventRsvps.AsNoTracking().Where(r => r.EventId == ev.Id && r.IsCurrent && r.Status != RsvpStatus.No)
             .Select(r => r.UserId).ToListAsync()).ToHashSet();
         var present = await db.EventAttendances.AsNoTracking().Where(a => a.EventId == ev.Id)
-            .ToDictionaryAsync(a => a.UserId, a => a.CheckedInAt);
+            .ToDictionaryAsync(a => a.UserId, a => new { a.CheckedInAt, a.RecordedByUserId });
         var users = await db.Users.AsNoTracking().Where(u => !u.IsDeleted && u.IsActive && u.ApprovedAt != null).OrderBy(u => u.DisplayName)
             .Select(u => new { u.Id, u.DisplayName, u.UserType, unit = u.Unit!.Name, hasPhoto = u.PhotoDocumentId != null }).ToListAsync();
         var people = users.Select(u => new
         {
             userId = u.Id, u.DisplayName, u.UserType, u.unit, going = going.Contains(u.Id), u.hasPhoto,
-            checkedInAt = present.TryGetValue(u.Id, out var at) ? at : (DateTime?)null, canUndo = present.ContainsKey(u.Id),
+            checkedInAt = present.TryGetValue(u.Id, out var at) ? at.CheckedInAt : (DateTime?)null,
+            canUndo = at != null && at.RecordedByUserId == link!.CreatedByUserId,
         });
         return Ok(new { ev.Id, ev.Title, ev.StartDateTime, ev.EndDateTime, link!.ExpiresAt, byLink = true, people });
     }
@@ -213,6 +225,9 @@ public class KioskLinksController(AppDbContext db, AccessService access, Notifie
             db.EventAttendances.Add(current = new EventAttendance { EventId = ev.Id, UserId = userId, RecordedByUserId = link!.CreatedByUserId });
         else if (!req.Present && current != null)
         {
+            // Only check-ins made here (recorded as the link's maker), as at the signed-in station.
+            if (current.RecordedByUserId != link!.CreatedByUserId)
+                return Forbidden("That check-in wasn't made here. Ask a leader to change it.");
             db.EventAttendances.Remove(current);
             current = null;
         }

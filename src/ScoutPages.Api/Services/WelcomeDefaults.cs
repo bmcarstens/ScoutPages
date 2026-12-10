@@ -11,14 +11,15 @@ namespace ScoutPages.Api.Services;
 public static class WelcomeDefaults
 {
     /// <summary>The words that change with the unit's program.</summary>
-    private sealed record Words(string Youth, string Youths, string Group, string Program, string TopLeader, bool Pack);
+    /// <param name="Pack">Youth members who don't get email themselves (their guardians do), as in a pack.</param>
+    private sealed record Words(string Youth, string Youths, string Group, string Program, string TopLeader, bool Pack, string Unit);
 
-    private static Words For(OrgType unit) => unit switch
+    private static Words For(OrgType unit)
     {
-        OrgType.Pack => new("Cub Scout", "Cub Scouts", "den", "Cub Scouting", "Cubmaster", true),
-        OrgType.Troop => new("Scout", "Scouts", "patrol", "Scouts BSA", "Scoutmaster", false),
-        _ => new("youth member", "youth members", "group", "the program", "unit leader", false),
-    };
+        var t = UnitTypes.Get(unit);
+        var w = t.Words;
+        return new(w.Youth, w.Youths, w.Group, w.Program, w.TopLeader, !t.YouthEmail, w.Unit);
+    }
 
     public static WelcomeMessages.Message For(OrgType unit, UserType type)
     {
@@ -40,6 +41,8 @@ public static class WelcomeDefaults
     /// Joins the wrapped lines of each paragraph and list item: email Markdown keeps every line break, so the source's
     /// wrapping would show. Blank lines, list items and headings start new lines.
     /// </summary>
+    private static string Capital(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
+
     private static string Unwrap(string text) =>
         Regex.Replace(text.Replace("\r\n", "\n").Trim(), @"(?<!\n)\n(?![ \t]*(?:\n|- |#|$))[ \t]*", " ");
 
@@ -56,7 +59,7 @@ public static class WelcomeDefaults
     private static string Safety(Words w) => $$$"""
         ## Keeping everyone safe
 
-        {{{(w.Pack ? "Cub Scouts" : "Youth members")}}} only ever message adults in a group with two registered leaders,
+        {{{Capital(w.Youths)}}} only ever message adults in a group with two registered leaders,
         and email to {{{w.Youths}}} always goes to their parents and guardians too. If anything ever makes you uncomfortable,
         tell a leader or call the Scouts First Helpline at 1-844-726-8871.
         """;
@@ -84,7 +87,7 @@ public static class WelcomeDefaults
         """;
 
     private static string Youth(Words w) => $$$"""
-        Hi {{name}}, welcome to **{{unit}}**! This website is where you'll find everything happening in the {{{(w.Pack ? "pack" : "troop")}}}.
+        Hi {{name}}, welcome to **{{unit}}**! This website is where you'll find everything happening in the {{{w.Unit}}}.
 
         ## What you can do here
 

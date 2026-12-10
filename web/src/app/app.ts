@@ -74,10 +74,16 @@ import { LICENSE_NAME } from './pages/license';
                 <a routerLink="/admin" routerLinkActive="active">Admin</a>
               }
               <a routerLink="/invite" routerLinkActive="active">Invite</a>
-              <!-- The unit's link to another site (Scoutbook for packs and troops; set on Admin > Unit). -->
-              @if (branding.externalLink(); as x) { <a [href]="x.url" target="_blank" rel="noopener noreferrer" [title]="'Opens ' + x.url + ' in a new tab'">{{ x.label }} ↗</a> }
             }
             <a routerLink="/help" routerLinkActive="active">Help</a>
+            @if (auth.approved() && branding.links().length) {
+              <!-- Links: the unit's link to another site (Scoutbook for packs and troops) and its other links (set on Admin > Unit). -->
+              <div class="user-menu-heading">Links</div>
+              @for (x of branding.links(); track $index) {
+                <a [href]="x.url" target="_blank" rel="noopener noreferrer" [title]="'Opens ' + x.url + ' in a new tab'">{{ x.label }} ↗</a>
+              }
+              @if (!auth.otherUnits().length) { <div class="user-menu-divider" role="separator"></div> }
+            }
             @if (auth.otherUnits().length) {
               <!-- Your accounts in other units (same social sign-in): switch without signing in again. -->
               <div class="user-menu-heading">Switch unit</div>

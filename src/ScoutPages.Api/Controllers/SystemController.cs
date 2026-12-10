@@ -455,13 +455,9 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
 
         var org = UnitType;
         var ranks = await db.Ranks.Where(r => r.OrgType == org && r.Ordinal > 0).OrderBy(r => r.Ordinal).ToListAsync();
-        // Sample patrols (troop), dens (pack) or groups (custom) for the scouts; existing ones with the same name are reused.
-        string[] unitNames = org switch
-        {
-            OrgType.Pack => ["Tiger Den", "Wolf Den", "Bear Den"],
-            OrgType.Custom => ["Red Group", "Blue Group", "Green Group"],
-            _ => ["Eagle Patrol", "Hawk Patrol", "Fox Patrol"],
-        };
+        // Sample patrols (troop), dens (pack) or groups for the scouts, from the unit type; existing ones with the same name are reused.
+        var sample = UnitTypes.Get(org).Sample;
+        string[] unitNames = sample.Groups.Where(g => !string.IsNullOrWhiteSpace(g)).Select(g => g.Trim()).Distinct().Take(10).ToArray();
         var existingUnits = await db.Units.Where(u => u.OrgType == org && unitNames.Contains(u.Name)).ToListAsync();
         foreach (var name in unitNames.Where(n => existingUnits.All(u => u.Name != n)))
             db.Units.Add(new Unit { Name = name, OrgType = org, IsSample = true });
@@ -497,8 +493,10 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
             var u = await users.FindByEmailAsync(address);
             if (u != null)
             {
-                // Accounts from an earlier run (flagged, or carrying the generated name) get the shared password.
-                if (u.IsDeleted || !(u.IsTestAccount || u.DisplayName == name)) { skipped.Add(address); return null; }
+                // Only accounts this made earlier (flagged as test accounts) are reused and get the shared password. Any
+                // other account with the address is a member's own, even one named like a test account: a member can
+                // choose both their address and their name, so reusing it would hand them the test account's role.
+                if (u.IsDeleted || !u.IsTestAccount) { skipped.Add(address); return null; }
                 u.IsTestAccount = true;
                 u.ApprovedAt ??= DateTime.UtcNow;
                 // Sample accounts sign in with their email as the username (also ones changed since an earlier run).
@@ -520,8 +518,10 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
             };
             if (type == UserType.Scout)
             {
-                // Ages 11-17 in a troop, 6-10 in a pack; ranks spread across the unit's ranks.
-                u.DateOfBirth = today.AddYears(-(org != OrgType.Pack ? 11 + (n - 1) % 7 : 6 + (n - 1) % 5)).AddDays(-37 * n);
+                // Ages from the unit type (11-17 in a troop, 6-10 in a pack); ranks spread across the unit's ranks.
+                var (from, to) = (Math.Clamp(sample.YouthAgeFrom, 4, 25), Math.Clamp(sample.YouthAgeTo, 4, 25));
+                if (to < from) to = from;
+                u.DateOfBirth = today.AddYears(-(from + (n - 1) % (to - from + 1))).AddDays(-37 * n);
                 u.RankId = ranks.Count > 0 ? ranks[(n - 1) % ranks.Count].Id : null;
                 u.UnitId = units.Count > 0 ? units[(n - 1) % units.Count].Id : null;
                 u.SwimClassificationId = swim.Count > 0 ? swim[(n - 1) % swim.Count].Id : null;
@@ -615,8 +615,8 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
             var award = await db.Awards.IgnoreQueryFilters(QueryFilters.AllButTenant).Where(a => a.Title == title).OrderBy(a => a.IsDeleted).FirstOrDefaultAsync();
             if (award == null)
             {
-                var known = UnitCatalog.AwardSet.FirstOrDefault(a => a.Title == title);
-                if (known.Title == null) return null;
+                var known = UnitTypes.All.SelectMany(t => t.Awards?.Items ?? []).FirstOrDefault(a => a.Title == title);
+                if (known == null) return null;
                 db.Awards.Add(award = new Award { Title = title, Description = known.Description });
             }
             else if (award.IsDeleted) { award.IsDeleted = false; award.DeletedAt = null; }
@@ -638,8 +638,10 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         for (var i = 0; i < scouts.Count; i++)
         {
             var n = i + 1;
-            if (org == OrgType.Troop && n % 2 == 1) await GiveAward(scouts[i], "Arrow of Light (Youth)", 24 + n);
-            if (org == OrgType.Troop && n is 3 or 5 or 7) await GiveAward(scouts[i], "Order of the Arrow", 3 + n);
+            // The unit type's sample youth awards: the first to every other scout, the second to a few (a troop: Arrow of Light, OA).
+            var youthAwards = UnitTypes.Get(org).Sample.YouthAwards;
+            if (youthAwards.Count > 0 && n % 2 == 1) await GiveAward(scouts[i], youthAwards[0], 24 + n);
+            if (youthAwards.Count > 1 && n is 3 or 5 or 7) await GiveAward(scouts[i], youthAwards[1], 3 + n);
             if (n == 6) await GiveAward(scouts[i], "Mile Swim BSA", 8);
             if (n == 2) await GiveAward(scouts[i], "50-Miler Award", 5);
         }

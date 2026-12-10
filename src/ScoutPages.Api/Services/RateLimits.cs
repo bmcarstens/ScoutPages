@@ -41,7 +41,7 @@ public static class RateLimits
             o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
             {
                 var path = ctx.Request.Path.Value ?? "";
-                var client = ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                var client = ClientKey(ctx.Connection.RemoteIpAddress);
                 // Posts to the sign-in endpoints, and looking up invitation tokens (a GET).
                 if (authPerMinute > 0 && AuthPaths.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase))
                     && (!HttpMethods.IsGet(ctx.Request.Method) || path.StartsWith("/api/invitations/lookup", StringComparison.OrdinalIgnoreCase)))
@@ -54,9 +54,30 @@ public static class RateLimits
                     {
                         PermitLimit = unitsPerHour, Window = TimeSpan.FromHours(1), QueueLimit = 0,
                     });
+                // Checking a Scouting America username and password through this server (Admin > Scoutbook
+                // sync): a few tries, so it can't be used to test lists of stolen passwords.
+                if (authPerMinute > 0 && HttpMethods.IsPost(ctx.Request.Method) && path.TrimEnd('/').Equals("/api/scoutbook/sign-in", StringComparison.OrdinalIgnoreCase))
+                    return RateLimitPartition.GetFixedWindowLimiter("scoutbook:" + client, _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 5, Window = TimeSpan.FromMinutes(15), QueueLimit = 0,
+                    });
                 return RateLimitPartition.GetNoLimiter("none");
             });
         });
+    }
+
+    /// <summary>
+    /// Whose request it is, for the limits: the IPv4 address, or an IPv6 address's /64 (one home or server is normally given
+    /// a whole /64, so counting single IPv6 addresses would give one client billions of allowances).
+    /// </summary>
+    public static string ClientKey(System.Net.IPAddress? ip)
+    {
+        if (ip == null) return "unknown";
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6) return ip.ToString();
+        var b = ip.GetAddressBytes();
+        Array.Clear(b, 8, 8);
+        return new System.Net.IPAddress(b) + "/64";
     }
 
     private static int Read(string name, int fallback) =>

@@ -21,6 +21,13 @@ public class UnitsController(AppDbContext db, AppSettings settings, OrgDirectory
     Notifier notifier, Audit audit, BrandingStore branding, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider dp,
     DomainVerification domains, Microsoft.Extensions.Caching.Memory.IMemoryCache cache) : ApiControllerBase
 {
+    /// <summary>"troop, pack, district or custom".</summary>
+    private static string OfferedNames()
+    {
+        var names = UnitTypes.Offered.Select(t => t.Name.ToLowerInvariant()).ToList();
+        return names.Count == 1 ? names[0] : string.Join(", ", names[..^1]) + " or " + names[^1];
+    }
+
     private static object Dto(OrgInfo o) => new { o.Id, o.Slug, o.Name, o.UnitType, o.IsSystemAdmin, o.CustomDomain, o.City, o.State, o.Unlisted };
 
     /// <summary>A city or state as stored: trimmed, at most the column length, null when blank.</summary>
@@ -31,6 +38,13 @@ public class UnitsController(AppDbContext db, AppSettings settings, OrgDirectory
     /// custom domain, the subdomain or ?org=). Multi-unit: an address naming no unit gets the System Admin unit (isDefault, the site's
     /// front page); null before there is one (show the list of units).
     /// </summary>
+    /// <summary>
+    /// Public: the unit types (see UnitTypes): those offered for a new unit (offered = true) and any others units may
+    /// still be, for their names and words.
+    /// </summary>
+    [HttpGet("types")]
+    public IActionResult Types() => Ok(UnitTypes.All.Select(UnitTypes.Describe));
+
     [HttpGet("context")]
     public IActionResult Context() => Ok(new
     {
@@ -114,8 +128,8 @@ public class UnitsController(AppDbContext db, AppSettings settings, OrgDirectory
         var name = req.Name?.Trim() ?? "";
         if (name.Length is < 2 or > 200) return Problem400("Give the unit a name (2-200 characters).");
         var systemAdmin = orgs.SystemAdmin == null;
-        if (!systemAdmin && req.UnitType is not (OrgType.Troop or OrgType.Pack or OrgType.Custom))
-            return Problem400("Choose troop, pack or custom (Admin is only for the System Admin unit).");
+        if (!systemAdmin && !UnitTypes.IsOffered(req.UnitType))
+            return Problem400($"Choose {OfferedNames()} (Admin is only for the System Admin unit).");
         var slug = string.IsNullOrWhiteSpace(req.Slug) ? OrgDirectory.Slugify(name) : req.Slug.Trim().ToLowerInvariant();
         if (orgs.SlugProblem(slug) is { } problem) return Problem400(problem);
         var org = await setup.CreateAsync(name, slug, req.UnitType, Place(req.City, 100), Place(req.State, 50));
@@ -142,13 +156,14 @@ public class UnitsController(AppDbContext db, AppSettings settings, OrgDirectory
         if (name.Length is < 2 or > 200) return Problem400("Give the unit a name (2-200 characters).");
         // The System Admin unit stays type Custom; other units are troops, packs or custom.
         var unitType = org.IsSystemAdmin ? OrgType.Custom : req.UnitType;
-        if (!org.IsSystemAdmin && unitType is not (OrgType.Troop or OrgType.Pack or OrgType.Custom)) return Problem400("Choose troop, pack or custom.");
+        // A type no longer offered can be kept, not chosen.
+        if (!org.IsSystemAdmin && unitType != org.UnitType && !UnitTypes.IsOffered(unitType)) return Problem400($"Choose {OfferedNames()}.");
         var slug = req.Slug?.Trim().ToLowerInvariant() ?? "";
         if (slug != org.Slug && orgs.SlugProblem(slug) is { } problem) return Problem400(problem);
         var domain = OrgDirectory.NormalizeDomain(req.CustomDomain);
         if (domain != "" && !settings.MultiUnit) return Problem400("Custom domains are for multi-unit sites; this site's address is PUBLIC_URL.");
         if (domain != "" && orgs.DomainProblem(domain, org.Id, settings.PublicUrl) is { } domainProblem) return Problem400(domainProblem);
-        var before = $"{org.Name} ({org.Slug}, {org.UnitType}{(org.CustomDomain != null ? ", " + org.CustomDomain : "")})";
+        var before = $"{org.Name} ({org.Slug}, {UnitTypes.Get(org.UnitType).Key}{(org.CustomDomain != null ? ", " + org.CustomDomain : "")})";
         org.Name = name; org.Slug = slug; org.UnitType = unitType;
         if (domain == "") { org.CustomDomain = null; org.PendingCustomDomain = null; org.CustomDomainToken = null; }
         else if (domain != org.CustomDomain && domain != org.PendingCustomDomain)
@@ -167,7 +182,7 @@ public class UnitsController(AppDbContext db, AppSettings settings, OrgDirectory
         if (!await db.HealthFormTypes.IgnoreQueryFilters(QueryFilters.AllButTenant).AnyAsync(h => h.OrgType == unitType))
             await HttpContext.RequestServices.GetRequiredService<UnitCatalog>().AddHealthFormsAsync(unitType);
         await branding.ReloadAsync(org.Id); // the default title is the unit's name
-        await audit.LogAsync("UnitSettingsChanged", "Organization", org.Id, $"{before} -> {org.Name} ({org.Slug}, {org.UnitType}{(org.CustomDomain != null ? ", " + org.CustomDomain : "")})");
+        await audit.LogAsync("UnitSettingsChanged", "Organization", org.Id, $"{before} -> {org.Name} ({org.Slug}, {UnitTypes.Get(org.UnitType).Key}{(org.CustomDomain != null ? ", " + org.CustomDomain : "")})");
         return Ok(WithPending(orgs.ById(org.Id)!, org));
     }
 

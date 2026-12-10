@@ -12,6 +12,7 @@ import { userTypeLabels, userTypeOptions } from '../core/enums';
 import { TimeZoneSelect } from '../shared/time-zone-select';
 import { ReauthForm } from '../shared/reauth-form';
 import { ReauthTicket } from '../shared/reauth-ticket';
+import { offeredUnitTypes, unitTypeInfo } from '../core/unit-types';
 
 /**
  * System Manager only, three Admin tabs: Unit (name, address, type, sign-in and features), Email (welcome emails,
@@ -38,7 +39,11 @@ import { ReauthTicket } from '../shared/reauth-ticket';
         }
         @if (i.multiUnit) { <label>Custom domain <input [(ngModel)]="unitForm.customDomain" maxlength="253" placeholder="troop4.com"></label> }
         @if (i.unit.isSystemAdmin) { <label>Type <input value="Custom" disabled title="The System Admin unit is always a custom unit"></label> }
-        @else { <label>Type <select [(ngModel)]="unitForm.unitType"><option [ngValue]="1">Troop</option><option [ngValue]="2">Pack</option><option [ngValue]="4">Custom</option></select></label> }
+        @else {
+          <label>Type <select [(ngModel)]="unitForm.unitType">
+            @for (t of typeChoices(i.unit.unitType); track t.id) { <option [ngValue]="t.id">{{ t.name }}</option> }
+          </select></label>
+        }
       </div>
       @if (i.multiUnit) {
         <p class="small muted">Optional: the unit's own domain, such as troop4.com. The www form (www.troop4.com) works too, and "www." is
@@ -60,7 +65,7 @@ import { ReauthTicket } from '../shared/reauth-ticket';
       }
       @if (unitForm.unitType !== i.unit.unitType) {
         <div class="warn small">Changing the type shows the other program's ranks, dens/patrols/groups and positions. Add its ranks and positions
-          on the Groups &amp; positions and Ranks &amp; awards tabs afterwards{{ unitForm.unitType === 4 ? ' (a custom unit makes its own)' : '' }}.</div>
+          on the Groups &amp; positions and Ranks &amp; awards tabs afterwards{{ !typeInfo(unitForm.unitType).ranks && !typeInfo(unitForm.unitType).positions ? ' (a ' + typeInfo(unitForm.unitType).name.toLowerCase() + ' unit makes its own)' : '' }}.</div>
       }
       <button class="small" (click)="saveUnit(i)">Save unit</button>
       @if (i.unit.isSystemAdmin) { <span class="badge" style="margin-left:.5rem">System Admin unit</span> }
@@ -150,6 +155,27 @@ import { ReauthTicket } from '../shared/reauth-ticket';
     }
     <label class="check"><input type="radio" name="xl" value="none" [(ngModel)]="link.mode">No link</label>
     <button class="small" (click)="saveExternalLink()" [disabled]="busy() || (link.mode === 'custom' && (!link.label.trim() || !link.url.trim()))">Save link</button>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Other links</h2>
+    <p class="small muted">More links in the <strong>Links</strong> section of each member's menu, after the one above, in this order. Each opens in
+      a new tab: for example the council's site, the unit's photo album or a shared calendar.</p>
+    @for (l of menuLinks; track $index; let i = $index) {
+      <div class="row" style="align-items:flex-end">
+        <label>Name <input [(ngModel)]="l.label" maxlength="40" placeholder="e.g. Council"></label>
+        <label>Address <input type="url" [(ngModel)]="l.url" maxlength="500" placeholder="https://"></label>
+        <span class="actions" style="flex:0 0 auto">
+          <button class="small secondary" (click)="moveMenuLink(i, -1)" [disabled]="i === 0" [attr.aria-label]="'Move ' + (l.label || 'link') + ' up'">↑</button>
+          <button class="small secondary" (click)="moveMenuLink(i, 1)" [disabled]="i === menuLinks.length - 1" [attr.aria-label]="'Move ' + (l.label || 'link') + ' down'">↓</button>
+          <button class="small danger" (click)="menuLinks.splice(i, 1)" [attr.aria-label]="'Remove ' + (l.label || 'link')">Remove</button>
+        </span>
+      </div>
+    } @empty { <p class="small muted">No other links.</p> }
+    <div class="actions" style="margin-top:.5rem">
+      <button class="small secondary" (click)="menuLinks.push({ label: '', url: '' })" [disabled]="menuLinks.length >= 20">Add a link</button>
+      <button class="small" (click)="saveMenuLinks()" [disabled]="busy() || menuLinksIncomplete()">Save links</button>
+    </div>
   </div>
   }
 
@@ -398,8 +424,25 @@ export class SystemPage {
   memberIdLabel = '';
   /** The user menu's link to another site: the default for the unit's type, the unit's own, or none. */
   link = { mode: 'default' as 'default' | 'none' | 'custom', label: '', url: '' };
+  /** The unit's other links in the user menu's Links section (being edited). */
+  menuLinks: { label: string; url: string }[] = [];
+  menuLinksIncomplete = () => this.menuLinks.some(l => !l.label.trim() || !l.url.trim());
+  moveMenuLink(i: number, by: number) {
+    const [l] = this.menuLinks.splice(i, 1);
+    this.menuLinks.splice(i + by, 0, l);
+  }
+  saveMenuLinks() {
+    this.run(async () => {
+      await this.api.put('/api/branding/menu-links', { links: this.menuLinks.map(l => ({ label: l.label.trim(), url: l.url.trim() })) });
+      await this.brand.load();
+      this.loadLink();
+      const n = this.brand.branding().menuLinks?.length ?? 0;
+      return n ? `Saved ${n} link${n === 1 ? '' : 's'}.` : 'Removed the other links.';
+    });
+  }
   private loadLink() {
     const b = this.brand.branding();
+    this.menuLinks = (b.menuLinks ?? []).map(l => ({ ...l }));
     this.link = { mode: b.externalLinkSetting ?? 'default', label: b.externalLinkSetting === 'custom' ? b.externalLink?.label ?? '' : '',
       url: b.externalLinkSetting === 'custom' ? b.externalLink?.url ?? '' : '' };
   }
@@ -412,7 +455,13 @@ export class SystemPage {
       return x ? `The user menu links to ${x.label}.` : 'The user menu has no outside link.';
     });
   }
-  unitTypeName = () => ({ 1: 'a troop', 2: 'a pack', 4: 'a custom unit' } as Record<number, string>)[this.info()?.unit?.unitType] ?? 'this unit';
+  unitTypeName = () => this.info()?.unit ? `a ${unitTypeInfo(this.info().unit.unitType).name.toLowerCase()}` : 'this unit';
+  typeInfo = unitTypeInfo;
+  /** The types offered, plus the unit's own when it's no longer offered (it can keep it). */
+  typeChoices = (current: number) => {
+    const offered = offeredUnitTypes();
+    return offered.some(t => t.id === current) ? offered : [unitTypeInfo(current), ...offered];
+  };
   saveMemberIdLabel() {
     this.run(async () => {
       const r = await this.api.put<{ memberIdLabel: string }>('/api/branding/member-id-label', { label: this.memberIdLabel.trim() || null });

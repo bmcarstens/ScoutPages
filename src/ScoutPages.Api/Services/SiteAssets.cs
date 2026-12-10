@@ -63,13 +63,45 @@ public class SiteAssets(IBlobStore blobs, TenantContext tenant, ILogger<SiteAsse
     public async Task<bool> SetSeedIconAsync(AppDbContext db, string kind, int id, IHasIcon owner, string name)
     {
         if (owner.IconVersion != null) return false;
-        var folder = Path.Combine(AppContext.BaseDirectory, "SeedData", kind);
-        var file = Directory.Exists(folder) ? Directory.GetFiles(folder, name + ".*").FirstOrDefault() : null;
-        if (file == null) return false;
-        var bytes = await File.ReadAllBytesAsync(file);
-        if (ImageSniffer.Detect(bytes) is not { } type) return false;
+        if (await SeedImageAsync(kind, name) is not { } bytes || ImageSniffer.Detect(bytes) is not { } type) return false;
         await SaveIconAsync(db, kind, id, owner, bytes, type);
         return true;
+    }
+
+    /// <summary>
+    /// A bundled image: one put beside the unit type files ("config/unit-types/active/icons/{name}.*", see UnitTypes)
+    /// first, else SeedData/{folder}/{name}.*. Null when there's none.
+    /// </summary>
+    private async Task<byte[]?> SeedImageAsync(string folder, string name)
+    {
+        if (UnitTypes.StoredIcon(name, ImageExtensions) is { } stored)
+        {
+            try
+            {
+                await using var s = await blobs.OpenReadAsync(stored);
+                using var ms = new MemoryStream();
+                await s.CopyToAsync(ms);
+                if (ms.Length <= 2 << 20) return ms.ToArray();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.LogWarning("Couldn't read {Path}: {Error}", stored, ex.Message); }
+        }
+        var dir = Path.Combine(AppContext.BaseDirectory, "SeedData", folder);
+        var file = Directory.Exists(dir) ? Directory.GetFiles(dir, name + ".*").FirstOrDefault(f => ImageExtensions.Contains(Path.GetExtension(f))) : null;
+        return file == null ? null : await File.ReadAllBytesAsync(file);
+    }
+
+    /// <summary>The files a bundled image can be (a unit type's JSON file has the same name as its logo).</summary>
+    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg" };
+
+    /// <summary>A new unit's logo from its unit type (see UnitTypeDef.Logo), unless it already has one.</summary>
+    public async Task SetSeedLogoAsync(AppDbContext db, string name, CancellationToken ct = default)
+    {
+        if (await db.SiteSettings.AnyAsync(s => s.Key == BrandingStore.LogoPathKey && s.Value != "", ct)) return;
+        if (await SeedImageAsync("unit-types", name) is not { } bytes || ImageSniffer.Detect(bytes) is not { } type) return;
+        await BrandingStore.SetAsync(db, BrandingStore.LogoPathKey, await SaveAsync("logo", bytes, type, ct));
+        await BrandingStore.SetAsync(db, BrandingStore.LogoTypeKey, type);
+        await BrandingStore.SetAsync(db, BrandingStore.LogoVersionKey, Guid.NewGuid().ToString("N")[..12]);
+        await db.SaveChangesAsync(ct);
     }
 
     /// <summary>

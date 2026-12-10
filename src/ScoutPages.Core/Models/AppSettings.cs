@@ -15,7 +15,7 @@ public class AppSettings
     public string SiteName { get; set; } = "ScoutPages";
     /// <summary>troop | pack. Single-unit deployments: the unit's type when it's first set up (then it's the unit's own setting).</summary>
     public string UnitType { get; set; } = "troop";
-    public OrgType OrgType => UnitType.Trim().ToLowerInvariant() switch { "pack" => OrgType.Pack, "custom" => OrgType.Custom, _ => OrgType.Troop };
+    public OrgType OrgType => UnitType.Trim().ToLowerInvariant() switch { "pack" => OrgType.Pack, "custom" => OrgType.Custom, "district" => OrgType.District, _ => OrgType.Troop };
     public DatabaseSettings Database { get; set; } = new();
     public StorageSettings Storage { get; set; } = new();
     public EmailSettings Email { get; set; } = new();

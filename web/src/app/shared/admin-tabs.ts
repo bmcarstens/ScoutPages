@@ -3,6 +3,7 @@ import { CanActivateFn, Router, RouterLink } from '@angular/router';
 import { Auth } from '../core/auth';
 import { Roles } from '../core/enums';
 import { UnitService } from '../core/unit';
+import { unitTypeInfo } from '../core/unit-types';
 
 export type AdminTab = 'unit' | 'appearance' | 'email' | 'positions' | 'ranks' | 'health' | 'logs' | 'tools' | 'scoutbook' | 'environment' | 'units';
 
@@ -24,7 +25,8 @@ export function adminTabs(auth: Auth, units: UnitService): { key: AdminTab; labe
     { key: 'health', label: 'Health forms', link: '/admin/health', show: um },
     { key: 'logs', label: 'Logs', link: '/admin/logs', show: sm },
     { key: 'tools', label: 'Tools', link: '/admin/tools', show: sm },
-    { key: 'scoutbook', label: 'Scoutbook (test)', link: '/admin/scoutbook', show: sm },
+    // Scoutbook sync: for unit types that have it (packs and troops).
+    { key: 'scoutbook', label: 'Scoutbook', link: '/admin/scoutbook', show: (sm || um) && unitTypeInfo(units.unit()?.unitType).features.scoutbookSync },
     { key: 'environment', label: 'Environment', link: '/admin/environment', show: sm && operator },
     { key: 'units', label: 'Units', link: '/manage-units', show: sm && units.multi && !!units.unit()?.isSystemAdmin },
   ];

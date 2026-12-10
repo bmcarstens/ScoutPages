@@ -39,7 +39,8 @@ public static class UserTypes
 /// A unit's program: Troop (Scouts BSA), Pack (Cub Scouts), Admin (the System Admin unit, no scouts) or Custom (any
 /// other group: it makes its own ranks, positions and groups instead of the official ones).
 /// </summary>
-public enum OrgType { Troop = 1, Pack = 2, Admin = 3, Custom = 4 }
+/// <summary>A unit's type. 1-5 are built in (Admin is the old System Admin type); unit types added in config/unit-types use other numbers.</summary>
+public enum OrgType { Troop = 1, Pack = 2, Admin = 3, Custom = 4, District = 5 }
 
 public static class UserTypeNames
 {

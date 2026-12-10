@@ -64,6 +64,8 @@ public class EmailController(AppDbContext db, Notifier notifier, EmailTemplates 
     public async Task<IActionResult> Preview([FromBody] EmailRequest req)
     {
         if (!CanSend) return Forbidden();
+        if (req.Subject?.Length > MaxSubject || req.Body?.Length > MaxBody)
+            return Problem400($"Keep the subject under {MaxSubject} characters and the message under {MaxBody:N0}.");
         var r = await RecipientsAsync(req);
         if (r.Error != null) return Problem400(r.Error);
         var subject = string.IsNullOrWhiteSpace(req.Subject) ? "(no subject)" : req.Subject.Trim();
@@ -216,6 +218,7 @@ public class EmailController(AppDbContext db, Notifier notifier, EmailTemplates 
 
         // Youth Protection rules (guardians copied; in a pack, instead of the Cub Scout): see MemberEmails.
         var members = await MemberEmails.MembersAsync(q);
+        if (req.Target?.Trim().ToLowerInvariant() == "people" && await OneToOneWithYouthAsync(members) is { } youthError) return Fail(youthError);
         var people = await memberEmails.ForAsync(members);
         var own = members.Where(m => !string.IsNullOrWhiteSpace(m.Email)).Select(m => m.Email!.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var guardians = people.Count(p => !own.Contains(p.Email));
@@ -223,12 +226,30 @@ public class EmailController(AppDbContext db, Notifier notifier, EmailTemplates 
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in people) names.TryAdd(p.Email, p.Name);
         var emails = people.Select(p => p.Email).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var youthLeftOut = Tenant.Org?.UnitType == OrgType.Pack ? members.Count(m => m.UserType == UserType.Scout) : 0;
+        var youthLeftOut = Tenant.Org is { } org && !UnitTypes.Get(org.UnitType).YouthEmail ? members.Count(m => m.UserType == UserType.Scout) : 0;
         if (description.Length > 300) description = description[..299] + "…";   // SentEmail.Audience's length
         return new(emails, names, members.Count, guardians, youthLeftOut, description);
     }
 
+    /// <summary>
+    /// Youth Protection: members chosen by name may include a youth member only when the email isn't one-to-one with them:
+    /// a guardian is copied, or a second registered leader (besides the sender) gets it too. Groups, member types, channels
+    /// and the whole unit always reach other adults.
+    /// </summary>
+    private async Task<string?> OneToOneWithYouthAsync(List<MemberEmails.Member> members)
+    {
+        var byMember = await memberEmails.ByMemberAsync(members);
+        var alone = members.Where(m => m.UserType == UserType.Scout && !string.IsNullOrWhiteSpace(m.Email)
+                                       && byMember[m.Id].All(a => string.Equals(a.Email, m.Email!.Trim(), StringComparison.OrdinalIgnoreCase)))
+            .Select(m => m.DisplayName).ToList();
+        if (alone.Count == 0) return null;
+        const UserType leaders = UserType.RegisteredLeader | UserType.ExternalRegisteredLeader;
+        if (members.Any(m => m.Id != Me.Id && (m.UserType & leaders) != 0 && !string.IsNullOrWhiteSpace(m.Email))) return null;
+        return $"{string.Join(", ", alone)} {(alone.Count == 1 ? "has" : "have")} no guardian to copy. Youth Protection: add another "
+               + "registered leader to the email, or ask a User Manager to link a guardian.";
+    }
+
     private static Recipients Fail(string error) => new([], [], 0, 0, 0, "", error);
 
-    private string GroupWord() => Tenant.Org?.UnitType switch { OrgType.Pack => "den", OrgType.Troop => "patrol", _ => "group" };
+    private string GroupWord() => Tenant.Org is { } org ? UnitTypes.Get(org.UnitType).Words.Group : "group";
 }

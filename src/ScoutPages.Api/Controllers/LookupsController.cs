@@ -20,6 +20,7 @@ public class LookupsController(AppDbContext db, Audit audit, SiteAssets assets, 
         return Ok(new
         {
             unitType = org,
+            unitTypeInfo = UnitTypes.Describe(UnitTypes.Get(org)),
             ranks = (await db.Ranks.AsNoTracking().Where(r => r.OrgType == org).OrderBy(r => r.Ordinal).Select(r => new { r.Id, r.Title, r.OrgType, r.Ordinal, r.IconVersion }).ToListAsync())
                 .Select(r => new { r.Id, r.Title, r.OrgType, r.Ordinal, iconUrl = ImageSniffer.IconUrl("ranks", r.Id, r.IconVersion) }),
             healthFormTypes = await db.HealthFormTypes.AsNoTracking().Where(h => h.OrgType == org).OrderBy(h => h.Ordinal).ThenBy(h => h.Title)
@@ -214,12 +215,16 @@ public class LookupsController(AppDbContext db, Audit audit, SiteAssets assets, 
     /// was removed) and keeps an icon that was already uploaded.
     /// </summary>
     [Authorize, HttpPost("positions/defaults")]
-    public async Task<IActionResult> AddDefaultPositions([FromQuery] string set)
+    public async Task<IActionResult> AddDefaultPositions([FromQuery] string? set)
     {
         if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
-        if (!UnitCatalog.PositionSets.TryGetValue(set ?? "", out var ps)) return Problem400("Choose set=cub or set=scouts.");
-        if (ps.Org != UnitType) return Problem400($"{ps.Name} positions are for {UnitCatalog.Plural(ps.Org)}; this unit is a {UnitType.ToString().ToLowerInvariant()}.");
-        var r = await catalog.AddPositionsAsync(set!);
+        var mine = UnitTypes.Get(UnitType);
+        // No set: the unit's own type's.
+        var type = string.IsNullOrWhiteSpace(set) ? mine : UnitTypes.ByPositionSet(set);
+        if (type?.Positions == null)
+            return Problem400(mine.Positions == null ? $"A {mine.Name.ToLowerInvariant()} unit has no official positions; add its own instead." : $"Choose set={mine.Positions.Key}.");
+        if (type.Type != UnitType) return Problem400($"{type.Positions.Name} positions are for {type.PluralName}; this unit is a {mine.Name.ToLowerInvariant()}.");
+        var r = await catalog.AddPositionsAsync(type);
         await audit.LogAsync("DefaultPositionsAdded", detail: $"{r.SetName}: added={r.Added} restored={r.Restored} icons={r.Icons}");
         return Ok(new { added = r.Added, restored = r.Restored, icons = r.Icons, set = r.SetName, shown = true });
     }
@@ -247,8 +252,8 @@ public class LookupsController(AppDbContext db, Audit audit, SiteAssets assets, 
     public async Task<IActionResult> AddDefaultAwards()
     {
         if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
-        if (UnitCatalog.CommonAwards(UnitType) == null)
-            return Problem400($"A {UnitType.ToString().ToLowerInvariant()} unit has no common awards; add its own instead.");
+        if (UnitTypes.Get(UnitType).Awards == null)
+            return Problem400($"A {UnitTypes.Get(UnitType).Name.ToLowerInvariant()} unit has no common awards; add its own instead.");
         var r = await catalog.AddAwardsAsync(UnitType);
         await audit.LogAsync("DefaultAwardsAdded", detail: $"added={r.Added} restored={r.Restored} icons={r.Icons}");
         return Ok(new { added = r.Added, restored = r.Restored, icons = r.Icons });
@@ -343,8 +348,8 @@ public class LookupsController(AppDbContext db, Audit audit, SiteAssets assets, 
     public async Task<IActionResult> AddDefaultHealthForms()
     {
         if (!CanManageHealthForms) return Forbidden();
-        if (UnitCatalog.HealthForms(UnitType) == null)
-            return Problem400($"A {UnitType.ToString().ToLowerInvariant()} unit has no standard health forms; add its own instead.");
+        if (UnitTypes.Get(UnitType).HealthForms == null)
+            return Problem400($"A {UnitTypes.Get(UnitType).Name.ToLowerInvariant()} unit has no standard health forms; add its own instead.");
         var r = await catalog.AddHealthFormsAsync(UnitType);
         await audit.LogAsync("DefaultHealthFormTypesAdded", detail: $"added={r.Added} restored={r.Restored}");
         return Ok(new { added = r.Added, restored = r.Restored });
@@ -406,12 +411,15 @@ public class LookupsController(AppDbContext db, Audit audit, SiteAssets assets, 
     /// already uploaded.
     /// </summary>
     [Authorize, HttpPost("ranks/defaults")]
-    public async Task<IActionResult> AddDefaultRanks([FromQuery] string set)
+    public async Task<IActionResult> AddDefaultRanks([FromQuery] string? set)
     {
         if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
-        if (!UnitCatalog.RankSets.TryGetValue(set ?? "", out var rs)) return Problem400("Choose set=cub or set=scouts.");
-        if (rs.Org != UnitType) return Problem400($"{rs.Name} ranks are for {UnitCatalog.Plural(rs.Org)}; this unit is a {UnitType.ToString().ToLowerInvariant()}.");
-        var r = await catalog.AddRanksAsync(set!);
+        var mine = UnitTypes.Get(UnitType);
+        var type = string.IsNullOrWhiteSpace(set) ? mine : UnitTypes.ByRankSet(set);
+        if (type?.Ranks == null)
+            return Problem400(mine.Ranks == null ? $"A {mine.Name.ToLowerInvariant()} unit has no official ranks; add its own instead." : $"Choose set={mine.Ranks.Key}.");
+        if (type.Type != UnitType) return Problem400($"{type.Ranks.Name} ranks are for {type.PluralName}; this unit is a {mine.Name.ToLowerInvariant()}.");
+        var r = await catalog.AddRanksAsync(type);
         await audit.LogAsync("DefaultRanksAdded", detail: $"{r.SetName}: added={r.Added} restored={r.Restored} icons={r.Icons}");
         return Ok(new { added = r.Added, restored = r.Restored, icons = r.Icons, set = r.SetName, shown = true });
     }

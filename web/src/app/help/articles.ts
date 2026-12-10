@@ -1,4 +1,5 @@
 import { Roles, UserType } from '../core/enums';
+import { unitTypeInfo } from '../core/unit-types';
 
 /** The words that change with the unit's program, so articles read right for a pack, a troop or another group. */
 export interface HelpWords {
@@ -8,13 +9,20 @@ export interface HelpWords {
   group: string; groups: string;
   /** Cubmaster / Scoutmaster / unit leader. */
   topLeader: string;
+  /** Youth members get no email themselves (their guardians do), as in a pack. */
   pack: boolean;
+  /** The unit type's official rank set ("Cub Scout", "Scouts BSA"), if it has one. */
+  rankSet: string;
+  /** Its standard health forms ("Scouting America health forms"), if it has them. */
+  healthForms: string;
 }
 
-export const helpWords = (unitType: number | undefined): HelpWords =>
-  unitType === 2 ? { youth: 'Cub Scout', youths: 'Cub Scouts', group: 'den', groups: 'dens', topLeader: 'Cubmaster', pack: true }
-  : unitType === 1 ? { youth: 'Scout', youths: 'Scouts', group: 'patrol', groups: 'patrols', topLeader: 'Scoutmaster', pack: false }
-  : { youth: 'youth member', youths: 'youth members', group: 'group', groups: 'groups', topLeader: 'unit leader', pack: false };
+/** From the unit's type (see core/unit-types). */
+export const helpWords = (unitType: number | undefined): HelpWords => {
+  const t = unitTypeInfo(unitType);
+  return { youth: t.words.youth, youths: t.words.youths, group: t.words.group, groups: t.words.groups, topLeader: t.words.topLeader,
+    pack: !t.youthEmail, rankSet: t.ranks?.name ?? '', healthForms: t.healthForms?.name ?? '' };
+};
 
 /** Who's reading: an article is shown when every condition it sets matches. */
 export interface HelpReader {
@@ -349,7 +357,7 @@ On an event, you see a row of RSVP buttons for yourself and each ${r.words.youth
     slug: 'health-form', topic: 'Your family', title: 'Your health form',
     summary: 'Record the health form you completed and when.',
     body: r => `
-Most outings need a current health form${r.unitType === 1 || r.unitType === 2 ? ', the **Annual Health and Medical Record**' : ''}.
+Most outings need a current health form${r.words.healthForms.includes('Scouting America') ? ', the **Annual Health and Medical Record**' : ''}.
 Open the **Health & safety** tab of ${isYouth(r) || r.guardian ? 'the member\'s' : 'your'} [profile](/profile) and use the
 **Blank form** link to download it. Fill it in, then choose which form it is and enter the date it was completed.
 
@@ -581,7 +589,7 @@ The **[Admin](/admin)** page (in the menu under your name) has a tab for each li
 - **[Ranks & awards](/admin/ranks)**: ranks and the awards members can be given.
 - **[Health forms](/admin/health)**: the health forms members record, with a link to download each blank form.
 
-Use the **Add ${r.words.pack ? 'Cub Scout' : r.unitType === 1 ? 'Scouts BSA' : ''} ranks**, **positions** and **Scouting America forms**
+Use the **Add ${r.words.rankSet} ranks**, **positions** and **${r.words.healthForms || 'health forms'}**
 buttons to add the official lists, and upload your own icon or patch for anything.`,
   },
 

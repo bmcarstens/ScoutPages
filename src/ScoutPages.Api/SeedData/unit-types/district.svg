@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 280" width="240" height="280">
+  <title>District</title>
+  <path d="M120 8 L226 40 V140 C226 206 178 250 120 272 C62 250 14 206 14 140 V40 Z" fill="#1f3b5c" stroke="#c9a227" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M120 30 L206 56 V140 C206 192 168 228 120 248 C72 228 34 192 34 140 V56 Z" fill="none" stroke="#a7b1bd" stroke-width="3"/>
+  <g transform="translate(120 122)">
+    <circle r="54" fill="none" stroke="#a7b1bd" stroke-width="3"/>
+    <path d="M0 -70 L12 -12 L70 0 L12 12 L0 70 L-12 12 L-70 0 L-12 -12 Z" fill="#c9a227"/>
+    <path d="M0 -70 L12 -12 L0 0 Z M70 0 L12 12 L0 0 Z M0 70 L-12 12 L0 0 Z M-70 0 L-12 -12 L0 0 Z" fill="#8a6d12"/>
+    <path d="M0 -40 L6 -6 L40 0 L6 6 L0 40 L-6 6 L-40 0 L-6 -6 Z" fill="#ffffff" transform="rotate(45)"/>
+    <circle r="8" fill="#1f3b5c" stroke="#ffffff" stroke-width="3"/>
+  </g>
+  <text x="120" y="220" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="800" letter-spacing="4" fill="#ffffff" text-anchor="middle">DISTRICT</text>
+</svg>

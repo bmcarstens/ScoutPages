@@ -79,23 +79,34 @@ public class ListImport(AppDbContext db, SiteAssets assets)
     /// </summary>
     public static async Task<(List<Row> Rows, List<string> Errors)> FetchIconsAsync(List<Row> rows, IconFetcher fetcher, CancellationToken ct = default)
     {
-        var result = rows.ToArray();
-        var errors = new System.Collections.Concurrent.ConcurrentBag<(int Line, string Error)>();
+        // Each address is downloaded once, and an import names at most MaxRemoteIcons of them (the server doesn't make
+        // thousands of requests to other sites for one upload).
+        var urls = rows.Where(r => r.IconUrl != null).Select(r => r.IconUrl!).Distinct().ToList();
+        if (urls.Count > MaxRemoteIcons)
+            return (rows, [$"Icons can be downloaded from at most {MaxRemoteIcons} web addresses per file; put the other icons in the file itself (base64 or data: URLs)."]);
+        var fetched = new System.Collections.Concurrent.ConcurrentDictionary<Uri, (byte[]? Data, string? Type, string? Error)>();
         using var gate = new SemaphoreSlim(6);
-        await Task.WhenAll(rows.Select(async (row, i) =>
+        await Task.WhenAll(urls.Select(async url =>
         {
-            if (row.IconUrl == null) return;
             await gate.WaitAsync(ct);
-            try
-            {
-                var (data, type, error) = await fetcher.GetAsync(row.IconUrl, MaxIconBytes, ct);
-                if (error != null) errors.Add((row.Line, $"Row {row.Line}: couldn't download the icon from {row.IconUrl.Host} ({error})."));
-                else result[i] = row with { Icon = data, IconType = type };
-            }
+            try { fetched[url] = await fetcher.GetAsync(url, MaxIconBytes, ct); }
             finally { gate.Release(); }
         }));
-        return (result.ToList(), errors.OrderBy(e => e.Line).Select(e => e.Error).ToList());
+        var result = rows.ToArray();
+        var errors = new List<string>();
+        for (var i = 0; i < result.Length; i++)
+        {
+            var row = result[i];
+            if (row.IconUrl == null) continue;
+            var (data, type, error) = fetched[row.IconUrl];
+            if (error != null) errors.Add($"Row {row.Line}: couldn't download the icon from {row.IconUrl.Host} ({error}).");
+            else result[i] = row with { Icon = data, IconType = type };
+        }
+        return (result.ToList(), errors);
     }
+
+    /// <summary>Different icon web addresses one CSV file may name.</summary>
+    public const int MaxRemoteIcons = 100;
 
     /// <summary>Adds rows at the end of a list (or in place of its items with replace), with their icons. Returns the new items.</summary>
     public async Task<List<ItemListItem>> AddAsync(int listId, List<Row> rows, bool replace)

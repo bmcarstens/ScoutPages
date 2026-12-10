@@ -303,7 +303,7 @@ public partial class PostsController(AppDbContext db, AccessService access, Anno
         foreach (var did in wanted.Except(attached))
         {
             var doc = await db.Documents.FindAsync(did);
-            if (doc == null || doc.IsHealth || !await access.CanViewDocumentAsync(doc)) return "Attachment not found.";
+            if (doc == null || !await access.CanAttachAsync(doc)) return "Attachment not found.";
         }
         return null;
     }

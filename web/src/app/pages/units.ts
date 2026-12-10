@@ -3,9 +3,9 @@ import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
 import { UnitInfo, UnitService } from '../core/unit';
-import { orgTypeLabels } from '../core/enums';
+import { offeredUnitTypes, unitTypeInfo, unitTypeName } from '../core/unit-types';
 
-const typeName = (t: number) => orgTypeLabels[t] ?? 'Troop';
+const typeName = unitTypeName;
 
 /** A unit on the units page: its site title, logo and header colors, so its card looks like its site. */
 interface UnitCard extends UnitInfo { title: string; logoUrl: string | null; headerBackground: string | null; headerText: string | null }
@@ -117,18 +117,11 @@ export class UnitsPage {
       <p class="small muted">Next, you create the System Admin unit's first account, which gets every role.</p>
     } @else {
       <div><span class="muted small">Type *</span>
-        <label class="check" style="display:inline-flex;margin:0 1rem"><input type="radio" name="t" [value]="1" [(ngModel)]="unitType">Troop (Scouts BSA)</label>
-        <label class="check" style="display:inline-flex;margin-right:1rem"><input type="radio" name="t" [value]="2" [(ngModel)]="unitType">Pack (Cub Scouts)</label>
-        <label class="check" style="display:inline-flex"><input type="radio" name="t" [value]="4" [(ngModel)]="unitType">Custom (your own ranks and positions)</label>
+        @for (t of types; track t.id) {
+          <label class="check" style="display:inline-flex;margin:0 1rem 0 0"><input type="radio" name="t" [value]="t.id" [(ngModel)]="unitType">{{ t.name }}@if (t.description) { <span class="muted small">&nbsp;({{ t.description }})</span> }</label>
+        }
       </div>
-      @if (unitType === 4) {
-        <p class="small muted">A custom unit starts without official ranks, positions or awards: you add your own on its Admin page. Next, you create
-          the unit's first account, which gets every role.</p>
-      } @else {
-        <p class="small muted">The unit starts with the official {{ unitType === 2 ? 'Cub Scout' : 'Scouts BSA' }} ranks and positions and the common
-          awards, with their emblems{{ unitType === 2 ? ', in Cub Scout blue and gold, with Messaging off for Youth' : '' }}. Next, you create the unit's
-          first account, which gets every role.</p>
-      }
+      <p class="small muted">{{ startsWith() }} Next, you create the unit's first account, which gets every role.</p>
     }
     @if (social().length) {
       <p class="small muted">You can create that account with {{ socialList() }}, or with an email address and password.</p>
@@ -144,7 +137,9 @@ export class CreateUnitPage {
   /** No System Admin unit yet: this one is it (type Custom, suggested name and address). */
   firstAdmin = !this.units_.hasSystemAdmin;
   name = this.firstAdmin ? 'System Admin' : ''; slug = this.firstAdmin ? 'system-admin' : '';
-  unitType = this.firstAdmin ? 4 : 1; slugEdited = false;
+  /** The types a unit can be (from the server's config/unit-types). */
+  types = offeredUnitTypes();
+  unitType = this.firstAdmin ? 4 : (this.types[0]?.id ?? 1); slugEdited = false;
   city = ''; state = '';
   err = signal(''); busy = signal(false);
   /** Social sign-in providers set up on the server: the first account can use one. */
@@ -152,6 +147,16 @@ export class CreateUnitPage {
   socialList = () => { const s = this.social(); return s.length > 1 ? s.slice(0, -1).join(', ') + ' or ' + s[s.length - 1] : s[0]; };
 
   ngOnInit() { this.api.get<{ external: string[] }>('/api/auth/providers').then(p => this.social.set(p.external ?? []), () => {}); }
+
+  /** What a unit of the chosen type starts with. */
+  startsWith() {
+    const t = unitTypeInfo(+this.unitType);
+    const sets = [t.ranks?.name ? `${t.ranks.name} ranks` : '', t.positions?.name ? `${t.positions.name} positions` : '',
+      t.awards?.name ? t.awards.name.toLowerCase() : ''].filter(x => x);
+    if (!sets.length) return `A ${t.name.toLowerCase()} unit starts without official ranks, positions or awards: you add your own on its Admin page.`;
+    const list = sets.length > 1 ? sets.slice(0, -1).join(', ') + ' and ' + sets[sets.length - 1] : sets[0];
+    return `The unit starts with the official ${list}, with their emblems${!t.youthMessaging ? ', with Messaging off for youth members' : ''}.`;
+  }
 
   nameChanged() {
     if (!this.slugEdited)

@@ -276,7 +276,11 @@ check("guardian uploads scout health form", s == 200, b)
 files = [f for f in glob.glob(os.environ.get("STORAGE_DIR", "./data/storage") + "/**/*", recursive=True) if os.path.isfile(f)]
 check("health form encrypted at rest", all(b"secret health" not in open(f, "rb").read() for f in files) and len(files) > 0)
 root = os.path.abspath(os.environ.get("STORAGE_DIR", "./data/storage"))
-check("files are in the unit's folder (its organization id)", all(os.path.relpath(f, root).split(os.sep)[0] == "1" for f in files), [os.path.relpath(f, root) for f in files][:5])
+# (config/ holds the site's unit type files, shared by every unit.)
+check("files are in the unit's folder (its organization id)", all(os.path.relpath(f, root).split(os.sep)[0] in ("1", "config") for f in files)
+      and any(os.path.relpath(f, root).split(os.sep)[0] == "1" for f in files), [os.path.relpath(f, root) for f in files][:5])
+check("unit type files are written to storage on first start, unencrypted", any(os.path.relpath(f, root).replace(os.sep, "/") == "config/unit-types/active/troop.json"
+      and b'"key": "troop"' in open(f, "rb").read() for f in files) and any("config/unit-types/templates/district.json" in f.replace(os.sep, "/") for f in files))
 def confirm(token, password="Password1234"):
     """Confirms identity (re-login) and returns the X-Reauth header for opening health forms."""
     s, b = req("POST", "/api/auth/reauth", {"password": password}, token)
@@ -939,7 +943,9 @@ check("a reset with a made-up link is refused", req("POST", "/api/auth/reset-pas
 
 # Linking Google / Microsoft / Facebook to an existing account (the provider round trip needs a configured provider)
 s, b = req("POST", "/api/auth/link-ticket", token=D)
-check("a signed-in member gets a short-lived link ticket", s == 200 and len(b.get("ticket", "")) > 40, b)
+check("a link ticket needs the identity confirmed (a linked login skips the password and code)", s == 403 and b.get("reauthRequired"), b)
+s, b = req("POST", "/api/auth/link-ticket", token=D, headers=confirm(D))
+check("a signed-in member who confirmed it's them gets a short-lived link ticket", s == 200 and len(b.get("ticket", "")) > 40, b)
 check("...not while emulating someone", req("POST", "/api/auth/link-ticket", token=E)[0] == 403)
 check("...and not without signing in", req("POST", "/api/auth/link-ticket")[0] == 401)
 check("unlinking a login that isn't linked", req("DELETE", "/api/auth/logins/Google", token=D)[0] == 404)
@@ -1208,21 +1214,32 @@ titles = [e["title"] for e in req("GET", "/api/events", token=A)[1]]
 check("sample events listed", "Spring Campout at Lorem Lake" in titles and "Court of Honor" in titles, titles)
 check("sample public post visible anonymously", any(p["title"] == "Welcome to the new season" for p in req("GET", "/api/public/posts")[1]))
 
-# Scoutbook test (read only; these checks never contact Scoutbook)
-check("only System Managers use the Scoutbook test", req("GET", "/api/scoutbook-test/session", token=S)[0] == 403
-      and req("POST", "/api/scoutbook-test/lookup", {"memberId": "1", "organizationGuid": "00000000-0000-0000-0000-000000000000"}, S)[0] == 403)
-check("...not signed in to Scoutbook yet", req("GET", "/api/scoutbook-test/session", token=A)[1] == {"signedIn": False, "userId": None, "expiresAt": None})
-check("...sign-in needs a username and password", req("POST", "/api/scoutbook-test/sign-in", {"username": "x"}, A)[0] == 400)
-check("...a lookup needs a member ID and a unit", req("POST", "/api/scoutbook-test/lookup", {"memberId": ""}, A)[0] == 400
-      and req("POST", "/api/scoutbook-test/lookup", {"memberId": "1", "organizationGuid": "not-a-guid"}, A)[0] == 400)
-s, b = req("POST", "/api/scoutbook-test/lookup", {"memberId": "1", "organizationGuid": "00000000-0000-0000-0000-000000000000"}, A)
+# Scoutbook sync (packs and troops; these checks never contact Scoutbook)
+check("Scoutbook sync is only for User Managers and System Managers", req("GET", "/api/scoutbook/session", token=S)[0] == 403
+      and req("POST", "/api/scoutbook/lookup", {"memberId": "1", "organizationGuid": "00000000-0000-0000-0000-000000000000"}, S)[0] == 403)
+check("...not signed in to Scoutbook yet", req("GET", "/api/scoutbook/session", token=A)[1] == {"signedIn": False, "userId": None, "expiresAt": None})
+check("...sign-in needs a username and password", req("POST", "/api/scoutbook/sign-in", {"username": "x"}, A)[0] == 400)
+check("...a lookup needs a member ID and a unit", req("POST", "/api/scoutbook/lookup", {"memberId": ""}, A)[0] == 400
+      and req("POST", "/api/scoutbook/lookup", {"memberId": "1", "organizationGuid": "not-a-guid"}, A)[0] == 400)
+s, b = req("POST", "/api/scoutbook/lookup", {"memberId": "1", "organizationGuid": "00000000-0000-0000-0000-000000000000"}, A)
 check("...and a Scoutbook sign-in", s == 400 and "Sign in again" in b["error"], b)
-check("only System Managers sync a Member Record", req("POST", "/api/scoutbook-test/sync", {"memberId": "1", "organizationGuid": "00000000-0000-0000-0000-000000000000"}, S)[0] == 403)
-check("...which also needs a Scoutbook sign-in", req("POST", "/api/scoutbook-test/sync", {"memberId": "1", "organizationGuid": "00000000-0000-0000-0000-000000000000"}, A)[0] == 400)
+check("only User and System Managers sync a Member Record", req("POST", "/api/scoutbook/sync", {"memberId": "1", "organizationGuid": "00000000-0000-0000-0000-000000000000"}, S)[0] == 403)
+check("...which also needs a Scoutbook sign-in", req("POST", "/api/scoutbook/sync", {"memberId": "1", "organizationGuid": "00000000-0000-0000-0000-000000000000"}, A)[0] == 400)
 check("no Member Record on a profile card until one is synced", req("GET", f"/api/users/{ids['S']}/card", token=G)[1].get("memberRecord") is None)
-check("only System Managers sync everyone", req("POST", "/api/scoutbook-test/sync-all", {"organizationGuid": "00000000-0000-0000-0000-000000000000"}, S)[0] == 403)
-check("...which needs a unit and a Scoutbook sign-in", req("POST", "/api/scoutbook-test/sync-all", {"organizationGuid": "x"}, A)[0] == 400
-      and req("POST", "/api/scoutbook-test/sync-all", {"organizationGuid": "00000000-0000-0000-0000-000000000000"}, A)[0] == 400)
+check("only User and System Managers sync everyone", req("POST", "/api/scoutbook/sync-all", {"organizationGuid": "00000000-0000-0000-0000-000000000000"}, S)[0] == 403)
+check("...which needs a unit and a Scoutbook sign-in", req("POST", "/api/scoutbook/sync-all", {"organizationGuid": "x"}, A)[0] == 400
+      and req("POST", "/api/scoutbook/sync-all", {"organizationGuid": "00000000-0000-0000-0000-000000000000"}, A)[0] == 400)
+req("PUT", f"/api/users/{ids['D']}/roles", [UM], A)   # D: User Manager only, for a moment
+check("a User Manager (not System Manager) can use Scoutbook sync", req("GET", "/api/scoutbook/session", token=D)[0] == 200
+      and req("POST", "/api/scoutbook/sync", {"memberId": "1", "organizationGuid": "00000000-0000-0000-0000-000000000000"}, D)[0] == 400)
+req("PUT", f"/api/users/{ids['D']}/roles", [UM, SM], A)
+check("the old Scoutbook test address is gone", req("GET", "/api/scoutbook-test/session", token=A)[0] == 404)
+lk_type = req("GET", "/api/lookups", token=A)[1]["unitTypeInfo"]
+check("the unit's type comes with its features", lk_type["key"] == "troop" and lk_type["features"]["scoutbookSync"] is True
+      and lk_type["ranks"]["key"] == "scouts", lk_type)
+types = {t["key"]: t for t in req("GET", "/api/units/types")[1]}
+check("unit types are listed publicly: troop, pack, district and custom", all(k in types and types[k]["offered"] for k in ("troop", "pack", "district", "custom"))
+      and types["district"]["id"] == 5 and types["district"]["features"]["scoutbookSync"] is False and types["pack"]["youthEmail"] is False, list(types))
 
 # The user menu's link to another site
 br = req("GET", "/api/branding")[1]
@@ -1237,6 +1254,16 @@ check("the unit sets its own link", s == 200 and req("GET", "/api/branding")[1][
 check("...or none", req("PUT", "/api/branding/external-link", {"mode": "none"}, A)[0] == 200 and req("GET", "/api/branding")[1]["externalLink"] is None)
 check("...or back to the default", req("PUT", "/api/branding/external-link", {"mode": "default"}, A)[0] == 200
       and req("GET", "/api/branding")[1]["externalLink"]["label"] == "Scoutbook")
+# The user menu's Links section: that link, then the unit's other links
+check("no other links at first", req("GET", "/api/branding")[1]["menuLinks"] == [] and [l["label"] for l in req("GET", "/api/branding")[1]["links"]] == ["Scoutbook"])
+check("only a System Manager sets the other links", req("PUT", "/api/branding/menu-links", {"links": []}, S)[0] == 403)
+check("each link needs a name and a web address", req("PUT", "/api/branding/menu-links", {"links": [{"label": "", "url": "https://a.example/"}]}, A)[0] == 400
+      and req("PUT", "/api/branding/menu-links", {"links": [{"label": "X", "url": "javascript:alert(1)"}]}, A)[0] == 400
+      and req("PUT", "/api/branding/menu-links", {"links": [None]}, A)[0] == 400)
+check("at most 20 links", req("PUT", "/api/branding/menu-links", {"links": [{"label": f"L{i}", "url": "https://a.example/"} for i in range(21)]}, A)[0] == 400)
+s, b = req("PUT", "/api/branding/menu-links", {"links": [{"label": "Council", "url": "https://council.example.org/"}, {"label": "Photos", "url": "https://photos.example.org/troop"}]}, A)
+check("other links are saved in order, after the default link", s == 200 and [l["label"] for l in req("GET", "/api/branding")[1]["links"]] == ["Scoutbook", "Council", "Photos"], b)
+check("...and can all be removed", req("PUT", "/api/branding/menu-links", {"links": []}, A)[0] == 200 and req("GET", "/api/branding")[1]["menuLinks"] == [])
 check("non-SM can't add sample equipment", req("POST", "/api/system/sample-equipment", token=S)[0] == 403)
 s, b = req("POST", "/api/system/sample-equipment", token=A)
 check("sample equipment added and attached to the campout", s == 200 and b == {"items": 12, "attachedToCampout": 5}, b)
@@ -1387,8 +1414,8 @@ check("reset content", s == 200 and b["counts"]["equipment"] >= 12 and b["counts
 check("events gone", req("GET", f"/api/events/{eid}", token=A)[0] == 404)
 check("posts gone", req("GET", f"/api/posts/{pid}", token=A)[0] == 404)
 docs_left = [f for f in glob.glob(os.environ.get("STORAGE_DIR", "./data/storage") + "/**/*", recursive=True)
-             if os.path.isfile(f) and not SITE_DIR.search(f)]
-check("stored documents deleted, site images kept", not docs_left and site_files(), docs_left)
+             if os.path.isfile(f) and not SITE_DIR.search(f) and "config" + os.sep + "unit-types" not in f.replace("/", os.sep)]
+check("stored documents deleted, site images and unit type files kept", not docs_left and site_files(), docs_left)
 check("members kept", me(G)["id"] == ids["G"])
 s, b = req("POST", "/api/system/reset", {"removeMembers": True}, A, headers=confirm(A))
 check("reset with members", s == 200 and b["counts"]["members"] >= 1, b)

@@ -18,9 +18,14 @@ import { DeleteAccount } from '../shared/delete-account';
 import { AddPassword } from '../shared/add-password';
 import { TimeZoneSelect } from '../shared/time-zone-select';
 import { ChatButton } from '../shared/chat-button';
+import { ReauthForm } from '../shared/reauth-form';
+import { ReauthTicket } from '../shared/reauth-ticket';
+
+/** The sign-in method being linked while a social confirmation (which leaves the page) is under way. */
+const LINK_PENDING_KEY = 'sp.link.pending';
 
 @Component({
-  imports: [TimeZoneSelect, ProviderLogo, DeleteAccount, AddPassword, FormsModule, DatePipe, RouterLink, IconSelect, MfaSettings, EmailPreferences, ChatButton],
+  imports: [TimeZoneSelect, ProviderLogo, DeleteAccount, AddPassword, ReauthForm, FormsModule, DatePipe, RouterLink, IconSelect, MfaSettings, EmailPreferences, ChatButton],
   template: `
   @if (err()) { <div class="error">{{ err() }}</div> }
   @if (msg()) { <div class="ok">{{ msg() }}</div> }
@@ -202,6 +207,19 @@ import { ChatButton } from '../shared/chat-button';
                   }
                 </div>
               }
+              @if (linkingTo(); as pr) {
+                <div style="margin-top:.6rem">
+                  @if (reauth.notice()) { <div class="warn small">{{ reauth.notice() }}</div> }
+                  @if (!reauth.confirmed()) {
+                    <p style="margin-bottom:.3rem"><strong>Confirm it's you</strong> to link {{ pr }}: it will sign in to this account without a password or code.</p>
+                    <app-reauth-form emulatingText="Sign-in methods can't be changed while emulating." (leaving)="rememberLink()" />
+                  } @else {
+                    <p class="small ok" style="margin:.2rem 0 .5rem">✔ Identity confirmed.</p>
+                    <button (click)="link(pr)">Continue to {{ pr }}</button>
+                  }
+                  <div class="actions" style="margin-top:.5rem"><button class="secondary" (click)="linkingTo.set(null)">Cancel</button></div>
+                </div>
+              }
               @if (auth.me()?.emulatedBy) { <p class="small muted">Sign-in methods can't be changed while emulating.</p> }
             </div>
           }
@@ -302,7 +320,8 @@ import { ChatButton } from '../shared/chat-button';
               <label>{{ lookups.groupWord() }} <app-icon-select [(ngModel)]="p.unitId" [options]="unitOptions()" [ariaLabel]="lookups.groupWord()" /></label>
               <!-- Address: only the member and User Managers see it (hidden, the server keeps what's stored). -->
               @if (!u.addressHidden) { <label>Address <textarea [(ngModel)]="p.address" style="min-height:60px"></textarea></label> }
-              <label>{{ brand.memberIdLabel() }} (optional) <input [(ngModel)]="p.scoutAccountId" maxlength="50"></label>
+              <label>{{ brand.memberIdLabel() }} (optional) <input [(ngModel)]="p.scoutAccountId" maxlength="50" [disabled]="!!u.scoutAccountId && !isUm()"
+                [title]="u.scoutAccountId && !isUm() ? 'Only a User Manager changes it once set' : ''"></label>
               <button (click)="saveProfile()">Save profile</button>
             } @else {
               @if (u.contactHidden) {
@@ -670,14 +689,28 @@ export class MemberDetailPage {
   /** Providers to show: the ones turned on, plus any linked earlier (so they can be unlinked). */
   signInProviders = () => [...new Set([...this.providers(), ...(this.auth.me()?.logins ?? [])])];
   isLinked = (provider: string) => (this.auth.me()?.logins ?? []).includes(provider);
-  /** Links a social login: the provider's sign-in opens, then comes back to this page. */
+  reauth = inject(ReauthTicket);
+  /** The provider being linked, while confirming it's you. */
+  linkingTo = signal<string | null>(sessionStorage.getItem(LINK_PENDING_KEY));
+  /** A social confirmation leaves the page: carry on linking when it comes back. */
+  rememberLink() { const p = this.linkingTo(); if (p) sessionStorage.setItem(LINK_PENDING_KEY, p); }
+  /**
+   * Links a social login: you confirm it's you first (the server asks for it), then the provider's sign-in opens and
+   * comes back to this page.
+   */
   async link(provider: string) {
     this.err.set('');
+    sessionStorage.removeItem(LINK_PENDING_KEY);
+    if (!this.reauth.confirmed()) { this.reauth.notice.set(''); this.linkingTo.set(provider); return; }
     try {
-      const { ticket } = await this.api.post<{ ticket: string }>('/api/auth/link-ticket');
+      const { ticket } = await this.api.post<{ ticket: string }>('/api/auth/link-ticket', {}, this.reauth.headers());
+      this.reauth.ticket.set(null);
       const url = this.units.externalLoginUrl(provider);
       location.assign(`${url}${url.includes('?') ? '&' : '?'}link=${encodeURIComponent(ticket)}`);
-    } catch (e) { this.err.set(errorText(e)); }
+    } catch (e) {
+      this.err.set(errorText(e));
+      if ((e as any)?.error?.reauthRequired) { this.reauth.ticket.set(null); this.linkingTo.set(provider); }
+    }
   }
   unlink(provider: string) {
     if (!confirm(`Unlink ${provider}? You won't be able to sign in with it until it's linked again.`)) return;

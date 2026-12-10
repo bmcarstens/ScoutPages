@@ -12,19 +12,31 @@ using static ScoutPages.Api.Services.ScoutbookClient;
 namespace ScoutPages.Api.Controllers;
 
 /// <summary>
-/// Admin > Scoutbook test (System Managers): an experiment in reading a member from Scoutbook by BSA member ID and
-/// comparing it with the ScoutPages member who has the same member ID. It changes nothing in Scoutbook. Looking up
-/// writes nothing to ScoutPages either; Sync saves the member's Member Record (User.MemberRecord) and audits it. The System Manager signs in with
-/// their own Scoutbook account; the password is used once and never kept, and the token stays in this server's memory
-/// for their session only. See ScoutbookClient for the (unofficial) endpoints.
+/// Admin > Scoutbook (User Managers and System Managers, in units whose type has the scoutbookSync feature: packs and
+/// troops): reads a member from Scoutbook by BSA member ID and compares it with the ScoutPages member who has the same
+/// member ID. It changes nothing in Scoutbook. Looking up writes nothing to ScoutPages either; Sync saves the member's
+/// Member Record (User.MemberRecord), a youth member's current rank and an adult's Youth Protection Training date, and
+/// audits it, with how the two records were matched. The manager signs in with their own Scoutbook account; the password
+/// is used once and never kept, and the token stays in this server's memory for their session only. See ScoutbookClient
+/// for the (unofficial) endpoints.
 /// </summary>
-[Authorize, Route("api/scoutbook-test")]
-public class ScoutbookTestController(ScoutbookClient scoutbook, IMemoryCache cache, AppDbContext db, TenantContext tenant, Audit audit,
-    ILogger<ScoutbookTestController> log) : ApiControllerBase
+[Authorize, Route("api/scoutbook")]
+public class ScoutbookController(ScoutbookClient scoutbook, IMemoryCache cache, AppDbContext db, TenantContext tenant, Audit audit,
+    ILogger<ScoutbookController> log) : ApiControllerBase
 {
-    /// <summary>A real System Manager session (not someone being emulated).</summary>
-    private bool IsSm => Me.Has(SystemRoles.SystemManager) && Me.EmulatedBy == null;
-    private string Key => $"scoutbook-test:{tenant.OrganizationId}:{Me.Id}";
+    /// <summary>
+    /// Why this request can't use Scoutbook sync, or null: a User Manager or System Manager's own session (not someone
+    /// being emulated), in a unit whose type has the feature.
+    /// </summary>
+    private IActionResult? Denied()
+    {
+        if (!(Me.Has(SystemRoles.UserManager) || Me.Has(SystemRoles.SystemManager)) || Me.EmulatedBy != null)
+            return Forbidden("Only User Managers and System Managers can sync from Scoutbook.");
+        if (!UnitTypes.Get(UnitType).Features.ScoutbookSync)
+            return Forbidden($"Scoutbook sync isn't available for a {UnitTypes.Get(UnitType).Name.ToLowerInvariant()}.");
+        return null;
+    }
+    private string Key => $"scoutbook:{tenant.OrganizationId}:{Me.Id}";
     /// <summary>The longest a Scoutbook session is kept here, whatever the token allows.</summary>
     private static readonly TimeSpan MaxSession = TimeSpan.FromHours(2);
 
@@ -34,7 +46,7 @@ public class ScoutbookTestController(ScoutbookClient scoutbook, IMemoryCache cac
     [HttpGet("session")]
     public IActionResult GetSession()
     {
-        if (!IsSm) return Forbidden();
+        if (Denied() is { } denied) return denied;
         var s = Current;
         return Ok(new { signedIn = s != null, s?.UserId, expiresAt = s?.ExpiresAt });
     }
@@ -48,14 +60,14 @@ public class ScoutbookTestController(ScoutbookClient scoutbook, IMemoryCache cac
     [HttpPost("sign-in")]
     public async Task<IActionResult> SignIn([FromBody] SignInRequest req, CancellationToken ct)
     {
-        if (!IsSm) return Forbidden();
+        if (Denied() is { } denied) return denied;
         if (string.IsNullOrWhiteSpace(req.Username) || string.IsNullOrEmpty(req.Password)) return Problem400("Enter your Scoutbook username and password.");
         try
         {
             var s = await scoutbook.SignInAsync(req.Username.Trim(), req.Password, ct);
             var until = s.ExpiresAt < DateTime.UtcNow + MaxSession ? s.ExpiresAt : DateTime.UtcNow + MaxSession;
             cache.Set(Key, s with { ExpiresAt = until }, until);
-            log.LogInformation("Scoutbook test: member {UserId} signed in to Scoutbook", Me.Id);
+            log.LogInformation("Scoutbook: member {UserId} signed in to Scoutbook", Me.Id);
             return Ok(new { signedIn = true, s.UserId, expiresAt = until, units = await UnitsAsync(s, ct) });
         }
         catch (ScoutbookException ex) { return Problem400(ex.Message); }
@@ -65,7 +77,7 @@ public class ScoutbookTestController(ScoutbookClient scoutbook, IMemoryCache cac
     [HttpPost("sign-out")]
     public IActionResult SignOut()
     {
-        if (!IsSm) return Forbidden();
+        if (Denied() is { } denied) return denied;
         cache.Remove(Key);
         return NoContent();
     }
@@ -74,7 +86,7 @@ public class ScoutbookTestController(ScoutbookClient scoutbook, IMemoryCache cac
     [HttpGet("units")]
     public async Task<IActionResult> Units(CancellationToken ct)
     {
-        if (!IsSm) return Forbidden();
+        if (Denied() is { } denied) return denied;
         if (Current is not { } s) return Problem400("Sign in to Scoutbook first.");
         return Ok(await UnitsAsync(s, ct));
     }
@@ -112,7 +124,7 @@ public class ScoutbookTestController(ScoutbookClient scoutbook, IMemoryCache cac
     [HttpPost("lookup")]
     public async Task<IActionResult> Lookup([FromBody] LookupRequest req, CancellationToken ct)
     {
-        if (!IsSm) return Forbidden();
+        if (Denied() is { } denied) return denied;
         if (Check(req) is { } problem) return problem;
         var memberId = req.MemberId!.Trim();
         Fetched f;
@@ -143,22 +155,29 @@ public class ScoutbookTestController(ScoutbookClient scoutbook, IMemoryCache cac
     [HttpPost("sync")]
     public async Task<IActionResult> Sync([FromBody] LookupRequest req, CancellationToken ct)
     {
-        if (!IsSm) return Forbidden();
+        if (Denied() is { } denied) return denied;
         if (Check(req) is { } problem) return problem;
         var memberId = req.MemberId!.Trim();
-        var user = await db.Users.Where(x => !x.IsDeleted && x.ScoutAccountId != null && x.ScoutAccountId.Trim() == memberId).FirstOrDefaultAsync(ct);
-        if (user == null) return Problem400($"No ScoutPages member has member ID {memberId}.");
+        var matches = await db.Users.Where(x => !x.IsDeleted && x.ScoutAccountId != null && x.ScoutAccountId.Trim() == memberId).Take(2).ToListAsync(ct);
+        if (matches.Count == 0) return Problem400($"No ScoutPages member has member ID {memberId}.");
+        if (matches.Count > 1) return Problem400($"More than one ScoutPages member has member ID {memberId}. Correct it on their profiles first.");
+        var user = matches[0];
         Fetched f;
         try { f = await FetchAsync(Current!, memberId, req.OrganizationGuid!.Trim(), ct); }
         catch (ExpiredException) { return Expired(); }
         if (!f.Found) return Problem400($"Member ID {memberId} isn't on this unit's Scoutbook rosters, so there's nothing to sync.");
+        if (!SameSurname(user.DisplayName, f.Name))
+            return BadRequest(new { error = $"Scoutbook's member {memberId} is {f.Name ?? "unnamed"}, not {user.DisplayName}. Check the member ID on their profile.",
+                match = Match(user, f, memberId) });
         var record = f.ToRecord();
         user.MemberRecord = record.ToJson();
         var ypt = ApplyYpt(user, f);
+        var rank = ApplyRank(user, f, await UnitRanksAsync(ct));
         await db.SaveChangesAsync(ct);
         await audit.LogAsync("MemberRecordSynced", "User", user.Id,
-            $"source=Scoutbook; memberId={memberId}; ranks={record.Ranks.Count}; meritBadges={record.MeritBadges.Count}; awards={record.Awards.Count}; positions={record.Positions.Count}; ypt={ypt}");
-        return Ok(new { userId = user.Id, user.DisplayName, memberRecord = record, f.Errors, yptUpdated = ypt != "unchanged" });
+            $"source=Scoutbook; memberId={memberId}; ranks={record.Ranks.Count}; meritBadges={record.MeritBadges.Count}; awards={record.Awards.Count}; positions={record.Positions.Count}; ypt={ypt}; rank={rank.Audit}");
+        return Ok(new { userId = user.Id, user.DisplayName, memberRecord = record, f.Errors, yptUpdated = ypt != "unchanged",
+            rank = rank.Result, rankUpdated = rank.Result.Status == "updated", match = Match(user, f, memberId) });
     }
 
     public record SyncAllRequest(string? OrganizationGuid);
@@ -174,7 +193,7 @@ public class ScoutbookTestController(ScoutbookClient scoutbook, IMemoryCache cac
     [HttpPost("sync-all")]
     public async Task<IActionResult> SyncAll([FromBody] SyncAllRequest req, CancellationToken ct)
     {
-        if (!IsSm) return Forbidden();
+        if (Denied() is { } denied) return denied;
         var org = req.OrganizationGuid?.Trim();
         if (string.IsNullOrEmpty(org) || !Guid.TryParse(org, out _)) return Problem400("Choose your unit (or enter its Scoutbook organization GUID).");
         if (Current is not { } s) return Problem400("Your Scoutbook sign-in has expired. Sign in again.");
@@ -189,46 +208,128 @@ public class ScoutbookTestController(ScoutbookClient scoutbook, IMemoryCache cac
             return Problem400("Couldn't read this unit's Scoutbook rosters. " + string.Join(" ", rosters.Errors));
 
         var results = new List<object>();
-        int synced = 0, notFound = 0, failed = 0;
+        int synced = 0, notFound = 0, failed = 0, ranksUpdated = 0;
+        var unitRanks = await UnitRanksAsync(ct);
+        var shared = members.GroupBy(x => x.ScoutAccountId!.Trim()).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
         foreach (var u in members)
         {
             var memberId = u.ScoutAccountId!.Trim();
+            if (shared.Contains(memberId))
+            {
+                failed++;
+                results.Add(new { userId = u.Id, u.DisplayName, memberId, status = "failed", errors = new[] { "Another member has the same member ID." },
+                    match = new { memberId = new { scoutPages = memberId, matches = false, note = "More than one ScoutPages member has this member ID." } } });
+                continue;
+            }
             if (FindMember(rosters.Youth, memberId) == null && FindMember(rosters.Adults, memberId) == null)
             {
                 notFound++;
-                results.Add(new { userId = u.Id, u.DisplayName, memberId, status = "notFound" });
+                results.Add(new { userId = u.Id, u.DisplayName, memberId, status = "notFound",
+                    match = new { memberId = new { scoutPages = memberId, scoutbook = (string?)null, matches = false, note = "Not on this unit's Scoutbook rosters." } } });
                 continue;
             }
             try
             {
                 var f = await FetchAsync(s, memberId, org, ct, rosters);
+                if (!SameSurname(u.DisplayName, f.Name))
+                {
+                    failed++;
+                    results.Add(new { userId = u.Id, u.DisplayName, memberId, status = "failed", errors = new[] { $"Scoutbook's member {memberId} is {f.Name ?? "unnamed"}." },
+                        match = Match(u, f, memberId) });
+                    continue;
+                }
                 var record = f.ToRecord();
                 u.MemberRecord = record.ToJson();
                 var ypt = ApplyYpt(u, f);
+                var rank = ApplyRank(u, f, unitRanks);
                 await db.SaveChangesAsync(ct);
                 await audit.LogAsync("MemberRecordSynced", "User", u.Id,
-                    $"source=Scoutbook; memberId={memberId}; ranks={record.Ranks.Count}; meritBadges={record.MeritBadges.Count}; awards={record.Awards.Count}; positions={record.Positions.Count}; ypt={ypt}; all=true");
+                    $"source=Scoutbook; memberId={memberId}; ranks={record.Ranks.Count}; meritBadges={record.MeritBadges.Count}; awards={record.Awards.Count}; positions={record.Positions.Count}; ypt={ypt}; rank={rank.Audit}; all=true");
                 synced++;
+                if (rank.Result.Status == "updated") ranksUpdated++;
                 results.Add(new { userId = u.Id, u.DisplayName, memberId, status = "synced", f.Errors,
                     counts = new { ranks = record.Ranks.Count, meritBadges = record.MeritBadges.Count, awards = record.Awards.Count, positions = record.Positions.Count },
-                    yptExpiresOn = record.YptExpiresOn });
+                    yptExpiresOn = record.YptExpiresOn, yptUpdated = ypt != "unchanged", rank = rank.Result, match = Match(u, f, memberId) });
             }
             catch (ExpiredException)
             {
                 // The sign-in ran out partway: keep what's done and say where it stopped.
                 cache.Remove(Key);
-                return Ok(new { synced, notFound, failed, stopped = $"Your Scoutbook sign-in expired at {u.DisplayName}. Sign in again and sync the rest.", rosterErrors = rosters.Errors, results });
+                return Ok(new { synced, notFound, failed, ranksUpdated, stopped = $"Your Scoutbook sign-in expired at {u.DisplayName}. Sign in again and sync the rest.", rosterErrors = rosters.Errors, results });
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 failed++;
-                log.LogWarning(ex, "Scoutbook test: syncing member {UserId} failed", u.Id);
+                log.LogWarning(ex, "Scoutbook: syncing member {UserId} failed", u.Id);
                 results.Add(new { userId = u.Id, u.DisplayName, memberId, status = "failed", errors = new[] { ex.Message } });
             }
             await Task.Delay(SyncAllPause, ct);
         }
-        await audit.LogAsync("MemberRecordsSyncedAll", detail: $"source=Scoutbook; synced={synced}; notFound={notFound}; failed={failed}");
-        return Ok(new { synced, notFound, failed, stopped = (string?)null, rosterErrors = rosters.Errors, results });
+        await audit.LogAsync("MemberRecordsSyncedAll", detail: $"source=Scoutbook; synced={synced}; notFound={notFound}; failed={failed}; ranksUpdated={ranksUpdated}");
+        return Ok(new { synced, notFound, failed, ranksUpdated, stopped = (string?)null, rosterErrors = rosters.Errors, results });
+    }
+
+    /// <summary>
+    /// Whether Scoutbook's name for a member ID has the same last name as the ScoutPages member: a member ID typed onto the
+    /// wrong profile (or someone else's, on purpose) doesn't bring another person's training dates and records with it.
+    /// </summary>
+    private static bool SameSurname(string? ours, string? theirs)
+    {
+        static string? Last(string? name) => name?.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries)
+            .Select(w => new string(w.Where(char.IsLetter).ToArray())).LastOrDefault(w => w.Length > 1 && !Suffixes.Contains(w));
+        var a = Last(ours); var b = Last(theirs);
+        return a != null && b != null && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    }
+    private static readonly HashSet<string> Suffixes = new(StringComparer.OrdinalIgnoreCase) { "Jr", "Sr", "II", "III", "IV" };
+
+    /// <summary>Whether the whole names match: the same once tidied, or at least two words in common.</summary>
+    private static bool SameName(string? ours, string? theirs)
+    {
+        if (ours == null || theirs == null) return false;
+        return Norm(ours) == Norm(theirs) || Norm(ours).Split(' ').Intersect(Norm(theirs).Split(' ')).Count() >= 2;
+    }
+
+    /// <summary>
+    /// How a ScoutPages member and a Scoutbook record were matched: the member ID they share, which roster the record
+    /// is on, and how the names and member types compare.
+    /// </summary>
+    private static object Match(User u, Fetched f, string memberId) => new
+    {
+        memberId = new { scoutPages = u.ScoutAccountId?.Trim(), scoutbook = f.MemberId ?? memberId,
+            matches = string.Equals(u.ScoutAccountId?.Trim(), f.MemberId ?? memberId, StringComparison.OrdinalIgnoreCase) },
+        roster = f.IsYouth ? "youth" : "adult",
+        name = new { scoutPages = u.DisplayName, scoutbook = f.Name, surnameMatches = SameSurname(u.DisplayName, f.Name), fullNameMatches = SameName(u.DisplayName, f.Name) },
+        memberType = new { scoutPages = u.UserType == UserType.Scout ? "Youth" : "Adult", scoutbook = f.IsYouth ? "Youth" : "Adult",
+            matches = f.IsYouth == (u.UserType == UserType.Scout) },
+    };
+
+    /// <summary>The unit's ranks (its type's), to match Scoutbook's by name.</summary>
+    private Task<List<Rank>> UnitRanksAsync(CancellationToken ct) => db.Ranks.Where(r => r.OrgType == UnitType).ToListAsync(ct);
+
+    /// <summary>What happened to a member's rank in a sync.</summary>
+    public record RankResult(string Status, string? Scoutbook, string? Before, string? After, string? Note = null);
+
+    /// <summary>
+    /// A youth member's rank from Scoutbook: the most recently awarded rank this unit has (by name, loosely: "Life
+    /// Scout" is Life), else Scoutbook's current rank. Changed only when it's a rank of this unit; adults and youth with
+    /// no rank in Scoutbook are left as they are.
+    /// </summary>
+    private static (RankResult Result, string Audit) ApplyRank(User u, Fetched f, List<Rank> ranks)
+    {
+        var before = ranks.FirstOrDefault(r => r.Id == u.RankId)?.Title;
+        if (!f.IsYouth || u.UserType != UserType.Scout)
+            return (new RankResult("notYouth", null, before, before, "Rank is only for youth members."), "n/a");
+        Rank? Find(string? name) => name == null ? null : ranks.FirstOrDefault(r => Norm(r.Title) == Norm(name));
+        string? scoutbookRank = null; Rank? match = null;
+        foreach (var r in f.Ranks.Where(r => r.Date != null && DateTime.TryParse(r.Date, out _)).OrderByDescending(r => DateTime.Parse(r.Date!)))
+            if (Find(r.Name) is { } m) { scoutbookRank = r.Name; match = m; break; }
+        if (match == null && f.Rank != null) { scoutbookRank = f.Rank; match = Find(f.Rank); }
+        if (scoutbookRank == null) return (new RankResult("none", null, before, before, "Scoutbook has no rank for them yet."), "none");
+        if (match == null)
+            return (new RankResult("noMatch", scoutbookRank, before, before, $"This unit has no rank called {scoutbookRank}; add it on Admin > Ranks & awards."), $"nomatch:{scoutbookRank}");
+        if (match.Id == u.RankId) return (new RankResult("unchanged", scoutbookRank, before, before), "unchanged");
+        u.RankId = match.Id;
+        return (new RankResult("updated", scoutbookRank, before, match.Title), $"{before ?? "none"}->{match.Title}");
     }
 
     /// <summary>
@@ -348,7 +449,7 @@ public class ScoutbookTestController(ScoutbookClient scoutbook, IMemoryCache cac
             isYouth ? null : YptExpiration(entry));
     }
 
-    private const string BadgeCatalogKey = "scoutbook-test:merit-badge-images";
+    private const string BadgeCatalogKey = "scoutbook:merit-badge-images";
 
     /// <summary>
     /// Merit badge emblems by name, from Scoutbook's merit badge list (the same for everyone; kept for a day). Null when
@@ -368,7 +469,7 @@ public class ScoutbookTestController(ScoutbookClient scoutbook, IMemoryCache cac
         }
         catch (ScoutbookException ex)
         {
-            log.LogInformation("Scoutbook test: merit badge list unavailable: {Error}", ex.Message);
+            log.LogInformation("Scoutbook: merit badge list unavailable: {Error}", ex.Message);
             return null;
         }
     }
@@ -416,8 +517,7 @@ public class ScoutbookTestController(ScoutbookClient scoutbook, IMemoryCache cac
                 onlyScoutPages = sp.Where(x => !sbNorm.Contains(Norm(x))).ToList(),
             };
         }
-        var nameMatch = Norm(name) == Norm(local.DisplayName)
-                        || Norm(local.DisplayName).Split(' ').Intersect(Norm(name).Split(' ')).Count() >= 2;
+        var nameMatch = SameName(local.DisplayName, name);
         return new
         {
             name = new { scoutbook = name, scoutPages = local.DisplayName, matches = nameMatch },

@@ -164,6 +164,7 @@ public class ListsController(AppDbContext db, Audit audit, ListImport import, Ic
         if (req.Description?.Length > 1000) return Problem400("The description can be up to 1000 characters.");
         if (req.Items == null) return null;
         if (req.Items.Count > MaxItems) return Problem400($"A list can have up to {MaxItems} items.");
+        if (req.Items.Any(i => i == null)) return Problem400("An item is missing.");
         var errors = new List<string>();
         for (var i = 0; i < req.Items.Count; i++)
         {

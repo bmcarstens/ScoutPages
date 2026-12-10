@@ -1,0 +1,380 @@
+{
+  "_about": "A unit type. Copy a file from templates/ to active/ (or edit one in active/) and restart the site. id: a number used for no other type (100 and up for your own); key: lower-case letters, digits and dashes. Set enabled to false to stop offering a type for new units (units already of that type keep working).",
+  "id": 1,
+  "key": "troop",
+  "name": "Troop",
+  "plural": "troops",
+  "order": 10,
+  "enabled": true,
+  "description": "Scouts BSA (your own ranks and positions can be added later)",
+  "words": {
+    "youth": "Scout",
+    "youths": "Scouts",
+    "group": "patrol",
+    "groups": "patrols",
+    "program": "Scouts BSA",
+    "topLeader": "Scoutmaster",
+    "unit": "troop",
+    "groupExample": "Eagle Patrol"
+  },
+  "memberIdLabel": "Scoutbook ID",
+  "externalLink": {
+    "label": "Scoutbook",
+    "url": "https://advancements.scouting.org/"
+  },
+  "youthEmail": true,
+  "youthMessaging": true,
+  "features": {
+    "scoutbookSync": true
+  },
+  "iconPrefix": "troop",
+  "ranks": {
+    "key": "scouts",
+    "name": "Scouts BSA",
+    "titles": [
+      "Scout",
+      "Tenderfoot",
+      "Second Class",
+      "First Class",
+      "Star",
+      "Life",
+      "Eagle"
+    ]
+  },
+  "positions": {
+    "key": "scouts",
+    "name": "Scouts BSA",
+    "items": [
+      {
+        "title": "Scoutmaster",
+        "for": "adult"
+      },
+      {
+        "title": "Assistant Scoutmaster",
+        "for": "adult"
+      },
+      {
+        "title": "Committee Chair",
+        "for": "adult"
+      },
+      {
+        "title": "Committee Member",
+        "for": "adult"
+      },
+      {
+        "title": "Chartered Organization Representative",
+        "for": "adult"
+      },
+      {
+        "title": "Chaplain",
+        "for": "adult"
+      },
+      {
+        "title": "Order of the Arrow Unit Adviser",
+        "for": "adult"
+      },
+      {
+        "title": "Senior Patrol Leader",
+        "for": "youth"
+      },
+      {
+        "title": "Assistant Senior Patrol Leader",
+        "for": "youth"
+      },
+      {
+        "title": "Patrol Leader",
+        "for": "youth"
+      },
+      {
+        "title": "Assistant Patrol Leader",
+        "for": "youth"
+      },
+      {
+        "title": "Troop Guide",
+        "for": "youth"
+      },
+      {
+        "title": "Quartermaster",
+        "for": "youth"
+      },
+      {
+        "title": "Scribe",
+        "for": "youth"
+      },
+      {
+        "title": "Historian",
+        "for": "youth"
+      },
+      {
+        "title": "Librarian",
+        "for": "youth"
+      },
+      {
+        "title": "Chaplain Aide",
+        "for": "youth"
+      },
+      {
+        "title": "Instructor",
+        "for": "youth"
+      },
+      {
+        "title": "Bugler",
+        "for": "youth"
+      },
+      {
+        "title": "Den Chief",
+        "for": "youth"
+      },
+      {
+        "title": "Junior Assistant Scoutmaster",
+        "for": "youth"
+      },
+      {
+        "title": "Outdoor Ethics Guide",
+        "for": "youth"
+      },
+      {
+        "title": "Webmaster",
+        "for": "youth"
+      },
+      {
+        "title": "Order of the Arrow Unit Representative",
+        "for": "youth"
+      }
+    ]
+  },
+  "awards": {
+    "name": "Common awards",
+    "items": [
+      {
+        "title": "Eagle Scout",
+        "description": "Highest rank in Scouts BSA."
+      },
+      {
+        "title": "Arrow of Light",
+        "description": "Highest rank in Cub Scouts."
+      },
+      {
+        "title": "Arrow of Light (Youth)",
+        "description": "Earned the Arrow of Light as a Cub Scout (the youth emblem worn on the Scouts BSA uniform)."
+      },
+      {
+        "title": "Order of the Arrow",
+        "description": "Scouting's national honor society."
+      },
+      {
+        "title": "Recruiter",
+        "description": "Brought a friend into Scouting."
+      },
+      {
+        "title": "Religious Emblem",
+        "description": "Completed a faith-based religious emblem program (youth)."
+      },
+      {
+        "title": "Adult Religious Award",
+        "description": "Recognized for service to youth through a faith organization."
+      },
+      {
+        "title": "National Outdoor Badge",
+        "description": "Recognizes outdoor experience in camping, hiking, aquatics and more."
+      },
+      {
+        "title": "World Conservation Award",
+        "description": "Conservation-focused merit badges or adventures."
+      },
+      {
+        "title": "Den Leader Award",
+        "description": "Training, tenure and performance as a den leader."
+      },
+      {
+        "title": "Scoutmaster Award of Merit",
+        "description": "Outstanding service as a Scoutmaster."
+      },
+      {
+        "title": "District Award of Merit",
+        "description": "Noteworthy service at the district level."
+      },
+      {
+        "title": "Silver Beaver",
+        "description": "Distinguished service to youth within a council."
+      },
+      {
+        "title": "NYLT",
+        "description": "National Youth Leadership Training."
+      },
+      {
+        "title": "OKPIK",
+        "description": "Cold-weather camping program at Northern Tier."
+      },
+      {
+        "title": "50-Miler Award",
+        "description": "A trek of at least 50 miles over five days, with service along the way."
+      },
+      {
+        "title": "Historic Trails Award",
+        "description": "Located and hiked a historic trail, and did a service project on it."
+      },
+      {
+        "title": "Paul Bunyan Woodsman",
+        "description": "Skill and safety with woods tools."
+      },
+      {
+        "title": "Mile Swim BSA",
+        "description": "Swam a mile after training for it."
+      },
+      {
+        "title": "Kayaking BSA",
+        "description": "Basic kayaking skills and safety."
+      },
+      {
+        "title": "Snorkeling BSA",
+        "description": "Snorkeling skills and safety."
+      },
+      {
+        "title": "BSA Lifeguard",
+        "description": "Trained and certified as a lifeguard."
+      },
+      {
+        "title": "Firem'n Chit",
+        "description": "Knows the rules for safe fires and earned the right to build one."
+      },
+      {
+        "title": "Messengers of Peace",
+        "description": "Service that helps build peace in the community or the world."
+      },
+      {
+        "title": "Military Service Award",
+        "description": "For Scouters who served in the U.S. armed forces (the military veteran knot)."
+      },
+      {
+        "title": "Honor Medal",
+        "description": "Saved or attempted to save a life at risk to oneself."
+      },
+      {
+        "title": "Heroism Award",
+        "description": "A heroic act that showed skill or resourcefulness, with minimal risk to oneself."
+      },
+      {
+        "title": "Medal of Merit",
+        "description": "An outstanding act of service that put Scouting skills and ideals into practice."
+      },
+      {
+        "title": "Silver Buffalo",
+        "description": "Scouting America's highest national recognition for distinguished service to youth."
+      },
+      {
+        "title": "Silver Antelope",
+        "description": "Distinguished service to youth within a region."
+      },
+      {
+        "title": "Scouter's Key",
+        "description": "Training, tenure and performance as a unit leader or commissioner."
+      },
+      {
+        "title": "Scouter Training Award",
+        "description": "Training, tenure and performance as an adult leader."
+      },
+      {
+        "title": "Distinguished Commissioner Award",
+        "description": "Quality commissioner service over several years."
+      },
+      {
+        "title": "Venturing Summit Silver Award",
+        "description": "The Venturing Summit Award or the earlier Venturing Silver Award."
+      },
+      {
+        "title": "Alumni Award",
+        "description": "Service to Scouting by a former Scout or Scouter."
+      },
+      {
+        "title": "Asian American Spirit Award",
+        "description": "Service to Asian American youth and communities through Scouting."
+      },
+      {
+        "title": "Commissioner Award of Excellence",
+        "description": "Excellence in unit service as a commissioner."
+      },
+      {
+        "title": "Doctorate of Commissioner Science",
+        "description": "Completed the Doctorate of Commissioner Science program."
+      },
+      {
+        "title": "Community Organization Award",
+        "description": "Service to Scouting through a community or chartered organization."
+      },
+      {
+        "title": "International Scouter Award",
+        "description": "Service to international Scouting."
+      },
+      {
+        "title": "James E. West Fellowship Award",
+        "description": "Recognized with a gift to the Scouting endowment."
+      },
+      {
+        "title": "National Eagle Scout Association",
+        "description": "Member of the National Eagle Scout Association."
+      },
+      {
+        "title": "Order of the Arrow Distinguished Service Award",
+        "description": "Outstanding service to the Order of the Arrow at the regional or national level."
+      },
+      {
+        "title": "Scouting Service Award",
+        "description": "Outstanding service to Scouting."
+      },
+      {
+        "title": "Sea Scouts Quartermaster Award",
+        "description": "Highest award in Sea Scouts."
+      },
+      {
+        "title": "Silver World Award",
+        "description": "Distinguished service to youth on an international scale."
+      },
+      {
+        "title": "Vale La Pena Award",
+        "description": "Service to Hispanic and Latino youth through Scouting."
+      },
+      {
+        "title": "Venturing and Sea Scout Leadership Award",
+        "description": "Exemplary leadership by a Venturer, Sea Scout or adult leader."
+      },
+      {
+        "title": "William D. Boyce New Unit Organizer Award",
+        "description": "Organized a new Scouting unit."
+      },
+      {
+        "title": "Whitney M. Young Jr. Service Award",
+        "description": "Service that brings Scouting to youth in underserved communities."
+      }
+    ]
+  },
+  "healthForms": {
+    "name": "Scouting America health forms",
+    "items": [
+      {
+        "title": "Annual Health and Medical Record (680-001) A/B",
+        "short": "A/B",
+        "url": "https://filestore.scouting.org/filestore/HealthSafety/pdf/680-001_AB.pdf"
+      },
+      {
+        "title": "Annual Health and Medical Record (680-001) A/B/C",
+        "short": "A/B/C",
+        "url": "https://filestore.scouting.org/filestore/HealthSafety/pdf/680-001_AB.pdf"
+      }
+    ]
+  },
+  "emailFooter": "troop",
+  "sample": {
+    "groups": [
+      "Eagle Patrol",
+      "Hawk Patrol",
+      "Fox Patrol"
+    ],
+    "youthAgeFrom": 11,
+    "youthAgeTo": 17,
+    "youthAwards": [
+      "Arrow of Light (Youth)",
+      "Order of the Arrow"
+    ]
+  }
+}

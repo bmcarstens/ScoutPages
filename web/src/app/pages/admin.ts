@@ -1,4 +1,4 @@
-import { Component, effect, inject, input, signal, untracked } from '@angular/core';
+import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { LowerCasePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Api, errorText } from '../core/api';
@@ -6,13 +6,14 @@ import { Auth } from '../core/auth';
 import { LookupService, Lookups } from '../core/lookups';
 import { IconEdit } from '../shared/icon-edit';
 import { AdminTabs } from '../shared/admin-tabs';
-import { Roles, flip, hasFlag, orgTypeLabels, userTypeLabels, userTypeOptions } from '../core/enums';
+import { Roles, flip, hasFlag, userTypeLabels, userTypeOptions } from '../core/enums';
+import { unitTypeInfo } from '../core/unit-types';
 
 @Component({
   imports: [FormsModule, LowerCasePipe, IconEdit, AdminTabs],
   template: `
   <app-admin-tabs [active]="section()" />
-  <p class="muted small">This is a {{ org[lookups.data().unitType] }} (its type is on the Unit tab), so only {{ org[lookups.data().unitType] | lowercase }} ranks, {{ unitWord() }}s, positions and health forms are shown.</p>
+  <p class="muted small">This is a {{ ut().name }} (its type is on the Unit tab), so only {{ ut().name | lowercase }} ranks, {{ unitWord() }}s, positions and health forms are shown.</p>
   @if (err()) { <div class="error">{{ err() }}</div> }
   @if (msg()) { <div class="ok">{{ msg() }}</div> }
   <div class="stack">
@@ -20,7 +21,7 @@ import { Roles, flip, hasFlag, orgTypeLabels, userTypeLabels, userTypeOptions } 
       @case ('ranks') {
     <div class="card">
       <h2 style="margin-top:0">Ranks <span class="muted small">({{ lookups.data().ranks.length }})</span></h2>
-      <p class="muted small">{{ org[lookups.data().unitType] }} ranks. Add an icon or patch for each; it's shown on youth members' profiles.</p>
+      <p class="muted small">{{ ut().name }} ranks. Add an icon or patch for each; it's shown on youth members' profiles.</p>
       @for (r of lookups.data().ranks; track r.id) {
         <div class="between admin-row"><span>{{ r.title }}</span>
           <span class="actions"><app-icon-edit kind="ranks" [itemId]="r.id" [url]="r.iconUrl" (changed)="lookups.load()" />
@@ -31,15 +32,14 @@ import { Roles, flip, hasFlag, orgTypeLabels, userTypeLabels, userTypeOptions } 
         <button style="flex:0 0 auto" (click)="addRank()" [disabled]="!newRank.trim()">Add</button>
       </div>
       <div class="actions" style="margin-top:.6rem">
-        @if (lookups.data().unitType === 2) { <button class="small secondary" (click)="addRanks('cub')">Add Cub Scout ranks</button> }
-        @else if (lookups.data().unitType === 1) { <button class="small secondary" (click)="addRanks('scouts')">Add Scouts BSA ranks</button> }
+        @if (ut().ranks; as rs) { <button class="small secondary" (click)="addRanks(rs.key)">Add {{ rs.name }} ranks</button> }
         <button class="small danger" (click)="removeAllRanks()" [disabled]="!lookups.data().ranks.length">Remove all ranks</button>
       </div>
-      @if (lookups.data().unitType === 4) {
-        <p class="small muted">A custom unit makes its own ranks, in the order they're added. Removing ranks hides them; members get theirs back if the
+      @if (!ut().ranks) {
+        <p class="small muted">A {{ ut().name | lowercase }} unit makes its own ranks, in the order they're added. Removing ranks hides them; members get theirs back if the
           rank is added again.</p>
       } @else {
-        <p class="small muted">Adds the official ranks for this {{ org[lookups.data().unitType] | lowercase }} with their emblems from scoutshop.org,
+        <p class="small muted">Adds the official ranks for this {{ ut().name | lowercase }} with their emblems,
           keeping any icon you've uploaded. Removing ranks hides them; members get theirs back if the rank is added again.</p>
       }
     </div>
@@ -58,17 +58,16 @@ import { Roles, flip, hasFlag, orgTypeLabels, userTypeLabels, userTypeOptions } 
         <button style="flex:0 0 auto" (click)="addAward()" [disabled]="!award.title">Add</button>
       </div>
       <div class="actions" style="margin-top:.6rem">
-        @if (lookups.data().unitType === 1 || lookups.data().unitType === 2) {
-          <button class="small secondary" (click)="addDefaults('awards')">Add common {{ org[lookups.data().unitType] | lowercase }} awards</button>
+        @if (ut().awards; as aw) {
+          <button class="small secondary" (click)="addDefaults('awards')">Add {{ aw.name | lowercase }}</button>
         }
         <button class="small danger" (click)="removeAll('awards')" [disabled]="!lookups.data().awards.length">Remove all awards</button>
       </div>
-      @if (lookups.data().unitType === 1 || lookups.data().unitType === 2) {
-        <p class="muted small">Give awards to members from their page (Members). "Add common awards" adds this unit type's common awards (Eagle Scout,
-          NYLT, 50-Miler, Mile Swim, Military Service and more) with their emblems from scoutshop.org. Removing awards hides them; members get theirs
-          back if the award is added again.</p>
+      @if (ut().awards; as aw) {
+        <p class="muted small">Give awards to members from their page (Members). "Add {{ aw.name | lowercase }}" adds this unit type's {{ aw.count }} awards
+          with their emblems. Removing awards hides them; members get theirs back if the award is added again.</p>
       } @else {
-        <p class="muted small">Give awards to members from their page (Members). A custom unit has no common awards: add its own above. Removing
+        <p class="muted small">Give awards to members from their page (Members). A {{ ut().name | lowercase }} unit has no common awards: add its own above. Removing
           awards hides them; members get theirs back if the award is added again.</p>
       }
     </div>
@@ -76,7 +75,7 @@ import { Roles, flip, hasFlag, orgTypeLabels, userTypeLabels, userTypeOptions } 
       @case ('health') {
     <div class="card">
       <h2 style="margin-top:0">Health forms <span class="muted small">({{ lookups.data().healthFormTypes.length }})</span></h2>
-      <p class="muted small">The health forms members record on their profile (Health &amp; safety tab), for this {{ org[lookups.data().unitType] | lowercase }}.
+      <p class="muted small">The health forms members record on their profile (Health &amp; safety tab), for this {{ ut().name | lowercase }}.
         A download link lets members get the blank form. Whether members upload the completed file is set on the Unit tab.</p>
       @for (f of lookups.data().healthFormTypes; track f.id) {
         @if (editing?.id === f.id) {
@@ -107,12 +106,12 @@ import { Roles, flip, hasFlag, orgTypeLabels, userTypeLabels, userTypeOptions } 
         <button style="flex:0 0 auto" (click)="addHealthForm()" [disabled]="!newForm.title.trim()">Add</button>
       </div>
       <div class="actions" style="margin-top:.6rem">
-        @if (lookups.data().unitType === 1 || lookups.data().unitType === 2) {
-          <button class="small secondary" (click)="addHealthForms()">Add Scouting America forms</button> }
+        @if (ut().healthForms; as hf) {
+          <button class="small secondary" (click)="addHealthForms()">Add {{ hf.name }}</button> }
         <button class="small danger" (click)="removeAllHealthForms()" [disabled]="!lookups.data().healthFormTypes.length">Remove all health forms</button>
       </div>
-      @if (lookups.data().unitType === 1 || lookups.data().unitType === 2) {
-        <p class="small muted">Scouting America forms: the Annual Health and Medical Record (680-001), parts A/B and A/B/C, with a link to download it.
+      @if (ut().healthForms; as hf) {
+        <p class="small muted">{{ hf.name }}: this unit type's {{ hf.count }} standard form{{ hf.count === 1 ? '' : 's' }}, with a link to download each.
           Removing a form hides it; members who recorded it get it back if it's added again.</p>
       }
     </div>
@@ -125,7 +124,7 @@ import { Roles, flip, hasFlag, orgTypeLabels, userTypeLabels, userTypeOptions } 
           <app-icon-edit kind="units" [itemId]="u.id" [url]="u.iconUrl" (changed)="lookups.load()" /></div>
       }
       <div class="row" style="margin-top:.6rem">
-        <label>Name <input [(ngModel)]="unit.name" [placeholder]="lookups.data().unitType === 2 ? 'Den 3' : lookups.data().unitType === 4 ? 'Red Group' : 'Eagle Patrol'"></label>
+        <label>Name <input [(ngModel)]="unit.name" [placeholder]="ut().words.groupExample ?? ''"></label>
         <button style="flex:0 0 auto" (click)="addUnit()" [disabled]="!unit.name">Add</button>
       </div>
     </div>
@@ -152,16 +151,15 @@ import { Roles, flip, hasFlag, orgTypeLabels, userTypeLabels, userTypeOptions } 
         <button style="flex:0 0 auto" (click)="addPos()" [disabled]="!pos.title">Add</button>
       </div>
       <div class="actions" style="margin-top:.6rem">
-        @if (lookups.data().unitType === 2) { <button class="small secondary" (click)="addDefaults('positions', 'cub')">Add Cub Scout positions</button> }
-        @else if (lookups.data().unitType === 1) { <button class="small secondary" (click)="addDefaults('positions', 'scouts')">Add Scouts BSA positions</button> }
+        @if (ut().positions; as ps) { <button class="small secondary" (click)="addDefaults('positions', ps.key)">Add {{ ps.name }} positions</button> }
         <button class="small danger" (click)="removeAll('positions')" [disabled]="!lookups.data().positions.length">Remove all positions</button>
       </div>
-      @if (lookups.data().unitType === 4) {
-        <p class="small muted">A custom unit makes its own positions: add them above. Removing positions hides them; members get theirs back if the
+      @if (!ut().positions) {
+        <p class="small muted">A {{ ut().name | lowercase }} unit makes its own positions: add them above. Removing positions hides them; members get theirs back if the
           position is added again.</p>
       } @else {
-        <p class="small muted">Adds the official youth and adult positions for this {{ org[lookups.data().unitType] | lowercase }} with their emblems from
-          scoutshop.org, keeping any icon you've uploaded. Removing positions hides them; members get theirs back if the position is added again.</p>
+        <p class="small muted">Adds the official youth and adult positions for this {{ ut().name | lowercase }} with their emblems from
+          the unit type, keeping any icon you've uploaded. Removing positions hides them; members get theirs back if the position is added again.</p>
       }
     </div>
     <div class="card">
@@ -212,7 +210,9 @@ export class AdminPage {
   lookups = inject(LookupService);
   err = signal(''); msg = signal('');
   unit = { name: '' }; pos = { title: '', userType: 1 }; award = { title: '', description: '' };
-  org = orgTypeLabels; types = userTypeLabels; typeOpts = userTypeOptions; hasFlag = hasFlag; flip = flip;
+  /** The unit's type (its words and the official sets it has). */
+  ut = computed(() => this.lookups.data().unitTypeInfo ?? unitTypeInfo(this.lookups.data().unitType));
+  types = userTypeLabels; typeOpts = userTypeOptions; hasFlag = hasFlag; flip = flip;
   unitWord = () => this.lookups.groupWord();
   newRank = '';
   canEditRole = (r: { title: string }) => r.title !== Roles.SystemManager || this.auth.has(Roles.SystemManager);
@@ -270,7 +270,7 @@ export class AdminPage {
       this.run(() => this.api.delete(`/api/lookups/event-positions/${p.id}`));
   }
   /** Adds the official positions (set cub or scouts) or the common awards, with emblems. */
-  addDefaults(kind: 'positions' | 'awards', set?: 'cub' | 'scouts') {
+  addDefaults(kind: 'positions' | 'awards', set?: string) {
     this.run(async () => {
       const r = await this.api.post(`/api/lookups/${kind}/defaults${set ? '?set=' + set : ''}`);
       this.msg.set(`${r.set ? r.set + ' ' + kind : 'Awards'}: ${r.added} added, ${r.restored} restored, ${r.icons} emblem${r.icons === 1 ? '' : 's'} set.`
@@ -304,7 +304,7 @@ export class AdminPage {
   addHealthForms() {
     this.run(async () => { const r = await this.api.post('/api/lookups/health-forms/defaults'); this.msg.set(`Health forms: ${r.added} added, ${r.restored} restored.`); });
   }
-  addRanks(set: 'cub' | 'scouts') {
+  addRanks(set: string) {
     this.run(async () => {
       const r = await this.api.post(`/api/lookups/ranks/defaults?set=${set}`);
       this.msg.set(`${r.set}: ${r.added} added, ${r.restored} restored, ${r.icons} emblem${r.icons === 1 ? '' : 's'} set.`);

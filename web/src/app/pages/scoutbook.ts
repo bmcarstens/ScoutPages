@@ -11,18 +11,21 @@ interface Unit { guid: string; name?: string | null; positions?: string[] }
 interface Sets { both: string[]; onlyScoutbook: string[]; onlyScoutPages: string[] }
 
 /**
- * Admin > Scoutbook test (System Managers): an experiment in reading a member from Scoutbook by BSA member ID and
- * seeing how they'd line up with the ScoutPages member who has the same member ID. Read only on both sides.
+ * Admin > Scoutbook (User Managers and System Managers of packs, troops and other unit types with Scoutbook sync): reads
+ * a member from Scoutbook by BSA member ID and shows how they line up with the ScoutPages member who has the same member
+ * ID. Sync saves their Member Record and a youth member's rank, and shows how each record was matched. Nothing changes
+ * in Scoutbook.
  */
 @Component({
   imports: [FormsModule, DatePipe, JsonPipe, RouterLink, AdminTabs, MemberRecordView],
   template: `
   <app-admin-tabs active="scoutbook" />
   <div class="card" style="border-color:var(--amber)">
-    <h2 style="margin-top:0">Scoutbook connection test</h2>
-    <p class="small">An experiment that only <strong>reads</strong> Scoutbook: it never changes anything there. Looking a member up changes nothing in
+    <h2 style="margin-top:0">Scoutbook sync</h2>
+    <p class="small">This only <strong>reads</strong> Scoutbook: it never changes anything there. Looking a member up changes nothing in
       ScoutPages either; <strong>Sync</strong> saves what was found as the ScoutPages member's <em>Member Record</em> (shown on their profile card,
-      replacing any earlier one, and recorded in the audit log). Scouting America publishes no
+      replacing any earlier one), updates a youth member's <strong>rank</strong> to their latest Scoutbook rank (when this unit has a rank with
+      that name), and records it all in the audit log, with how the records were matched. Scouting America publishes no
       Scoutbook API, so this uses the unofficial one behind Scoutbook Plus. It can change or stop working at any time, and using it may not be
       allowed by Scouting America's terms. You sign in with your own Scoutbook account and see only what that account can see.</p>
     <p class="small muted">Your password goes to Scoutbook once to sign in and is never saved. The sign-in is kept in the server's memory for at most
@@ -67,23 +70,46 @@ interface Sets { both: string[]; onlyScoutbook: string[]; onlyScoutPages: string
           <button class="secondary" (click)="sync()" [disabled]="busy()" [title]="'Save this as the Member Record of ' + result()!.local.displayName + ' in ScoutPages'">Sync to {{ result()!.local.displayName }}</button>
         }
       </div>
-      @if (synced(); as sy) { <div class="ok small" style="margin-top:.4rem">Saved {{ sy.displayName }}'s Member Record. <a [routerLink]="['/people', sy.userId]">See their profile</a></div> }
+      @if (synced(); as sy) {
+        <div class="ok small" style="margin-top:.4rem">Saved {{ sy.displayName }}'s Member Record{{ sy.rank?.status === 'updated' ? ' and rank' : '' }}.
+          <a [routerLink]="['/people', sy.userId]">See their profile</a></div>
+        <div class="table-wrap small" style="margin-top:.4rem"><table>
+          <tr><th>Matched on</th><th>Scoutbook</th><th>ScoutPages</th><th></th></tr>
+          <tr><td>Member ID</td><td>{{ sy.match.memberId.scoutbook }}</td><td>{{ sy.match.memberId.scoutPages }}</td><td>{{ sy.match.memberId.matches ? '✓ same' : '≠ differs' }}</td></tr>
+          <tr><td>Name</td><td>{{ sy.match.name.scoutbook }}</td><td>{{ sy.match.name.scoutPages }}</td><td>{{ nameMatch(sy.match) }}</td></tr>
+          <tr><td>Member type</td><td>{{ sy.match.memberType.scoutbook }} ({{ sy.match.roster }} roster)</td><td>{{ sy.match.memberType.scoutPages }}</td><td>{{ sy.match.memberType.matches ? '✓ same' : '≠ differs' }}</td></tr>
+          @if (sy.rank && sy.rank.status !== 'notYouth') {
+            <tr><td>Rank</td><td>{{ sy.rank.scoutbook || '—' }}</td><td>{{ sy.rank.before || '—' }}@if (sy.rank.status === 'updated') { → <strong>{{ sy.rank.after }}</strong> }</td><td>{{ rankText(sy.rank) }}</td></tr>
+          }
+        </table></div>
+      }
       <div style="border-top:1px solid var(--line);margin-top:.8rem;padding-top:.6rem">
         <button class="secondary" (click)="syncAll()" [disabled]="busy() || !org.trim()">{{ syncingAll() ? 'Syncing everyone… (this can take a few minutes)' : 'Sync all members' }}</button>
-        <span class="small muted"> Every ScoutPages member with a member ID who's on this unit's Scoutbook rosters gets their Member Record saved.</span>
+        <span class="small muted"> Every ScoutPages member with a member ID who's on this unit's Scoutbook rosters gets their Member Record saved,
+          and youth members their rank.</span>
       </div>
       @if (allResult(); as a) {
         <div style="margin-top:.6rem">
           <div [class.ok]="!a.stopped && !a.failed" [class.warn]="a.stopped || a.failed" class="small">
-            Synced {{ a.synced }} · not in Scoutbook {{ a.notFound }} · failed {{ a.failed }}@if (a.stopped) { · {{ a.stopped }} }</div>
+            Synced {{ a.synced }} · ranks updated {{ a.ranksUpdated ?? 0 }} · not in Scoutbook {{ a.notFound }} · failed {{ a.failed }}@if (a.stopped) { · {{ a.stopped }} }</div>
           @for (e of a.rosterErrors; track $index) { <div class="warn small">{{ e }}</div> }
           <details style="margin-top:.4rem"><summary class="small">Each member ({{ a.results.length }})</summary>
             <div class="table-wrap"><table>
-              <tr><th>Member</th><th>Member ID</th><th>Result</th><th>Saved</th></tr>
+              <tr><th>Member</th><th>Member ID</th><th>Result</th><th>How matched</th><th>Rank</th><th>Saved</th></tr>
               @for (x of a.results; track x.userId) {
                 <tr><td><a [routerLink]="['/people', x.userId]">{{ x.displayName }}</a></td><td>{{ x.memberId }}</td>
                   <td>{{ x.status === 'synced' ? 'Synced' : x.status === 'notFound' ? 'Not on the Scoutbook rosters' : 'Failed' }}
                     @for (e of x.errors ?? []; track $index) { <div class="muted small">{{ e }}</div> }</td>
+                  <td class="small">
+                    @if (x.match?.name) {
+                      <div>Member ID {{ x.match.memberId.matches ? '✓' : '≠' }} · {{ x.match.roster }} roster</div>
+                      <div>Name: {{ x.match.name.scoutbook || '—' }} <span class="muted">({{ nameMatch(x.match) }})</span></div>
+                      <div>Type: {{ x.match.memberType.scoutbook }} / {{ x.match.memberType.scoutPages }} {{ x.match.memberType.matches ? '✓' : '≠' }}</div>
+                    } @else if (x.match?.memberId?.note) { <span class="muted">{{ x.match.memberId.note }}</span> }
+                  </td>
+                  <td class="small">@if (x.rank && x.rank.status !== 'notYouth') {
+                    @if (x.rank.status === 'updated') { {{ x.rank.before || '—' }} → <strong>{{ x.rank.after }}</strong> }
+                    @else { {{ rankText(x.rank) }} } }</td>
                   <td class="small">@if (x.counts) { {{ x.counts.ranks }} ranks · {{ x.counts.meritBadges }} badges · {{ x.counts.awards }} awards · {{ x.counts.positions }} positions }</td></tr>
               }
             </table></div>
@@ -179,7 +205,7 @@ interface Sets { both: string[]; onlyScoutbook: string[]; onlyScoutPages: string
     }
   }`,
 })
-export class ScoutbookTestPage {
+export class ScoutbookPage {
   private api = inject(Api);
   session = signal<{ signedIn: boolean; userId?: string; expiresAt?: string } | null>(null);
   units = signal<Unit[]>([]);
@@ -202,15 +228,22 @@ export class ScoutbookTestPage {
     const d = v ? new Date(v) : null;
     return d && !isNaN(d.getTime()) ? d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '';
   }
-  synced = signal<{ userId: number; displayName: string } | null>(null);
+  synced = signal<any>(null);
+  /** How the names compared in a sync's match details. */
+  nameMatch(m: any) { return m.name.fullNameMatches ? '✓ same' : m.name.surnameMatches ? '✓ same last name' : '≠ differs'; }
+  /** What happened to a youth member's rank in a sync. */
+  rankText(r: { status: string; scoutbook?: string | null; note?: string | null }) {
+    return r.status === 'updated' ? '✓ updated' : r.status === 'unchanged' ? '✓ already the same'
+      : r.status === 'none' ? 'No rank in Scoutbook yet' : r.status === 'noMatch' ? (r.note ?? `No ${r.scoutbook} rank here`) : '';
+  }
   syncingAll = signal(false);
   allResult = signal<any>(null);
 
   async syncAll() {
     if (!this.org.trim()) return;
-    if (!confirm('Sync every ScoutPages member with a member ID from Scoutbook? Each one found gets their Member Record replaced. Nothing changes in Scoutbook.')) return;
+    if (!confirm('Sync every ScoutPages member with a member ID from Scoutbook? Each one found gets their Member Record replaced, and youth members their rank. Nothing changes in Scoutbook.')) return;
     this.busy.set(true); this.syncingAll.set(true); this.err.set(''); this.allResult.set(null);
-    try { this.allResult.set(await this.api.post('/api/scoutbook-test/sync-all', { organizationGuid: this.org })); }
+    try { this.allResult.set(await this.api.post('/api/scoutbook/sync-all', { organizationGuid: this.org })); }
     catch (e) {
       this.err.set(errorText(e));
       if (/expired/i.test(errorText(e))) this.session.set({ signedIn: false });
@@ -221,9 +254,9 @@ export class ScoutbookTestPage {
   async sync() {
     const r = this.result();
     if (!r?.canSync) return;
-    if (!confirm(`Save this Scoutbook record as ${r.local.displayName}'s Member Record in ScoutPages? It replaces any earlier one and shows on their profile card.`)) return;
+    if (!confirm(`Save this Scoutbook record as ${r.local.displayName}'s Member Record in ScoutPages? It replaces any earlier one and shows on their profile card. A youth member's rank is updated to their latest Scoutbook rank.`)) return;
     this.busy.set(true); this.err.set('');
-    try { this.synced.set(await this.api.post('/api/scoutbook-test/sync', { memberId: r.memberId, organizationGuid: this.org })); }
+    try { this.synced.set(await this.api.post('/api/scoutbook/sync', { memberId: r.memberId, organizationGuid: this.org })); }
     catch (e) {
       this.err.set(errorText(e));
       if (/expired/i.test(errorText(e))) this.session.set({ signedIn: false });
@@ -233,8 +266,8 @@ export class ScoutbookTestPage {
 
   async ngOnInit() {
     try {
-      this.session.set(await this.api.get('/api/scoutbook-test/session'));
-      if (this.session()?.signedIn) this.showUnits(await this.api.get('/api/scoutbook-test/units'));
+      this.session.set(await this.api.get('/api/scoutbook/session'));
+      if (this.session()?.signedIn) this.showUnits(await this.api.get('/api/scoutbook/units'));
     } catch (e) { this.err.set(errorText(e)); }
   }
 
@@ -246,21 +279,21 @@ export class ScoutbookTestPage {
   async signIn() {
     this.busy.set(true); this.err.set('');
     try {
-      const r = await this.api.post<any>('/api/scoutbook-test/sign-in', { username: this.username, password: this.password });
+      const r = await this.api.post<any>('/api/scoutbook/sign-in', { username: this.username, password: this.password });
       this.session.set(r); this.showUnits(r.units);
     } catch (e) { this.err.set(errorText(e)); }
     finally { this.password = ''; this.busy.set(false); }
   }
 
   async signOut() {
-    try { await this.api.post('/api/scoutbook-test/sign-out'); } catch {}
+    try { await this.api.post('/api/scoutbook/sign-out'); } catch {}
     this.session.set({ signedIn: false }); this.units.set([]); this.result.set(null);
   }
 
   async lookup() {
     if (!this.memberId.trim() || !this.org.trim()) return;
     this.busy.set(true); this.err.set(''); this.result.set(null); this.synced.set(null);
-    try { this.result.set(await this.api.post('/api/scoutbook-test/lookup', { memberId: this.memberId, organizationGuid: this.org })); }
+    try { this.result.set(await this.api.post('/api/scoutbook/lookup', { memberId: this.memberId, organizationGuid: this.org })); }
     catch (e) {
       this.err.set(errorText(e));
       if (/expired/i.test(errorText(e))) this.session.set({ signedIn: false });

@@ -228,6 +228,25 @@ check("one rank can be removed", req("DELETE", f"/api/lookups/ranks/{appr['id']}
       and [r["title"] for r in req("GET", "/api/lookups", token=C)[1]["ranks"]] == ["No Rank", "Journeyman"])
 check("...and comes back when added again", req("POST", "/api/lookups/ranks", {"title": "Apprentice"}, C)[1]["id"] == appr["id"])
 check("saving a custom unit's settings keeps it custom", req("PUT", "/api/units/current", {"name": "Crew 9", "slug": "crew-9", "unitType": 4}, C)[1]["unitType"] == 4)
+check("Scoutbook sync isn't offered to a custom unit", req("GET", "/api/scoutbook/session", token=C)[0] == 403)
+
+# A district: committee positions with emblems, district recognitions, its own logo and colors, no ranks or Scoutbook sync
+s, b = req("POST", "/api/units", {"name": "Lakeside District", "slug": "lakeside", "unitType": 5})
+check("a district", s == 200 and b["unit"]["unitType"] == 5, b)
+dl = req("GET", "/api/lookups", org="lakeside")[1]
+dpos = {p["title"]: p for p in dl["positions"]}
+check("...has the district committee positions, with emblems", all(t in dpos for t in ("District Chair", "District Commissioner", "Unit Commissioner",
+      "Roundtable Commissioner", "District Executive", "District Membership Chair")) and all(p["iconUrl"] for p in dl["positions"]), list(dpos))
+check("...district recognitions, and just No Rank", "District Award of Merit" in [a["title"] for a in dl["awards"]]
+      and "Arrow of Light" not in [a["title"] for a in dl["awards"]] and [r["title"] for r in dl["ranks"]] == ["No Rank"], dl["awards"][:3])
+check("...its type's words", dl["unitTypeInfo"]["key"] == "district" and dl["unitTypeInfo"]["words"]["group"] == "committee", dl["unitTypeInfo"])
+dbr = req("GET", "/api/branding", org="lakeside")[1]
+check("...its own logo and colors", dbr.get("logoUrl") and dbr["colors"].get("headerBackground") == "#1f3b5c", dbr)
+DI = register("lakeside", "chair@x.org", "District Chair")
+check("...no Scoutbook sync", req("GET", "/api/scoutbook/session", token=DI)[0] == 403)
+check("...official ranks for a district: none", req("POST", "/api/lookups/ranks/defaults", token=DI)[0] == 400)
+check("...adding the official positions again adds nothing", req("POST", "/api/lookups/positions/defaults", token=DI)[1]["added"] == 0)
+check("an unknown unit type is refused", req("POST", "/api/units", {"name": "Odd", "slug": "odd-unit", "unitType": 77})[0] == 400)
 
 # Unlisted units, and the front page's title
 c = req("GET", "/api/units/context")[1]

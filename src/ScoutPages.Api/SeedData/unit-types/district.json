@@ -1,0 +1,250 @@
+{
+  "_about": "A unit type. Copy a file from templates/ to active/ (or edit one in active/) and restart the site. id: a number used for no other type (100 and up for your own); key: lower-case letters, digits and dashes. Set enabled to false to stop offering a type for new units (units already of that type keep working).",
+  "id": 5,
+  "key": "district",
+  "name": "District",
+  "plural": "districts",
+  "order": 30,
+  "enabled": true,
+  "description": "A district committee and commissioner staff",
+  "words": {
+    "youth": "youth member",
+    "youths": "youth members",
+    "group": "committee",
+    "groups": "committees",
+    "program": "the district",
+    "topLeader": "District Chair",
+    "unit": "district",
+    "groupExample": "Membership Committee"
+  },
+  "memberIdLabel": "BSA Member ID",
+  "externalLink": {
+    "label": "my.scouting",
+    "url": "https://my.scouting.org/"
+  },
+  "colors": {
+    "headerBackground": "#1f3b5c",
+    "headerText": "#ffffff",
+    "button": "#1f3b5c",
+    "background": "#f3f5f8",
+    "text": "#1b2430",
+    "mutedText": "#5a6575",
+    "link": "#2457a5",
+    "border": "#d5dbe3"
+  },
+  "youthEmail": true,
+  "youthMessaging": true,
+  "features": {
+    "scoutbookSync": false
+  },
+  "iconPrefix": "district",
+  "logo": "district",
+  "positions": {
+    "key": "district",
+    "name": "District committee",
+    "items": [
+      {
+        "title": "District Chair",
+        "for": "adult"
+      },
+      {
+        "title": "District Vice Chair",
+        "for": "adult"
+      },
+      {
+        "title": "District Commissioner",
+        "for": "adult"
+      },
+      {
+        "title": "Assistant District Commissioner",
+        "for": "adult"
+      },
+      {
+        "title": "Roundtable Commissioner",
+        "for": "adult"
+      },
+      {
+        "title": "Assistant Roundtable Commissioner",
+        "for": "adult"
+      },
+      {
+        "title": "Unit Commissioner",
+        "for": "adult"
+      },
+      {
+        "title": "District Executive",
+        "for": "adult"
+      },
+      {
+        "title": "District Director",
+        "for": "adult"
+      },
+      {
+        "title": "District Membership Chair",
+        "for": "adult"
+      },
+      {
+        "title": "District Finance Chair",
+        "for": "adult"
+      },
+      {
+        "title": "District Program Chair",
+        "for": "adult"
+      },
+      {
+        "title": "District Advancement Chair",
+        "for": "adult"
+      },
+      {
+        "title": "District Camping Chair",
+        "for": "adult"
+      },
+      {
+        "title": "District Activities Chair",
+        "for": "adult"
+      },
+      {
+        "title": "District Training Chair",
+        "for": "adult"
+      },
+      {
+        "title": "District Nominating Chair",
+        "for": "adult"
+      },
+      {
+        "title": "District Training Committee Member",
+        "for": "adult"
+      },
+      {
+        "title": "District Committee Member",
+        "for": "adult"
+      },
+      {
+        "title": "District Member-at-Large",
+        "for": "adult"
+      },
+      {
+        "title": "Order of the Arrow Chapter Adviser",
+        "for": "adult"
+      },
+      {
+        "title": "Order of the Arrow Chapter Chief",
+        "for": "youth"
+      },
+      {
+        "title": "District Youth Representative",
+        "for": "youth"
+      }
+    ]
+  },
+  "awards": {
+    "name": "District recognitions",
+    "items": [
+      {
+        "title": "District Award of Merit",
+        "description": "Noteworthy service at the district level."
+      },
+      {
+        "title": "Silver Beaver",
+        "description": "Distinguished service to youth within a council."
+      },
+      {
+        "title": "Silver Antelope",
+        "description": "Distinguished service to youth within a region."
+      },
+      {
+        "title": "Silver Buffalo",
+        "description": "Scouting America's highest national recognition for distinguished service to youth."
+      },
+      {
+        "title": "Scouter's Key",
+        "description": "Training, tenure and performance as a unit leader or commissioner."
+      },
+      {
+        "title": "Scouter Training Award",
+        "description": "Training, tenure and performance as an adult leader."
+      },
+      {
+        "title": "Distinguished Commissioner Award",
+        "description": "Quality commissioner service over several years."
+      },
+      {
+        "title": "Commissioner Award of Excellence",
+        "description": "Excellence in unit service as a commissioner."
+      },
+      {
+        "title": "Doctorate of Commissioner Science",
+        "description": "Completed the Doctorate of Commissioner Science program."
+      },
+      {
+        "title": "William D. Boyce New Unit Organizer Award",
+        "description": "Organized a new Scouting unit."
+      },
+      {
+        "title": "James E. West Fellowship Award",
+        "description": "Recognized with a gift to the Scouting endowment."
+      },
+      {
+        "title": "Scouting Service Award",
+        "description": "Outstanding service to Scouting."
+      },
+      {
+        "title": "Community Organization Award",
+        "description": "Service to Scouting through a community or chartered organization."
+      },
+      {
+        "title": "Alumni Award",
+        "description": "Service to Scouting by a former Scout or Scouter."
+      },
+      {
+        "title": "International Scouter Award",
+        "description": "Service to international Scouting."
+      },
+      {
+        "title": "Order of the Arrow Distinguished Service Award",
+        "description": "Outstanding service to the Order of the Arrow at the regional or national level."
+      },
+      {
+        "title": "Military Service Award",
+        "description": "For Scouters who served in the U.S. armed forces (the military veteran knot)."
+      },
+      {
+        "title": "Eagle Scout",
+        "description": "Highest rank in Scouts BSA."
+      },
+      {
+        "title": "Order of the Arrow",
+        "description": "Scouting's national honor society."
+      },
+      {
+        "title": "NYLT",
+        "description": "National Youth Leadership Training."
+      }
+    ]
+  },
+  "healthForms": {
+    "name": "Scouting America health forms",
+    "items": [
+      {
+        "title": "Annual Health and Medical Record (680-001) A/B",
+        "short": "A/B",
+        "url": "https://filestore.scouting.org/filestore/HealthSafety/pdf/680-001_AB.pdf"
+      },
+      {
+        "title": "Annual Health and Medical Record (680-001) A/B/C",
+        "short": "A/B/C",
+        "url": "https://filestore.scouting.org/filestore/HealthSafety/pdf/680-001_AB.pdf"
+      }
+    ]
+  },
+  "sample": {
+    "groups": [
+      "Membership Committee",
+      "Program Committee",
+      "Commissioner Staff"
+    ],
+    "youthAgeFrom": 14,
+    "youthAgeTo": 20,
+    "youthAwards": []
+  }
+}

@@ -53,7 +53,7 @@ export const routes: Routes = [
       { path: 'admin/unit', loadComponent: () => import('./pages/system').then(m => m.SystemPage), data: { section: 'unit' } },
       { path: 'admin/email', loadComponent: () => import('./pages/system').then(m => m.SystemPage), data: { section: 'email' } },
       { path: 'admin/tools', loadComponent: () => import('./pages/system').then(m => m.SystemPage), data: { section: 'tools' } },
-      { path: 'admin/scoutbook', loadComponent: () => import('./pages/scoutbook-test').then(m => m.ScoutbookTestPage) },
+      { path: 'admin/scoutbook', loadComponent: () => import('./pages/scoutbook').then(m => m.ScoutbookPage) },
       { path: 'admin/appearance', loadComponent: () => import('./pages/appearance').then(m => m.AppearancePage) },
       { path: 'admin/logs', loadComponent: () => import('./pages/audit-log').then(m => m.AuditLogPage) },
       { path: 'admin/environment', loadComponent: () => import('./pages/environment').then(m => m.EnvironmentPage) },

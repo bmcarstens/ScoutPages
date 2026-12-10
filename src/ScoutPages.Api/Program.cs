@@ -293,6 +293,8 @@ using (var scope = app.Services.CreateScope())
         await Task.Delay(3000);
     }
     await db.Database.MigrateAsync();
+    // The unit types (config/unit-types in storage; written from the templates on a new install).
+    await UnitTypes.LoadAsync(scope.ServiceProvider.GetRequiredService<IBlobStore>(), log);
     // Every unit's lookup data, images, default lists and branding (and the unit itself on a new single-unit site).
     await scope.ServiceProvider.GetRequiredService<UnitSetup>().EnsureAsync();
     // Email + password sign-in is per unit now (off for new units): units whose members already use passwords keep it.
@@ -319,7 +321,7 @@ app.UseExceptionHandler(errors => errors.Run(async ctx =>
     });
 }));
 app.UseForwardedHeaders();
-app.UseMiddleware<SecurityHeaders>();
+app.UseMiddleware<SecurityHeaders>(apiDocsEnabled);
 if (!app.Environment.IsDevelopment()) app.UseHsts();
 if (apiDocsEnabled)
 {

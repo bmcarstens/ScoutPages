@@ -10,8 +10,11 @@ namespace ScoutPages.Api.Services;
 public record Branding(string SiteName, string? CustomSiteName, IReadOnlyDictionary<string, string> Colors, string? LogoVersion, string? LogoContentType,
     bool MessagingEnabled = true, bool EquipmentEnabled = true, UserType MessagingUserTypes = BrandingStore.AllMemberTypes,
     bool HealthUploadsEnabled = true, string MemberIdLabel = BrandingStore.DefaultMemberIdLabelText, string? CustomMemberIdLabel = null,
-    ExternalLink? ExternalLink = null, string ExternalLinkSetting = "default")
+    ExternalLink? ExternalLink = null, string ExternalLinkSetting = "default", IReadOnlyList<ExternalLink>? MenuLinks = null)
 {
+    /// <summary>The user menu's Links section: the link to another site (see ExternalLink), then the unit's other links.</summary>
+    public IReadOnlyList<ExternalLink> AllLinks => (ExternalLink == null ? [] : new[] { ExternalLink }).Concat(MenuLinks ?? []).ToList();
+
     /// <summary>Whether a member of this type can use Messaging (members without a type always can).</summary>
     public bool MessagingFor(UserType type) => MessagingEnabled && (type == UserType.None || (MessagingUserTypes & type) != 0);
 }
@@ -38,7 +41,7 @@ public class BrandingStore(IServiceScopeFactory scopes, IHttpContextAccessor htt
 
     /// <summary>The ID label a unit starts with: Scoutbook ID for packs and troops, Member ID otherwise.</summary>
     public static string DefaultMemberIdLabel(OrgType unitType) =>
-        unitType is OrgType.Pack or OrgType.Troop ? "Scoutbook ID" : DefaultMemberIdLabelText;
+        UnitTypes.Get(unitType).MemberIdLabel is { Length: > 0 } label ? label : DefaultMemberIdLabelText;
 
     /// <summary>
     /// The user menu's link to another site: missing = the default for the unit's type, "none" = no link, otherwise
@@ -46,9 +49,23 @@ public class BrandingStore(IServiceScopeFactory scopes, IHttpContextAccessor htt
     /// </summary>
     public const string ExternalLinkKey = "Links.External";
     public const string NoExternalLink = "none";
+    /// <summary>The unit's other links in the user menu's Links section (System Manager): JSON [{ label, url }].</summary>
+    public const string MenuLinksKey = "Links.Menu";
+    public const int MaxMenuLinks = 20;
+
+    public static List<ExternalLink> ReadMenuLinks(string? stored)
+    {
+        if (string.IsNullOrWhiteSpace(stored)) return [];
+        try
+        {
+            return (JsonSerializer.Deserialize<List<ExternalLink>>(stored, new JsonSerializerOptions(JsonSerializerDefaults.Web)) ?? [])
+                .Where(l => l is { Label.Length: > 0, Url.Length: > 0 }).Take(MaxMenuLinks).ToList();
+        }
+        catch (JsonException) { return []; }
+    }
     /// <summary>Packs and troops start with a link to Scoutbook (Scoutbook Plus); other units with none.</summary>
     public static ExternalLink? DefaultExternalLink(OrgType unitType) =>
-        unitType is OrgType.Pack or OrgType.Troop ? new ExternalLink("Scoutbook", "https://advancements.scouting.org/") : null;
+        UnitTypes.Get(unitType).ExternalLink is { Label.Length: > 0, Url.Length: > 0 } l ? new ExternalLink(l.Label, l.Url) : null;
 
     /// <summary>The link a stored setting means (see ExternalLinkKey), and whether it's "default", "none" or "custom".</summary>
     public static (ExternalLink? Link, string Setting) ReadExternalLink(string? stored, OrgType unitType)
@@ -69,14 +86,8 @@ public class BrandingStore(IServiceScopeFactory scopes, IHttpContextAccessor htt
     public const string MessagingTypesKey = "Features.MessagingUserTypes";
     public const UserType AllMemberTypes = UserType.Scout | UserType.UnitAdult | UserType.RegisteredLeader
                                            | UserType.ExternalRegisteredLeader | UserType.ExternalAdult;
-    public static UserType DefaultMessagingTypes(OrgType unitType) => unitType == OrgType.Pack ? AllMemberTypes & ~UserType.Scout : AllMemberTypes;
-
-    /// <summary>A new pack's colors: Cub Scout blue and gold (only colors that differ from the site defaults).</summary>
-    public static readonly IReadOnlyDictionary<string, string> PackColors = new Dictionary<string, string>
-    {
-        ["headerBackground"] = "#003f87", ["headerText"] = "#fcc419", ["button"] = "#003f87", ["background"] = "#fdf7e3",
-        ["text"] = "#1c2633", ["mutedText"] = "#5b6577", ["link"] = "#0b5cad", ["border"] = "#e6d9a8",
-    };
+    public static UserType DefaultMessagingTypes(OrgType unitType) =>
+        UnitTypes.Get(unitType).YouthMessaging ? AllMemberTypes : AllMemberTypes & ~UserType.Scout;
 
     /** The System Admin unit's colors: burgundy. */
     public static readonly IReadOnlyDictionary<string, string> AdminColors = new Dictionary<string, string>
@@ -90,7 +101,7 @@ public class BrandingStore(IServiceScopeFactory scopes, IHttpContextAccessor htt
     /// for a pack; null keeps the site's green.
     /// </summary>
     public static IReadOnlyDictionary<string, string>? DefaultColors(OrgType unitType, bool systemAdmin = false) =>
-        systemAdmin || unitType == OrgType.Admin ? AdminColors : unitType == OrgType.Pack ? PackColors : null;
+        systemAdmin || unitType == OrgType.Admin ? AdminColors : UnitTypes.Get(unitType).Colors is { Count: > 0 } c ? c : null;
     /// <summary>Path of the logo in the storage location (see SiteAssets).</summary>
     public const string LogoPathKey = "Branding.LogoPath";
     /// <summary>Earlier versions kept the logo itself here (base64); moved to storage at startup.</summary>
@@ -123,7 +134,7 @@ public class BrandingStore(IServiceScopeFactory scopes, IHttpContextAccessor htt
         using var scope = scopes.CreateScope();
         scope.ServiceProvider.GetRequiredService<TenantContext>().Set(org);
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var keys = new[] { SiteNameKey, ColorsKey, LogoTypeKey, LogoVersionKey, MessagingKey, EquipmentKey, MessagingTypesKey, HealthUploadsKey, MemberIdLabelKey, ExternalLinkKey };
+        var keys = new[] { SiteNameKey, ColorsKey, LogoTypeKey, LogoVersionKey, MessagingKey, EquipmentKey, MessagingTypesKey, HealthUploadsKey, MemberIdLabelKey, ExternalLinkKey, MenuLinksKey };
         var rows = await db.SiteSettings.AsNoTracking().Where(s => keys.Contains(s.Key)).ToDictionaryAsync(s => s.Key, s => s.Value, ct);
         var custom = rows.GetValueOrDefault(SiteNameKey);
         Dictionary<string, string> colors;
@@ -139,7 +150,7 @@ public class BrandingStore(IServiceScopeFactory scopes, IHttpContextAccessor htt
             MemberIdLabel: string.IsNullOrWhiteSpace(rows.GetValueOrDefault(MemberIdLabelKey)) ? DefaultMemberIdLabel(org.UnitType) : rows[MemberIdLabelKey],
             CustomMemberIdLabel: string.IsNullOrWhiteSpace(rows.GetValueOrDefault(MemberIdLabelKey)) ? null : rows[MemberIdLabelKey]);
         var (link, linkSetting) = ReadExternalLink(rows.GetValueOrDefault(ExternalLinkKey), org.UnitType);
-        branding = branding with { ExternalLink = link, ExternalLinkSetting = linkSetting };
+        branding = branding with { ExternalLink = link, ExternalLinkSetting = linkSetting, MenuLinks = ReadMenuLinks(rows.GetValueOrDefault(MenuLinksKey)) };
         cache[id] = branding;
         return branding;
     }

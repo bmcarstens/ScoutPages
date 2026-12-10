@@ -336,7 +336,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         foreach (var did in docIds.Except(attached))
         {
             var doc = await db.Documents.FindAsync(did);
-            if (doc == null || doc.IsHealth || !await access.CanViewDocumentAsync(doc)) return "Attachment not found.";
+            if (doc == null || !await access.CanAttachAsync(doc)) return "Attachment not found.";
             if (isPublic && !doc.IsPublic && !doc.Visibility.HasFlag(DocumentVisibility.Public) && doc.UploadedByUserId != Me.Id && !Me.Has(SystemRoles.ContentWriter))
                 return "A public event can only have documents that are already public, or that you uploaded, attached.";
         }
@@ -581,7 +581,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         foreach (var did in (req.DocumentIds ?? []).Distinct())
         {
             var doc = await db.Documents.FindAsync(did);
-            if (doc == null || !await access.CanViewDocumentAsync(doc)) return Problem400("Attached document not found.");
+            if (doc == null || !await access.CanAttachAsync(doc)) return Problem400("Attached document not found.");
             row.Documents.Add(new EventRsvpDocument { DocumentId = did });
         }
         if (current != null) current.IsCurrent = false;
@@ -694,7 +694,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         if (!await db.Events.AnyAsync(e => e.Id == id)) return NotFound();
         var type = await db.EventPositionTypes.FirstOrDefaultAsync(p => p.Id == req.Position);
         if (type == null) return Problem400("Choose an event position.");
-        if (type.OrgType != null && type.OrgType != UnitType) return Problem400($"{type.Title} isn't used by a {UnitType.ToString().ToLowerInvariant()}.");
+        if (type.OrgType != null && type.OrgType != UnitType) return Problem400($"{type.Title} isn't used by a {UnitTypes.Get(UnitType).Name.ToLowerInvariant()}.");
         var attendee = await db.EventRsvps.Where(r => r.EventId == id && r.UserId == req.UserId && r.IsCurrent && r.Status == RsvpStatus.Yes)
             .Select(r => new { r.User.UserType, r.User.YptExpiresOn }).FirstOrDefaultAsync();
         if (attendee == null) return Problem400("Event positions can only be given to people attending (RSVP Yes).");

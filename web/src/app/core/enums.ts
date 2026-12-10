@@ -1,3 +1,4 @@
+import { capitalize, unitTypeInfo } from './unit-types';
 /** Member types (flags; the numbers are stored). The guardian relationship is separate from the Unit Adult type. */
 export const UserType = { Scout: 1, UnitAdult: 2, RegisteredLeader: 4, ExternalRegisteredLeader: 8, ExternalAdult: 16 } as const;
 /** Member type names (type 1 is "Scout" in the code and stored data; it's shown as Youth). */
@@ -21,9 +22,8 @@ export function flagLabels(value: number, labels: Record<number, string>): strin
   const parts = Object.keys(labels).map(Number).filter(k => (value & k) === k && k !== 0).map(k => labels[k]);
   return parts.length ? parts.join(', ') : 'Everyone';
 }
-export const orgTypeLabels: Record<number, string> = { 1: 'Troop', 2: 'Pack', 3: 'Admin', 4: 'Custom' };
-/** What a unit calls its small groups: dens (pack), patrols (troop) or groups (custom). */
-export const groupWord = (unitType: number | undefined) => (unitType === 2 ? 'Den' : unitType === 4 ? 'Group' : 'Patrol');
+/** What a unit calls its small groups, from its type: Den (pack), Patrol (troop), Committee (district), Group. */
+export const groupWord = (unitType: number | undefined) => capitalize(unitTypeInfo(unitType).words.group);
 export const rsvpLabels: Record<number, string> = { 1: 'Yes', 2: 'No', 3: 'Want to', 4: 'Interested' };
 /** The order RSVP choices are offered in. */
 export const rsvpOrder = [1, 3, 4, 2];

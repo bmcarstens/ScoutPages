@@ -60,6 +60,17 @@ public class LocalBlobStore : IBlobStore
         }
         return Task.CompletedTask;
     }
+
+    public Task<IReadOnlyList<string>> ListAsync(string prefix, CancellationToken ct = default)
+    {
+        var dir = Resolve(prefix.TrimEnd('/') + "/x");
+        dir = Path.GetDirectoryName(dir)!;
+        IReadOnlyList<string> files = Directory.Exists(dir)
+            ? Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)
+                .Select(f => Path.GetRelativePath(_root, f).Replace(Path.DirectorySeparatorChar, '/')).Order(StringComparer.Ordinal).ToList()
+            : [];
+        return Task.FromResult(files);
+    }
 }
 
 public class AzureBlobStore : IBlobStore
@@ -85,6 +96,13 @@ public class AzureBlobStore : IBlobStore
 
     public async Task DeleteAsync(string path, CancellationToken ct = default) =>
         await _container.GetBlobClient(path).DeleteIfExistsAsync(cancellationToken: ct);
+
+    public async Task<IReadOnlyList<string>> ListAsync(string prefix, CancellationToken ct = default)
+    {
+        var list = new List<string>();
+        await foreach (var b in _container.GetBlobsAsync(BlobTraits.None, BlobStates.None, prefix, ct)) list.Add(b.Name);
+        return list;
+    }
 }
 
 public class S3BlobStore : IBlobStore
@@ -123,6 +141,20 @@ public class S3BlobStore : IBlobStore
     }
 
     public async Task DeleteAsync(string path, CancellationToken ct = default) => await _s3.DeleteObjectAsync(_bucket, path, ct);
+
+    public async Task<IReadOnlyList<string>> ListAsync(string prefix, CancellationToken ct = default)
+    {
+        var list = new List<string>();
+        var req = new ListObjectsV2Request { BucketName = _bucket, Prefix = prefix };
+        while (true)
+        {
+            var resp = await _s3.ListObjectsV2Async(req, ct);
+            list.AddRange((resp.S3Objects ?? []).Select(o => o.Key));
+            if (resp.IsTruncated != true) break;
+            req.ContinuationToken = resp.NextContinuationToken;
+        }
+        return list;
+    }
 }
 
 public class GcsBlobStore : IBlobStore
@@ -160,6 +192,13 @@ public class GcsBlobStore : IBlobStore
     {
         try { await _client.DeleteObjectAsync(_bucket, path, cancellationToken: ct); }
         catch (Google.GoogleApiException e) when (e.HttpStatusCode == System.Net.HttpStatusCode.NotFound) { }
+    }
+
+    public async Task<IReadOnlyList<string>> ListAsync(string prefix, CancellationToken ct = default)
+    {
+        var list = new List<string>();
+        await foreach (var o in _client.ListObjectsAsync(_bucket, prefix).WithCancellation(ct)) list.Add(o.Name);
+        return list;
     }
 }
 

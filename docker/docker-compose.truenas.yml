@@ -22,7 +22,7 @@ services:
       # ─── Site ───
       SITE_NAME: "Troop 123"                          # CHANGE
       DEPLOYMENT_MODE: "single"                       # single | multi (many units on one site)
-      UNIT_TYPE: "troop"                              # troop | pack | custom (single-unit sites, first start only)
+      UNIT_TYPE: "troop"                              # troop | pack | district | custom, or a type added in config/unit-types (single-unit sites, first start only)
       PUBLIC_URL: "https://scouts.example.org"        # CHANGE: the address people use (https, through your proxy)
       MAX_UPLOAD_MB: "50"
       TZ: "America/Chicago"                           # CHANGE: server time zone (logs)

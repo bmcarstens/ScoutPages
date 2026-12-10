@@ -23,6 +23,8 @@ public static class Questions
     public static List<string> Validate(IReadOnlyList<Shape> questions, IReadOnlyList<AnswerDto> answers, bool enforceRequired)
     {
         var errors = new List<string>();
+        // One answer per question: every answer sent is stored (Flatten), so a second one would skip the checks below.
+        if (answers.GroupBy(a => a.QuestionId).Any(g => g.Count() > 1)) return ["Each question can be answered only once."];
         foreach (var q in questions)
         {
             var a = answers.FirstOrDefault(x => x.QuestionId == q.Id);

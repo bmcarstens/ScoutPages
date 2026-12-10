@@ -9,6 +9,8 @@ public interface IBlobStore
     Task<bool> ExistsAsync(string path, CancellationToken ct = default);
     /// <summary>Only used by a site reset; documents are otherwise never removed. Missing blobs are ignored.</summary>
     Task DeleteAsync(string path, CancellationToken ct = default);
+    /// <summary>The paths of the files under a folder ("config/unit-types/"), its subfolders included.</summary>
+    Task<IReadOnlyList<string>> ListAsync(string prefix, CancellationToken ct = default);
 }
 
 /// <summary>Document storage with optional at-rest encryption.</summary>

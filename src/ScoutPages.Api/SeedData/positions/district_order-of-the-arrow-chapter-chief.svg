@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <title>Order of the Arrow Chapter Chief</title>
+  <defs>
+    <path id="top" d="M 30 100 A 70 70 0 0 1 170 100"/>
+    <path id="bottom" d="M 24 100 A 76 76 0 0 0 176 100"/>
+  </defs>
+  <circle cx="100" cy="100" r="96" fill="#c8102e"/>
+  <circle cx="100" cy="100" r="96" fill="none" stroke="#1b2430" stroke-width="3"/>
+  <circle cx="100" cy="100" r="66" fill="#ffffff" stroke="#1b2430" stroke-width="2"/>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" letter-spacing="3" fill="#ffffff" text-anchor="middle">
+    <textPath href="#top" startOffset="50%">DISTRICT</textPath>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="700" letter-spacing="2" fill="#ffffff" text-anchor="middle" dominant-baseline="hanging">
+    <textPath href="#bottom" startOffset="50%">OA CHAPTER</textPath>
+  </text>
+  <path d="M100 52 l5 10 11 1.5 -8 7.5 2 11 -10 -5.3 -10 5.3 2 -11 -8 -7.5 11 -1.5z" fill="#c8102e" opacity=".9"/>
+  <text x="100" y="123" font-family="Arial, Helvetica, sans-serif" font-size="30" font-weight="800" fill="#c8102e" text-anchor="middle">CHIEF</text>
+</svg>

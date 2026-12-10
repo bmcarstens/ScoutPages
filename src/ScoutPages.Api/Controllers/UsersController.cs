@@ -357,15 +357,25 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         {
             // The den/patrol decides which group channels the member is in (youth patrols included), so only a User Manager
             // moves someone to another one; everyone else's saves send back the one they have.
-            if (!Me.Has(SystemRoles.UserManager)) return Forbidden($"Only a User Manager can change the {(UnitType == OrgType.Pack ? "den" : "patrol")}.");
+            if (!Me.Has(SystemRoles.UserManager)) return Forbidden($"Only a User Manager can change the {UnitTypes.Get(UnitType).Words.Group}.");
             if (req.UnitId != null && !await db.Units.AnyAsync(x => x.Id == req.UnitId && x.OrgType == UnitType))
-                return Problem400($"Choose a {(UnitType == OrgType.Pack ? "den" : "patrol")} of this unit.");
+                return Problem400($"Choose a {UnitTypes.Get(UnitType).Words.Group} of this unit.");
         }
         u.DisplayName = req.DisplayName.Trim(); u.Phone = req.Phone; u.TimeZone = req.TimeZone;
         if (access.CanSeeAddress(id)) u.Address = req.Address;
         u.DateOfBirth = req.DateOfBirth; u.Gender = string.IsNullOrWhiteSpace(req.Gender) ? null : req.Gender.Trim(); u.UnitId = req.UnitId;
         if (access.CanSeeAllergiesDirectly(id)) u.Allergies = string.IsNullOrWhiteSpace(req.Allergies) ? null : req.Allergies.Trim();
-        u.ScoutAccountId = string.IsNullOrWhiteSpace(req.ScoutAccountId) ? null : req.ScoutAccountId.Trim();
+        var memberId = string.IsNullOrWhiteSpace(req.ScoutAccountId) ? null : req.ScoutAccountId.Trim();
+        if (memberId != u.ScoutAccountId?.Trim())
+        {
+            // Scoutbook sync matches members by this ID (their training dates and records), so once it's set only a User
+            // Manager changes it, and no two members share one.
+            if (u.ScoutAccountId != null && !Me.Has(SystemRoles.UserManager))
+                return Forbidden($"Only a User Manager can change a {branding.Current.MemberIdLabel} once it's set.");
+            if (memberId != null && await db.Users.AnyAsync(x => x.Id != id && !x.IsDeleted && x.ScoutAccountId != null && x.ScoutAccountId.Trim() == memberId))
+                return Problem400($"Another member already has {branding.Current.MemberIdLabel} {memberId}. Ask a User Manager if it's yours.");
+            u.ScoutAccountId = memberId;
+        }
         await db.SaveChangesAsync();
         // A new den/patrol: its channels.
         if (unitChanged) await RefreshChannels(id);
@@ -388,7 +398,7 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         if ((emailChanging || u.UserType != req.UserType) && await HigherRoleGuardAsync(id) is { } outranked) return outranked;
         if (u.IsActive && !req.IsActive && await SystemManagerGuardAsync(id) is { } blocked) return blocked;
         if (req.RankId != null && req.RankId != u.RankId && !await db.Ranks.AnyAsync(r => r.Id == req.RankId && r.OrgType == UnitType))
-            return Problem400($"Choose a {UnitType.ToString().ToLowerInvariant()} rank.");
+            return Problem400($"Choose a {UnitTypes.Get(UnitType).Name.ToLowerInvariant()} rank.");
         if (emailChanging && await ChangeAccountAsync(u, null, req.Email) is { } emailError) return emailError;
         u.UserType = req.UserType;
         u.RankId = req.UserType == UserType.Scout ? req.RankId : null; // rank only applies to scouts

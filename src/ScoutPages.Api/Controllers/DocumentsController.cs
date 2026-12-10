@@ -110,6 +110,7 @@ public class DocumentsController(AppDbContext db, AccessService access, IDocumen
         if (doc == null) return NotFound();
         if (doc.IsHealth || req.DocumentType.HasFlag(DocumentType.Health)) return Problem400("Health forms can't be changed here.");
         if (!Me.Has(SystemRoles.ContentWriter)) return Forbidden();
+        if (await access.IsPersonalAsync(doc)) return Forbidden(PersonalFile);
         doc.Title = req.Title; doc.Visibility = req.Visibility; doc.DocumentType = req.DocumentType; doc.IsPublic = req.IsPublic;
         await db.SaveChangesAsync();
         return Ok(Map(doc));
@@ -127,6 +128,11 @@ public class DocumentsController(AppDbContext db, AccessService access, IDocumen
         if (old.ReplacedByDocumentId != null) return Problem400("This document was already replaced.");
         if (old.IsHealth) return Problem400("Replace health forms from the member's profile.");
         if (old.UploadedByUserId != Me.Id && !Me.Has(SystemRoles.ContentWriter)) return Forbidden();
+        if (await access.IsPersonalAsync(old)) return Forbidden(PersonalFile);
+        // Messages and RSVPs keep the file they were sent with (a Youth Protection Officer reviewing a message sees what
+        // was actually sent): send or attach a new file instead.
+        if (await SentInMessageAsync(old.Id))
+            return Problem400("This file was sent in a message or with an RSVP, so it can't be replaced. Send or attach a new file instead.");
         if (!Me.Has(SystemRoles.ContentWriter) && await PublishedElsewhereAsync(old))
             return Forbidden("This document is public, or attached to a post or event you can't edit: ask a Content Writer to replace it.");
         var (error, ext, type) = await UploadCheck.CheckAsync(file);
@@ -160,6 +166,11 @@ public class DocumentsController(AppDbContext db, AccessService access, IDocumen
         return Ok(Map(doc));
     }
 
+    private const string PersonalFile = "This file belongs to someone else's message, RSVP or profile photo: only the person who uploaded it can change it.";
+
+    private async Task<bool> SentInMessageAsync(int docId) =>
+        await access.IsPrivateAttachmentAsync(docId) || await db.EventMessagePhotos.AnyAsync(p => p.DocumentId == docId);
+
     /// <summary>
     /// The uploader may replace their own document only while it's theirs alone: not once it's public, or attached to a
     /// post or event they can't edit (the replacement takes over every reference, so it would change what others published).
@@ -189,6 +200,8 @@ public class DocumentsController(AppDbContext db, AccessService access, IDocumen
         return Ok(chain.Select(Map));
     }
 
+    private const int MaxShare = 500;
+
     /// <summary>Shares a document with specific members (uploader or Content Writer). Health forms can't be shared.</summary>
     [Authorize, HttpPost("{id:int}/share")]
     public async Task<IActionResult> Share(int id, [FromBody] List<int> userIds)
@@ -197,8 +210,13 @@ public class DocumentsController(AppDbContext db, AccessService access, IDocumen
         if (doc == null) return NotFound();
         if (doc.IsHealth) return Problem400("Health forms can't be shared.");
         if (doc.UploadedByUserId != Me.Id && !Me.Has(SystemRoles.ContentWriter)) return Forbidden();
+        if (await access.IsPersonalAsync(doc)) return Forbidden(PersonalFile);
+        var wanted = (userIds ?? []).Distinct().ToList();
+        if (wanted.Count > MaxShare) return Problem400($"Share it with at most {MaxShare} members at a time.");
+        // Members of this unit only (the unit filter applies).
+        wanted = await db.Users.Where(u => wanted.Contains(u.Id) && !u.IsDeleted).Select(u => u.Id).ToListAsync();
         var existing = await db.DocumentSharedWith.Where(s => s.DocumentId == id).Select(s => s.UserId).ToListAsync();
-        foreach (var uid in userIds.Distinct().Except(existing))
+        foreach (var uid in wanted.Except(existing))
             db.DocumentSharedWith.Add(new DocumentSharedWith { DocumentId = id, UserId = uid });
         await db.SaveChangesAsync();
         return NoContent();
@@ -212,6 +230,7 @@ public class DocumentsController(AppDbContext db, AccessService access, IDocumen
         if (doc == null) return NotFound();
         if (doc.IsHealth) return Problem400("Health forms are kept as records.");
         if (doc.UploadedByUserId != Me.Id && !Me.Has(SystemRoles.ContentWriter)) return Forbidden();
+        if (await access.IsPersonalAsync(doc)) return Forbidden(PersonalFile);
         db.Documents.Remove(doc); // soft delete
         await db.SaveChangesAsync();
         return NoContent();

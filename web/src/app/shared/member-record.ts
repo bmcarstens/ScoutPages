@@ -31,7 +31,7 @@ export interface MemberRecordData {
 }
 
 /**
- * "Member Record": what a remote system (Scoutbook) has for a member, saved by a System Manager's sync. Only what's
+ * "Member Record": what a remote system (Scoutbook) has for a member, saved by a User or System Manager's Scoutbook sync. Only what's
  * there is shown: an empty list or a missing value leaves its line out, and a record with nothing in it shows nothing.
  */
 @Component({

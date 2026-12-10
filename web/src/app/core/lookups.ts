@@ -1,10 +1,13 @@
 import { Injectable, inject, signal, computed } from '@angular/core';
 import { Api } from './api';
 import { groupWord } from './enums';
+import { UnitTypeInfo } from './unit-types';
 
 export interface Lookups {
-  /** 1 = Troop, 2 = Pack (UNIT_TYPE). Ranks, units and positions are already limited to it. */
+  /** The unit's type (1 troop, 2 pack, 4 custom, 5 district, or a site's own). Ranks, units and positions are already limited to it. */
   unitType: number;
+  /** The unit's type: its words and the official sets it has (see core/unit-types). */
+  unitTypeInfo?: UnitTypeInfo;
   ranks: { id: number; title: string; orgType: number; ordinal: number; iconUrl?: string | null }[];
   swimClassifications: { id: number; title: string; ordinal: number }[];
   units: { id: number; name: string; orgType: number; iconUrl?: string | null }[];

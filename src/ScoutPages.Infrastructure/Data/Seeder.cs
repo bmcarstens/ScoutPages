@@ -70,7 +70,8 @@ public static class Seeder
         await EnsureBuiltInEventPositionsAsync(db, ct);
         await BackfillDocumentTypesAsync(db, ct);
         // The System Admin unit has no scouts; a custom unit chooses its own awards (Admin page).
-        if (onlyType is not (OrgType.Admin or OrgType.Custom)) await SeedAwardsAsync(db, ct);
+        // Only troops and packs get the legacy awards: other types add theirs from their unit type (UnitCatalog).
+        if (onlyType is null or OrgType.Troop or OrgType.Pack) await SeedAwardsAsync(db, ct);
         // External Adult (16) was added later: a role that covered every member type before covers it too.
         const UserType allBefore = UserType.Scout | UserType.UnitAdult | UserType.RegisteredLeader | UserType.ExternalRegisteredLeader;
         await db.Roles.Where(r => r.UserTypes == allBefore)

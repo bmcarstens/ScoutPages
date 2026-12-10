@@ -1,5 +1,6 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { Api } from './api';
+import { unitTypeInfo } from './unit-types';
 
 export interface Branding {
   siteName: string;
@@ -17,15 +18,12 @@ export interface Branding {
   /** A link to another site in the user menu (Admin > Unit; Scoutbook by default for packs and troops). */
   externalLink?: { label: string; url: string } | null;
   externalLinkSetting?: 'default' | 'none' | 'custom';
+  /** The unit's other links (Admin > Unit), after the link to another site. */
+  menuLinks?: { label: string; url: string }[];
+  /** Everything in the user menu's Links section, in order. */
+  links?: { label: string; url: string }[];
   defaultExternalLink?: { label: string; url: string } | null;
 }
-
-/** Brandable colors: key stored by the API, CSS variable in styles.scss, default value and label. */
-/** Cub Scout blue and gold: a new pack's colors (keep in sync with BrandingStore.PackColors). */
-export const packColors: Record<string, string> = {
-  headerBackground: '#003f87', headerText: '#fcc419', button: '#003f87', background: '#fdf7e3',
-  text: '#1c2633', mutedText: '#5b6577', link: '#0b5cad', border: '#e6d9a8',
-};
 
 /** Burgundy: the System Admin unit's colors (keep in sync with BrandingStore.AdminColors). */
 export const adminColors: Record<string, string> = {
@@ -33,9 +31,14 @@ export const adminColors: Record<string, string> = {
   mutedText: '#6e5d63', link: '#8c2343', border: '#e0d0d5',
 };
 
-/** A unit's default colors over the site defaults: green for a troop or custom unit, blue and gold for a pack, burgundy for the System Admin unit. */
+/**
+ * A unit's default colors over the site defaults: its type's (blue and gold for a pack, none for a troop's green),
+ * burgundy for the System Admin unit.
+ */
 export const unitTypeColors = (unitType: number | undefined, systemAdmin = false): Record<string, string> =>
-  systemAdmin || unitType === 3 ? adminColors : unitType === 2 ? packColors : {};
+  systemAdmin || unitType === 3 ? adminColors : unitTypeInfo(unitType).colors ?? {};
+
+/** Brandable colors: key stored by the API, CSS variable in styles.scss, default value and label. */
 
 export const brandColors = [
   { key: 'headerBackground', cssVar: '--header-bg', default: '#2f5d3a', label: 'Header background' },
@@ -78,6 +81,8 @@ export class BrandingService {
   readonly memberIdLabel = computed(() => this.branding().memberIdLabel || 'Member ID');
   /** The user menu's link to another site, if the unit has one. */
   readonly externalLink = computed(() => this.branding().externalLink ?? null);
+  /** The user menu's Links section: the link to another site, then the unit's other links. */
+  readonly links = computed(() => this.branding().links ?? (this.branding().externalLink ? [this.branding().externalLink!] : []));
   /** Messaging is on and turned on for this member type (members without a type always have it). */
   messagingFor(userType: number | undefined) {
     const types = this.branding().features?.messagingUserTypes ?? 31;

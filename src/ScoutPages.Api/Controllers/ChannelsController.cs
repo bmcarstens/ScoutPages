@@ -473,7 +473,7 @@ public class ChannelsController(AppDbContext db, AccessService access, Audit aud
         foreach (var did in (req.PhotoDocumentIds ?? []).Concat(req.DocumentIds ?? []).Distinct())
         {
             var doc = await db.Documents.FindAsync(did);
-            if (doc == null || doc.IsHealth || !await access.CanViewDocumentAsync(doc)) return Problem400("Attachment not found.");
+            if (doc == null || !await access.CanAttachAsync(doc)) return Problem400("Attachment not found.");
         }
         foreach (var pid in (req.PhotoDocumentIds ?? []).Distinct()) msg.Photos.Add(new ChannelMessagePhoto { DocumentId = pid });
         foreach (var did in (req.DocumentIds ?? []).Distinct()) msg.Documents.Add(new ChannelMessageDocument { DocumentId = did });

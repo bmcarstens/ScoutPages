@@ -42,7 +42,8 @@ public partial class EmailTemplates(AppSettings settings, BrandingStore branding
         string? actionUrl = null, string? actionLabel = null)
     {
         var b = branding.For(org?.Id);
-        var type = org?.UnitType switch { OrgType.Pack => "pack", OrgType.Troop => "troop", OrgType.Admin => "admin", _ => "custom" };
+        // The footer for the unit's type (footer.{emailFooter}.html), else the general one.
+        var type = org == null ? "custom" : org.UnitType == OrgType.Admin ? "admin" : UnitTypes.Get(org.UnitType).EmailFooter ?? UnitTypes.Get(org.UnitType).Key;
         var values = new Dictionary<string, string?>
         {
             ["unitName"] = b.SiteName,

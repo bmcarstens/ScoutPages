@@ -17,7 +17,8 @@ public class MemberEmails(AppDbContext db, TenantContext tenant)
     /// <summary>A member to send to.</summary>
     public record Member(int Id, string? Email, string DisplayName, UserType UserType);
 
-    private bool Pack => tenant.Org?.UnitType == OrgType.Pack;
+    /// <summary>Youth members of this unit's type get no email themselves (their guardians do), as in a pack.</summary>
+    private bool Pack => tenant.Org is { } org && !UnitTypes.Get(org.UnitType).YouthEmail;
 
     /// <summary>For each member, the addresses that get their email: their own (except Cub Scouts) and, for Scouts, their guardians'.</summary>
     public async Task<Dictionary<int, List<Addressee>>> ByMemberAsync(IReadOnlyCollection<Member> members, CancellationToken ct = default)

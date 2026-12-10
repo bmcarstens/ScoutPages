@@ -35,6 +35,8 @@ public partial class BrandingController(AppDbContext db, BrandingStore store, Ap
             // The user menu's link to another site (Scoutbook for packs and troops), and how it's set.
             externalLink = b.ExternalLink, externalLinkSetting = b.ExternalLinkSetting,
             defaultExternalLink = BrandingStore.DefaultExternalLink(Tenant.Require.UnitType),
+            // The unit's other links (Admin > Unit), and everything in the user menu's Links section.
+            menuLinks = b.MenuLinks ?? [], links = b.AllLinks,
             logoUrl = b.LogoVersion == null ? null : $"/api/branding/logo?v={b.LogoVersion}&org={Tenant.Require.Slug}",
         });
     }
@@ -135,6 +137,37 @@ public partial class BrandingController(AppDbContext db, BrandingStore store, Ap
         await audit.LogAsync("ExternalLinkChanged", detail: req.Mode == "custom" ? stored : req.Mode);
         var b = await store.ReloadAsync();
         return Ok(new { externalLink = b.ExternalLink, externalLinkSetting = b.ExternalLinkSetting });
+    }
+
+    public record MenuLinksRequest(List<ExternalLinkRequest?>? Links);
+
+    /// <summary>
+    /// System Manager: the unit's other links in the user menu's Links section (after the link to another site), in order,
+    /// each opened in a new tab. Up to 20; an empty list removes them.
+    /// </summary>
+    [Authorize, HttpPut("menu-links")]
+    public async Task<IActionResult> SetMenuLinks([FromBody] MenuLinksRequest req)
+    {
+        if (!IsSm) return Forbidden();
+        var items = req.Links ?? [];
+        if (items.Count > BrandingStore.MaxMenuLinks) return Problem400($"Up to {BrandingStore.MaxMenuLinks} links.");
+        var links = new List<ExternalLink>();
+        foreach (var item in items)
+        {
+            var label = item?.Label?.Trim() ?? "";
+            var url = item?.Url?.Trim() ?? "";
+            if (label.Length == 0 || label.Length > 40) return Problem400("Give each link a name of up to 40 characters.");
+            if (url.Length > 500 || !Uri.TryCreate(url, UriKind.Absolute, out var u) || (u.Scheme != Uri.UriSchemeHttps && u.Scheme != Uri.UriSchemeHttp))
+                return Problem400($"Enter {label}'s full web address, starting with https://.");
+            links.Add(new ExternalLink(label, u.ToString()));
+        }
+        var stored = links.Count == 0 ? null
+            : System.Text.Json.JsonSerializer.Serialize(links, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        await BrandingStore.SetAsync(db, BrandingStore.MenuLinksKey, stored);
+        await db.SaveChangesAsync();
+        await audit.LogAsync("MenuLinksChanged", detail: string.Join(", ", links.Select(l => $"{l.Label} {l.Url}")) is { Length: > 0 } d ? d[..Math.Min(d.Length, 900)] : "none");
+        var b = await store.ReloadAsync();
+        return Ok(new { menuLinks = b.MenuLinks ?? [], links = b.AllLinks });
     }
 
     public record MemberIdLabelRequest(string? Label);

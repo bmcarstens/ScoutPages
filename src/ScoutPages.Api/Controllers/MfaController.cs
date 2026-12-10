@@ -23,7 +23,7 @@ public class MfaController(UserManager<User> users, MfaService mfa, TokenService
     /// </summary>
     private async Task<IActionResult?> CheckCodeAsync(User u, string? code, bool recovery, string? method, string wrong)
     {
-        if (await attempts.IsLockedOutAsync(u)) return Problem400("Too many wrong codes. Try again later.");
+        if (!await attempts.BeginAsync(u)) return Problem400("Too many wrong codes. Try again later.");
         if (!await mfa.VerifyAsync(u, code, recovery, method))
         {
             await attempts.FailedAsync(u);

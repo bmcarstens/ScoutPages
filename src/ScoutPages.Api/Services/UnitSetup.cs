@@ -25,14 +25,14 @@ public class UnitSetup(IServiceScopeFactory scopes, OrgDirectory orgs, BrandingS
             foreach (var o in await db.Organizations.ToListAsync(ct))
             {
                 if (string.IsNullOrWhiteSpace(o.Name)) o.Name = settings.SiteName;
-                if (o.UnitType == 0) o.UnitType = settings.OrgType;
+                if (o.UnitType == 0) o.UnitType = ConfiguredType;
                 // The System Admin unit is always type Custom (it was type Admin before; earlier ones are switched).
                 if (o.IsSystemAdmin) o.UnitType = OrgType.Custom;
             }
             await db.SaveChangesAsync(ct);
             if (!settings.MultiUnit && !await db.Organizations.AnyAsync(ct))
             {
-                var org = new Organization { Name = settings.SiteName, Slug = OrgDirectory.Slugify(settings.SiteName), UnitType = settings.OrgType };
+                var org = new Organization { Name = settings.SiteName, Slug = OrgDirectory.Slugify(settings.SiteName), UnitType = ConfiguredType };
                 db.Organizations.Add(org);
                 await db.SaveChangesAsync(ct);
                 created.Add(org.Id);
@@ -44,6 +44,9 @@ public class UnitSetup(IServiceScopeFactory scopes, OrgDirectory orgs, BrandingS
         if (settings.MultiUnit && orgs.SystemAdmin == null && orgs.All.Count > 0)
             log.LogWarning("Multi-unit deployment without a System Admin unit: the next unit created on the units page becomes it.");
     }
+
+    /// <summary>UNIT_TYPE: the key of a unit type ("troop", "pack", "district", or one in config/unit-types); troop when unknown.</summary>
+    private OrgType ConfiguredType => UnitTypes.ByKey(settings.UnitType) is { } t && t.Type != OrgType.Admin ? t.Type : settings.OrgType;
 
     /// <summary>
     /// Multi-unit deployments: a new unit from the public units page. The first one becomes the System Admin unit.
@@ -78,7 +81,7 @@ public class UnitSetup(IServiceScopeFactory scopes, OrgDirectory orgs, BrandingS
         {
             scope.ServiceProvider.GetRequiredService<TenantContext>().Set(info);
             await scope.ServiceProvider.GetRequiredService<Audit>().LogAsync("UnitCreated", "Organization", org.Id,
-                $"{org.Name} ({org.Slug}, {org.UnitType}{(org.IsSystemAdmin ? ", System Admin" : "")})");
+                $"{org.Name} ({org.Slug}, {UnitTypes.Get(org.UnitType).Key}{(org.IsSystemAdmin ? ", System Admin" : "")})");
         }
         return info;
     }
@@ -91,7 +94,8 @@ public class UnitSetup(IServiceScopeFactory scopes, OrgDirectory orgs, BrandingS
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         // New units, the Admin unit and custom units get only their own type's lookups (the Admin unit: no ranks,
         // positions or awards; a custom unit: just "No Rank", then its own).
-        await Seeder.SeedAsync(db, isNew || org.UnitType is OrgType.Admin or OrgType.Custom ? org.UnitType : null, ct);
+        // Units from before (troops and packs) keep getting both programs' legacy lookups, as earlier versions did.
+        await Seeder.SeedAsync(db, isNew || org.UnitType is not (OrgType.Troop or OrgType.Pack) ? org.UnitType : null, ct);
         await Seeder.EnsureNoRankAsync(db, org.UnitType, ct);
         var catalog = scope.ServiceProvider.GetRequiredService<UnitCatalog>();
         if (isNew) await catalog.SetUpAsync(org.UnitType);
@@ -99,13 +103,17 @@ public class UnitSetup(IServiceScopeFactory scopes, OrgDirectory orgs, BrandingS
         await catalog.MigrateHealthFormsAsync(org.UnitType);
         // Positions from before they had an order get the official one.
         await catalog.EnsurePositionOrderAsync(org.UnitType);
-        // A new pack starts in Cub Scout blue and gold, the System Admin unit in burgundy (Admin > Appearance changes it).
+        // A new unit starts in its type's colors (a pack in Cub Scout blue and gold), the System Admin unit in burgundy
+        // (Admin > Appearance changes it).
         if (isNew && BrandingStore.DefaultColors(org.UnitType, org.IsSystemAdmin) is { } colors && !await db.SiteSettings.AnyAsync(s => s.Key == BrandingStore.ColorsKey, ct))
         {
             await BrandingStore.SetAsync(db, BrandingStore.ColorsKey, System.Text.Json.JsonSerializer.Serialize(colors));
             await db.SaveChangesAsync(ct);
         }
         var assets = scope.ServiceProvider.GetRequiredService<SiteAssets>();
+        // ...and its type's logo, if it has one (a district's).
+        if (isNew && !org.IsSystemAdmin && UnitTypes.Get(org.UnitType).Logo is { } logo)
+            await assets.SetSeedLogoAsync(db, logo, ct);
         await assets.MoveLegacyAsync(db, ct);
         await assets.MoveIntoUnitFolderAsync(db, ct);
         await assets.CleanExistingIconsAsync(db, ct);

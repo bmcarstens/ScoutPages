@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using ScoutPages.Api.Services;
@@ -66,7 +67,13 @@ public class AuthController(
         props.Items["org"] = org.Id.ToString();
         if (link != null)
         {
-            if (ReadLinkTicket(link) is not { } who || who.OrgId != org.Id) return Redirect(UnitPath(org, "/profile?linkError=expired"));
+            // The ticket must come with the cookie set on the browser that asked for it: a link opened from anywhere else
+            // (sent to someone in an email or chat) would otherwise attach that person's social account to the sender's.
+            var cookie = Request.Cookies[LinkCookie];
+            Response.Cookies.Delete(LinkCookie, LinkCookieOptions(TimeSpan.Zero));
+            if (ReadLinkTicket(link) is not { } who || who.OrgId != org.Id || cookie == null
+                || !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(System.Text.Encoding.UTF8.GetBytes(cookie), System.Text.Encoding.UTF8.GetBytes(who.Nonce)))
+                return Redirect(UnitPath(org, "/profile?linkError=expired"));
             props.Items["link"] = who.UserId.ToString();
         }
         if (reauth != null)
@@ -85,23 +92,46 @@ public class AuthController(
 
     /// <summary>
     /// Signed in: a short-lived ticket to link a Google, Microsoft, Apple or Facebook login to your account. The web app then
-    /// opens GET /api/auth/external/{provider}?link={ticket}. Not while emulating someone.
+    /// opens GET /api/auth/external/{provider}?link={ticket} in the same browser (the ticket only works with the cookie this
+    /// sets). Needs a confirmation that it's you (X-Reauth, see POST reauth): a linked login signs in without a password or
+    /// two-step code, so whoever has a signed-in session alone mustn't be able to add one. Not while emulating someone.
     /// </summary>
     [Authorize, HttpPost("link-ticket")]
     public IActionResult LinkTicket()
     {
         if (Me.EmulatedBy != null) return Forbidden("You can't link sign-in methods while emulating someone.");
-        return Ok(new { ticket = LinkTickets.Protect($"{Me.Id}:{Tenant.Require.Id}", TimeSpan.FromMinutes(5)) });
+        if (reauth.Check(Request) is { } refused) return refused;
+        var nonce = WebEncoders.Base64UrlEncode(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        Response.Cookies.Append(LinkCookie, nonce, LinkCookieOptions(LinkLifetime));
+        return Ok(new { ticket = LinkTickets.Protect($"{Me.Id}:{Tenant.Require.Id}:{nonce}", LinkLifetime) });
     }
 
-    private (int UserId, int OrgId)? ReadLinkTicket(string value)
+    private const string LinkCookie = "sp.link";
+    private static readonly TimeSpan LinkLifetime = TimeSpan.FromMinutes(5);
+    private CookieOptions LinkCookieOptions(TimeSpan maxAge) => new()
+    {
+        HttpOnly = true, Secure = Request.IsHttps, SameSite = SameSiteMode.Lax, Path = "/api/auth", MaxAge = maxAge, IsEssential = true,
+    };
+
+    private (int UserId, int OrgId, string Nonce)? ReadLinkTicket(string value)
     {
         try
         {
             var parts = LinkTickets.Unprotect(value).Split(':');
-            return (int.Parse(parts[0]), int.Parse(parts[1]));
+            return parts.Length == 3 ? (int.Parse(parts[0]), int.Parse(parts[1]), parts[2]) : null;
         }
         catch { return null; }
+    }
+
+    /// <summary>Tells the member a sign-in method was added to or removed from their account (it may be their only warning).</summary>
+    private void TellAboutLogin(User u, string provider, bool added)
+    {
+        if (string.IsNullOrWhiteSpace(u.Email)) return;
+        notifier.Send([u.Email], added ? $"{provider} sign-in was linked to your account" : $"{provider} sign-in was removed from your account",
+            $"Hi {u.DisplayName}, {(added ? $"a {provider} account can now sign in to" : $"{provider} can no longer sign in to")} your "
+            + $"{branding.Current.SiteName} account. If you didn't do this, sign in, check Sign-in methods on your profile, change your "
+            + "password and contact your unit's System Manager right away.",
+            account: true, copyGuardians: false);
     }
 
     /// <summary>
@@ -120,7 +150,15 @@ public class AuthController(
         if (!await users.HasPasswordAsync(u) && logins.Count == matching.Count)
             return Problem400($"{provider} is your only way to sign in. Link another one first.");
         foreach (var l in matching) await users.RemoveLoginAsync(u, l.LoginProvider, l.ProviderKey);
+        // The provider account the member registered with links their accounts in other units too (LinkedAccounts):
+        // unlinking it ends that as well.
+        if (u.SocialProviderId?.StartsWith(matching[0].LoginProvider + ":", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            u.SocialProviderId = null;
+            await users.UpdateAsync(u);
+        }
         await audit.LogAsync("ExternalLoginRemoved", "User", u.Id, matching[0].LoginProvider);
+        TellAboutLogin(u, matching[0].LoginProvider, added: false);
         return NoContent();
     }
 
@@ -203,7 +241,9 @@ public class AuthController(
 
     /// <summary>A path in this site to come back to: starts with one slash, else the home page.</summary>
     private static string LocalPath(string? path) =>
-        !string.IsNullOrEmpty(path) && path.StartsWith('/') && !path.StartsWith("//") && !path.StartsWith("/\\") && path.Length <= 500 ? path : "/";
+        // Browsers drop tabs and line breaks and read \ as /, so "/\t/evil.example" would leave the site: none of those.
+        !string.IsNullOrEmpty(path) && path.StartsWith('/') && !path.StartsWith("//") && path.Length <= 500
+        && !path.Any(c => char.IsControl(c) || c == '\\') ? path : "/";
 
     // ───────────── Confirming identity (before opening health forms) ─────────────
 
@@ -264,7 +304,7 @@ public class AuthController(
         if (!await localLogin.AllowedAsync() || !await users.HasPasswordAsync(u))
             return Problem400("Confirm with the Google, Microsoft, Apple or Facebook account you sign in with.");
         // Bad answers are 400s, not 401s: a 401 would sign the member out of the web app.
-        var check = await attempts.CheckPasswordAsync(u, req.Password);
+        var check = await attempts.CheckPasswordAsync(u, req.Password, completes: !MfaService.Required(u));
         if (check.IsLockedOut) return Problem400("Account temporarily locked. Try again later.");
         if (!check.Succeeded)
         {
@@ -278,6 +318,7 @@ public class AuthController(
                 if (u.MfaMethod == MfaService.Email) await mfa.SendEmailCodeAsync(u, "confirm it's you");
                 return Ok(new { mfaRequired = true, method = u.MfaMethod, sentTo = MfaService.Mask(u.Email) });
             }
+            if (!await attempts.BeginAsync(u)) return Problem400("Account temporarily locked. Try again later.");
             if (!await mfa.VerifyAsync(u, req.Code, req.Recovery))
             {
                 await attempts.FailedAsync(u);
@@ -384,6 +425,8 @@ public class AuthController(
         var user = await FindForSignInAsync(name);
         if (user == null || string.IsNullOrWhiteSpace(user.Email)) return sent;
         var token = await users.GeneratePasswordResetTokenAsync(user);
+        // Where the link went: using it proves that address (not one the account changed to since).
+        cache.Set("reset-sent:" + user.Id, user.Email.Trim(), TimeSpan.FromHours(3));
         notifier.Send([user.Email], "Reset your password",
             $"Hi {user.DisplayName}, someone (hopefully you) asked to reset your password for {branding.For(org.Id).SiteName}. " +
             "Open the link below to choose a new one. It works for 2 hours. If you didn't ask, ignore this email: your password stays the same.",
@@ -409,8 +452,10 @@ public class AuthController(
         var result = await users.ResetPasswordAsync(user, req.Token, req.Password ?? "");
         if (!result.Succeeded)
             return result.Errors.Any(e => e.Code == "InvalidToken") ? Problem400(expired) : Problem400(result.Errors.Select(e => e.Description).ToArray());
-        // The link was emailed to the account's address: it's theirs.
-        if (!user.EmailConfirmed) { user.EmailConfirmed = true; await users.UpdateAsync(user); await audit.LogAsync("EmailConfirmed", "User", user.Id, "by password reset"); }
+        // The link was emailed to the account's address: it's theirs (if the account still has that address).
+        if (!user.EmailConfirmed && cache.TryGetValue("reset-sent:" + user.Id, out string? sentTo)
+            && string.Equals(sentTo, user.Email?.Trim(), StringComparison.OrdinalIgnoreCase)) { user.EmailConfirmed = true; await users.UpdateAsync(user); await audit.LogAsync("EmailConfirmed", "User", user.Id, "by password reset"); }
+        cache.Remove("reset-sent:" + user.Id);
         await users.SetLockoutEndDateAsync(user, null);
         await users.ResetAccessFailedCountAsync(user);
         await audit.LogAsync("PasswordReset", "User", user.Id);
@@ -433,9 +478,14 @@ public class AuthController(
         if (!user.IsActive) return Unauthorized(new { error = "Your account is inactive. Contact a User Manager." });
         if (!await localLogin.AllowedAsync() || !await users.HasPasswordAsync(user))
             return Problem400($"This account has no password. Sign in the way you did before, then link {t.Provider} on your profile (Sign-in methods).");
-        var check = await attempts.CheckPasswordAsync(user, req.Password);
+        var check = await attempts.CheckPasswordAsync(user, req.Password, completes: !MfaService.Required(user));
         if (check.IsLockedOut) return Unauthorized(new { error = "Account temporarily locked. Try again later." });
         if (!check.Succeeded) return Unauthorized(new { error = "That password isn't right." });
+        // A social login signs in without the two-step code, so linking one here (on the password alone) would let anyone
+        // who knows the password skip the code from then on. Members with two-step verification link it on their profile,
+        // after signing in with their password and code.
+        if (MfaService.Required(user))
+            return Problem400($"Your account uses two-step verification. Sign in with your password and code, then link {t.Provider} on your profile (Sign-in methods).");
         var org = Tenant.Require;
         var loginKey = LoginKey(org, t.Key);
         if ((await users.GetLoginsAsync(user)).Any(l => l.LoginProvider == t.Provider && l.ProviderKey != loginKey))
@@ -445,6 +495,7 @@ public class AuthController(
             var added = await users.AddLoginAsync(user, new UserLoginInfo(t.Provider, loginKey, t.Provider));
             if (!added.Succeeded) return Problem400($"{t.Provider} couldn't be linked.");
             await audit.LogAsync("ExternalLoginLinked", "User", user.Id, $"{t.Provider} (confirmed with password)");
+            TellAboutLogin(user, t.Provider, added: true);
         }
         // Confirmed with the password, so two-step verification applies as for a password sign-in.
         return await SignedInOrCodeAsync(user);
@@ -543,11 +594,13 @@ public class AuthController(
             errors.Add("Gender is required for youth and registered leaders.");
         if (req.Allergies?.Trim().Length > 1000) errors.Add("Allergies can be at most 1000 characters.");
         if (req.ScoutAccountId?.Trim().Length > 50) errors.Add($"{branding.Current.MemberIdLabel} can be at most 50 characters.");
+        else if (!string.IsNullOrWhiteSpace(req.ScoutAccountId) && await db.Users.AnyAsync(x => !x.IsDeleted && x.ScoutAccountId != null && x.ScoutAccountId.Trim() == req.ScoutAccountId.Trim()))
+            errors.Add($"Another member already has {branding.Current.MemberIdLabel} {req.ScoutAccountId.Trim()}. Leave it blank and ask a User Manager.");
         if (req.UnitId != null && !await db.Units.AnyAsync(u => u.Id == req.UnitId && u.OrgType == UnitType))
             errors.Add("Choose one of this unit's dens or patrols.");
         if (req.UserType == UserType.Scout && req.RankId == null) errors.Add("Rank is required for youth.");
         else if (req.UserType == UserType.Scout && !await db.Ranks.AnyAsync(r => r.Id == req.RankId && r.OrgType == UnitType))
-            errors.Add($"Choose a {UnitType.ToString().ToLowerInvariant()} rank.");
+            errors.Add($"Choose a {UnitTypes.Get(UnitType).Name.ToLowerInvariant()} rank.");
         if (errors.Count > 0) return Problem400(errors.ToArray());
 
         await using var tx = await db.Database.BeginTransactionAsync();
@@ -715,7 +768,7 @@ public class AuthController(
         var name = (req.UserName ?? req.Email)?.Trim();
         var user = string.IsNullOrEmpty(name) ? null : await FindForSignInAsync(name);
         if (user == null) return Unauthorized(new { error = "Invalid username or password." });
-        var result = await attempts.CheckPasswordAsync(user, req.Password);
+        var result = await attempts.CheckPasswordAsync(user, req.Password, completes: !MfaService.Required(user));
         if (result.IsLockedOut) return Unauthorized(new { error = "Account temporarily locked. Try again later." });
         if (!result.Succeeded) return Unauthorized(new { error = "Invalid username or password." });
         return await SignedInOrCodeAsync(user);
@@ -743,7 +796,7 @@ public class AuthController(
     {
         var user = await mfa.ReadTicketAsync(req.MfaToken);
         if (user == null) return Unauthorized(new { error = "The sign-in expired. Enter your email and password again.", expired = true });
-        if (await attempts.IsLockedOutAsync(user)) return Unauthorized(new { error = "Account temporarily locked. Try again later." });
+        if (!await attempts.BeginAsync(user)) return Unauthorized(new { error = "Account temporarily locked. Try again later." });
         if (!await mfa.VerifyAsync(user, req.Code, req.Recovery))
         {
             await attempts.FailedAsync(user);
@@ -883,6 +936,7 @@ public class AuthController(
         var added = await users.AddLoginAsync(account, new UserLoginInfo(provider, loginKey, provider));
         if (!added.Succeeded) return "linkError=failed";
         await audit.LogAsync("ExternalLoginLinked", "User", account.Id, provider);
+        TellAboutLogin(account, provider, added: true);
         return $"linked={provider}";
     }
 

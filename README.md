@@ -62,7 +62,7 @@ Every setting is an environment variable. See [`.env.example`](.env.example) for
 | `AUTH_ALLOW_LOCAL_LOGIN` | `true` / `false`: email + password accounts |
 | `DEPLOYMENT_MODE` | `single` (default): the site is one unit · `multi`: it hosts many units (see below) |
 | `PUBLIC_URL` | The site's address, used in emails (multi-unit: links add the unit's slug) and for social sign-in redirects |
-| `SITE_NAME`, `UNIT_TYPE` | Single-unit sites: the unit's name and type (`troop` · `pack` · `custom`) when it's first set up. After that they're the unit's own settings (System page) |
+| `SITE_NAME`, `UNIT_TYPE` | Single-unit sites: the unit's name and type (the key of a unit type: `troop` · `pack` · `district` · `custom`, or one you add; see Unit types) when it's first set up. After that they're the unit's own settings (System page) |
 
 **Social sign-in redirect URIs** to register with each provider:
 `{PUBLIC_URL}/signin-microsoft`, `{PUBLIC_URL}/signin-google`, `{PUBLIC_URL}/signin-apple`, `{PUBLIC_URL}/signin-facebook`.
@@ -90,6 +90,29 @@ account's password: entering it links the provider and signs in (wrong passwords
 
 **Encryption key:** keep a backup. Losing it makes encrypted documents unreadable, and changing it
 makes earlier documents unreadable. Documents are stored under random names, never their file names.
+
+### Unit types
+
+The kinds of unit (troop, pack, district, custom) are JSON files in the storage location, stored unencrypted, not
+built into the code. Each file sets the type's words (Scout/Cub Scout, patrol/den/committee, Scoutmaster…), a new
+unit's defaults (colors, logo, member ID label, user-menu link, whether youth get email and Messaging), its features
+(`scoutbookSync`) and its official ranks, positions, awards and health forms, with emblem file names.
+
+- `config/unit-types/templates/`: the types that come with ScoutPages. Any that's missing is written at start-up; a
+  template is never used as it is.
+- `config/unit-types/active/`: the types the site uses. On a new install (nothing there yet) every template is copied
+  here. To add a type, copy a template here and give it a new `id` (100 and up) and `key`. To change a type, edit its
+  file. To stop offering one for new units, set `"enabled": false` (units already of that type keep working; deleting
+  the file does the same for the built-in types). Images for a type (its `logo`, or rank, position and award emblems
+  named `{iconPrefix}_{title}` or by an item's `icon`) go in `config/unit-types/active/icons/`, else the bundled ones in
+  `SeedData` are used.
+- Changes take effect when the site restarts. A file that can't be read, or that reuses another type's id or key, is
+  skipped with a warning in the log. The **custom** type is always offered (the built-in one if its file is missing or
+  turned off); ids 1-5 belong to the built-in types.
+- **District** (id 5): district committee and commissioner positions (District Chair, District Commissioner, Unit and
+  Roundtable Commissioners, District Executive, the operating committee chairs, OA chapter…) with their emblems,
+  district recognitions (District Award of Merit, Silver Beaver, Scouter's Key, commissioner awards…), no ranks, a
+  district logo and navy colors.
 
 ## Single-unit and multi-unit deployments
 
@@ -123,8 +146,9 @@ signed in.
   **Unlisted** on their Admin page, which are reached only by their own address) in its own header colors with its logo, location (city and
   state) and address (custom domain or `/slug`), with a search by name or location. "All units" in a unit's menu
   leads back to it on the site's own address (off a subdomain or custom domain). **Create a unit** (`/units/new`) sets
-  one up: name, city and state, slug and troop or pack. The unit starts with the official ranks and positions for its
-  type and the common awards, with their emblems (a pack also in Cub Scout blue and gold, the System Admin unit in
+  one up: name, city and state, slug and type (troop, pack, district, custom, or one added in `config/unit-types`). The
+  unit starts with whatever its type has of official ranks, positions, awards and health forms, with their emblems, in
+  its type's colors (a pack in Cub Scout blue and gold, a district in navy with its logo; the System Admin unit in
   burgundy), and then opens its sign-up page; that first account gets every role, as on a new site. A **Custom** unit
   (any other kind of group) starts with just a "No Rank" rank and no official positions or awards: it adds its own on
   its Admin page, and calls its dens/patrols "groups".

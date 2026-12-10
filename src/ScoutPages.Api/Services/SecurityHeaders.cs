@@ -13,9 +13,10 @@ namespace ScoutPages.Api.Services;
 ///   and no-cache on the app's start page so a new version is picked up.</item>
 /// </list>
 /// Strict-Transport-Security comes from UseHsts (HTTPS only, not in development); the Server header is turned off in Kestrel.
-/// The API docs page (/swagger) uses inline script, so it gets no Content-Security-Policy.
+/// The API docs page (/swagger) uses inline script, so it gets no Content-Security-Policy, but only when the docs are on:
+/// otherwise /swagger/... is the app's own page like any other address, and keeps the policy.
 /// </summary>
-public class SecurityHeaders(RequestDelegate next)
+public class SecurityHeaders(RequestDelegate next, bool apiDocsEnabled)
 {
     public const string Policy =
         "default-src 'self'; " +
@@ -43,7 +44,7 @@ public class SecurityHeaders(RequestDelegate next)
             h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
             // A response that set its own (stricter) policy keeps it: uploaded SVG icons and logos are served with
             // "default-src 'none'; sandbox", which this must not replace.
-            if (!path.StartsWithSegments("/swagger") && string.IsNullOrEmpty(h.ContentSecurityPolicy)) h.ContentSecurityPolicy = Policy;
+            if (!(apiDocsEnabled && path.StartsWithSegments("/swagger")) && string.IsNullOrEmpty(h.ContentSecurityPolicy)) h.ContentSecurityPolicy = Policy;
             if (string.IsNullOrEmpty(h.CacheControl))
             {
                 if (path.StartsWithSegments("/api") || path.StartsWithSegments("/hubs") || path.StartsWithSegments("/healthz"))

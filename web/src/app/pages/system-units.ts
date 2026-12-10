@@ -2,7 +2,7 @@ import { Component, inject, signal } from '@angular/core';
 import { Api, errorText } from '../core/api';
 import { Auth } from '../core/auth';
 import { UnitService } from '../core/unit';
-import { orgTypeLabels } from '../core/enums';
+import { unitTypeName } from '../core/unit-types';
 import { AdminTabs } from '../shared/admin-tabs';
 
 /**
@@ -19,7 +19,7 @@ import { AdminTabs } from '../shared/admin-tabs';
   @for (u of list(); track u.id) {
     <div class="card">
       <div class="title-row"><strong>{{ u.name }}</strong>
-        <span class="badges"><span class="badge">{{ types[u.unitType] }}</span><span class="badge">{{ u.members }} member{{ u.members === 1 ? '' : 's' }}</span>@if (u.unlisted) { <span class="badge" title="Not on the All units page">Unlisted</span> }</span></div>
+        <span class="badges"><span class="badge">{{ types(u.unitType) }}</span><span class="badge">{{ u.members }} member{{ u.members === 1 ? '' : 's' }}</span>@if (u.unlisted) { <span class="badge" title="Not on the All units page">Unlisted</span> }</span></div>
       <div class="small muted"><a [href]="units.unitUrl(u.slug)" target="_blank" rel="noopener">/{{ u.slug }}</a>
         @if (u.customDomain) { · <a [href]="units.homeUrl(u)" target="_blank" rel="noopener">{{ u.customDomain }}</a> }</div>
       @for (m of u.systemManagers; track m.id) {
@@ -35,7 +35,7 @@ export class SystemUnitsPage {
   private api = inject(Api);
   private auth = inject(Auth);
   units = inject(UnitService);
-  types = orgTypeLabels;
+  types = unitTypeName;
   list = signal<any[]>([]);
   loaded = signal(false);
   err = signal(''); busy = signal(false);
