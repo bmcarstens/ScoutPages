@@ -29,6 +29,7 @@ public class AuthController(
 {
     private ITimeLimitedDataProtector Tickets => dp.CreateProtector("registration-ticket").ToTimeLimitedDataProtector();
     /// <summary>Linking a social login to a signed-in account: "userId:orgId", valid for a few minutes.</summary>
+    private ITimeLimitedDataProtector LinkStarts => dp.CreateProtector("link-start").ToTimeLimitedDataProtector();
     private ITimeLimitedDataProtector LinkTickets => dp.CreateProtector("link-ticket").ToTimeLimitedDataProtector();
     /// <summary>Confirming identity with a social login: "userId:orgId:returnPath", valid for a few minutes.</summary>
     private ITimeLimitedDataProtector ReauthStarts => dp.CreateProtector("reauth-start").ToTimeLimitedDataProtector();
@@ -57,24 +58,57 @@ public class AuthController(
     /// deployments). Browser redirect, not for API clients.
     /// </summary>
     /// <param name="link">A ticket from POST /api/auth/link-ticket: add this login to that account instead of signing in.</param>
+    /// <param name="linkStart">From a sign-in started on the unit's own domain: the link ticket, already checked there.</param>
+    /// <param name="returnHost">From a sign-in started on the unit's own domain: that domain, to come back to.</param>
     [HttpGet("external/{provider}")]
-    public async Task<IActionResult> External(string provider, [FromQuery] string? link = null, [FromQuery] string? reauth = null)
+    public async Task<IActionResult> External(string provider, [FromQuery] string? link = null, [FromQuery] string? reauth = null,
+        [FromQuery] string? linkStart = null, [FromQuery] string? returnHost = null)
     {
         if (!Social.Contains(provider) || await schemes.GetSchemeAsync(provider) == null) return NotFound();
         if (Tenant.Org is not { } org) return Redirect("/");
+
+        // On the unit's own domain (or subdomain), the sign-in goes through the site's main address, whose callback is the
+        // one registered with Google, Microsoft, Apple and Facebook; it comes back to this domain when it's done.
+        if (MainSite() is { } main && !string.Equals(Request.Host.Host, main.Host, StringComparison.OrdinalIgnoreCase))
+        {
+            var q = new Dictionary<string, string?> { ["org"] = org.Slug, ["returnHost"] = Request.Host.Value, ["reauth"] = reauth };
+            if (link != null)
+            {
+                // The link ticket is tied to a cookie on this domain: check it here, and carry a one-time pass to the main address.
+                if (CheckLink(link, org) is not { } who) return Redirect(UnitPath(org, "/profile?linkError=expired"));
+                var pass = WebEncoders.Base64UrlEncode(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+                cache.Set("link-start:" + pass, true, TimeSpan.FromMinutes(2));
+                q["linkStart"] = LinkStarts.Protect($"{who}:{org.Id}:{pass}", TimeSpan.FromMinutes(2));
+            }
+            return Redirect($"{main.Scheme}://{main.Authority}/api/auth/external/{Uri.EscapeDataString(provider)}{QueryString.Create(q.Where(kv => kv.Value != null))}");
+        }
+
         var props = new AuthenticationProperties { RedirectUri = Url.Action(nameof(ExternalCallback)) };
         props.Items["provider"] = provider;
         props.Items["org"] = org.Id.ToString();
-        if (link != null)
+        if (returnHost != null)
+        {
+            // Only one of the unit's own addresses (no open redirect).
+            var hostOnly = HostString.FromUriComponent(returnHost).Host;
+            if (!settings.MultiUnit || string.IsNullOrEmpty(hostOnly) || !orgs.AtRoot(org, hostOnly)) return Redirect(UnitPath(org, "/login?error=external"));
+            props.Items["returnHost"] = returnHost;
+        }
+        if (linkStart != null)
+        {
+            string[] parts;
+            try { parts = LinkStarts.Unprotect(linkStart).Split(':', 3); } catch { return Redirect(Back(org, returnHost, "/profile?linkError=expired")); }
+            // One use only.
+            if (parts.Length != 3 || parts[1] != org.Id.ToString() || !cache.TryGetValue("link-start:" + parts[2], out _))
+                return Redirect(Back(org, returnHost, "/profile?linkError=expired"));
+            cache.Remove("link-start:" + parts[2]);
+            props.Items["link"] = parts[0];
+        }
+        else if (link != null)
         {
             // The ticket must come with the cookie set on the browser that asked for it: a link opened from anywhere else
             // (sent to someone in an email or chat) would otherwise attach that person's social account to the sender's.
-            var cookie = Request.Cookies[LinkCookie];
-            Response.Cookies.Delete(LinkCookie, LinkCookieOptions(TimeSpan.Zero));
-            if (ReadLinkTicket(link) is not { } who || who.OrgId != org.Id || cookie == null
-                || !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(System.Text.Encoding.UTF8.GetBytes(cookie), System.Text.Encoding.UTF8.GetBytes(who.Nonce)))
-                return Redirect(UnitPath(org, "/profile?linkError=expired"));
-            props.Items["link"] = who.UserId.ToString();
+            if (CheckLink(link, org) is not { } who) return Redirect(UnitPath(org, "/profile?linkError=expired"));
+            props.Items["link"] = who.ToString();
         }
         if (reauth != null)
         {
@@ -105,6 +139,28 @@ public class AuthController(
         Response.Cookies.Append(LinkCookie, nonce, LinkCookieOptions(LinkLifetime));
         return Ok(new { ticket = LinkTickets.Protect($"{Me.Id}:{Tenant.Require.Id}:{nonce}", LinkLifetime) });
     }
+
+    /// <summary>The member a link ticket is for, when it comes with this browser's link cookie (which it uses up).</summary>
+    private int? CheckLink(string link, OrgInfo org)
+    {
+        var cookie = Request.Cookies[LinkCookie];
+        Response.Cookies.Delete(LinkCookie, LinkCookieOptions(TimeSpan.Zero));
+        if (ReadLinkTicket(link) is not { } who || who.OrgId != org.Id || cookie == null
+            || !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(System.Text.Encoding.UTF8.GetBytes(cookie), System.Text.Encoding.UTF8.GetBytes(who.Nonce)))
+            return null;
+        return who.UserId;
+    }
+
+    /// <summary>The site's main address (PUBLIC_URL) in a multi-unit deployment, where social sign-in's callback is registered.</summary>
+    private Uri? MainSite() =>
+        settings.MultiUnit && Uri.TryCreate(settings.PublicUrl, UriKind.Absolute, out var u) && u.Host.Length > 0 ? u : null;
+
+    /// <summary>
+    /// A page of the unit's web app after a social sign-in: on the unit's own domain when the sign-in started there
+    /// (returnHost, checked when it started), else at this host.
+    /// </summary>
+    private string Back(OrgInfo org, string? returnHost, string path) =>
+        returnHost != null && MainSite() is { } main ? $"{main.Scheme}://{returnHost}{path}" : UnitPath(org, path);
 
     private const string LinkCookie = "sp.link";
     private static readonly TimeSpan LinkLifetime = TimeSpan.FromMinutes(5);
@@ -174,14 +230,18 @@ public class AuthController(
         var org = int.TryParse(orgId, out var oid) ? orgs.ById(oid) : orgs.Single;
         if (org == null || (settings.MultiUnit && orgId == null)) return Redirect("/");
         Tenant.Set(org);
-        if (!result.Succeeded || result.Principal == null) return Redirect(UnitPath(org, "/login?error=external"));
+        // Started on the unit's own domain: back there (see External).
+        string? returnHost = null;
+        result.Properties?.Items.TryGetValue("returnHost", out returnHost);
+        string Unit(string path) => Back(org, returnHost, path);
+        if (!result.Succeeded || result.Principal == null) return Redirect(Unit("/login?error=external"));
 
         var p = result.Principal;
         string? provider = null;
         result.Properties?.Items.TryGetValue("provider", out provider);
-        if (provider == null) return Redirect(UnitPath(org, "/login?error=external"));
+        if (provider == null) return Redirect(Unit("/login?error=external"));
         var key = p.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (key == null) return Redirect(UnitPath(org, "/login?error=external"));
+        if (key == null) return Redirect(Unit("/login?error=external"));
 
         // Logins are stored per unit ("unit:key"), so one social account can sign in to several units. Logins saved
         // before that have the bare key; the unit filter on users keeps them to their own unit.
@@ -190,7 +250,7 @@ public class AuthController(
         // Linking this login to a signed-in member's account (from their profile).
         string? linkId = null;
         result.Properties?.Items.TryGetValue("link", out linkId);
-        if (linkId != null) return Redirect(UnitPath(org, "/profile?" + await LinkAsync(linkId, provider, LoginKey(org, key), user)));
+        if (linkId != null) return Redirect(Unit("/profile?" + await LinkAsync(linkId, provider, LoginKey(org, key), user)));
 
         // Confirming identity before opening health forms: the login must be the member's own.
         string? reauthId = null, returnPath = null;
@@ -201,16 +261,16 @@ public class AuthController(
             var back = LocalPath(returnPath);
             var sep = back.Contains('?') ? '&' : '?';
             if (user == null || user.Id.ToString() != reauthId || !user.IsActive || user.IsDeleted)
-                return Redirect(UnitPath(org, back + sep + "reauthError=1"));
+                return Redirect(Unit(back + sep + "reauthError=1"));
             var code = Guid.NewGuid().ToString("N");
             cache.Set("reauth:" + code, user.Id, TimeSpan.FromMinutes(2));
-            return Redirect(UnitPath(org, back + sep + "reauth=" + code));
+            return Redirect(Unit(back + sep + "reauth=" + code));
         }
 
         if (user != null)
         {
-            if (!user.IsActive || user.IsDeleted) return Redirect(UnitPath(org, "/login?error=inactive"));
-            return Redirect(UnitPath(org, "/auth/callback?code=" + Uri.EscapeDataString(IssueCode(user))));
+            if (!user.IsActive || user.IsDeleted) return Redirect(Unit("/login?error=inactive"));
+            return Redirect(Unit("/auth/callback?code=" + Uri.EscapeDataString(IssueCode(user))));
         }
 
         // New to this login: hand the SPA a short-lived signed ticket (in this unit).
@@ -220,9 +280,9 @@ public class AuthController(
         var protectedTicket = Tickets.Protect(System.Text.Json.JsonSerializer.Serialize(ticket), TimeSpan.FromMinutes(30));
         // The email already has an account here: sign in to it with its password to link this login (POST link-existing).
         if (!string.IsNullOrWhiteSpace(email) && await users.FindByEmailAsync(email) is { IsDeleted: false, IsContactOnly: false })
-            return Redirect(UnitPath(org, "/login?link=" + Uri.EscapeDataString(protectedTicket)));
+            return Redirect(Unit("/login?link=" + Uri.EscapeDataString(protectedTicket)));
         // Otherwise: registration.
-        return Redirect(UnitPath(org, "/register?ticket=" + Uri.EscapeDataString(protectedTicket)));
+        return Redirect(Unit("/register?ticket=" + Uri.EscapeDataString(protectedTicket)));
     }
 
     /// <summary>

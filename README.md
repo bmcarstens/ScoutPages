@@ -142,7 +142,9 @@ signed in.
   domain** of its own (`troop4.com`), set on its Admin page (Unit tab): `www.troop4.com` works too, and `www.` is dropped when
   saving. Point the domain's DNS at the site, add it to the certificate, and make the proxy pass the original `Host`
   (or `X-Forwarded-Host`). The site's own host and its subdomains can't be used. Emails link to the custom domain.
-  Social sign-in on a custom domain needs that domain's `/signin-google` (etc.) added to the provider's redirect URIs.
+  Social sign-in on a custom domain (or a unit's subdomain) goes through `PUBLIC_URL`, so only the main site's redirect
+  URIs are registered: the browser starts at `PUBLIC_URL`, the provider returns there, and the member is sent back to the
+  domain they started on (only one of that unit's own addresses) signed in.
   For local testing, `http://troop-12.localhost:4200` works with `npm start` (the dev server allows `*.localhost` and
   forwards the host to the API).
 - **Accounts are per unit.** The same email (or Google/Microsoft account) can have an account in several units, each
