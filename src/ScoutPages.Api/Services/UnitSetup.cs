@@ -49,11 +49,16 @@ public class UnitSetup(IServiceScopeFactory scopes, OrgDirectory orgs, BrandingS
     /// Multi-unit deployments: a new unit from the public units page. The first one becomes the System Admin unit.
     /// Its first account gets every role, as on a new site.
     /// </summary>
+    private readonly SemaphoreSlim creating = new(1, 1);
+
     public async Task<OrgInfo> CreateAsync(string name, string slug, OrgType unitType, string? city = null, string? state = null, CancellationToken ct = default)
     {
         Organization org;
-        using (var scope = scopes.CreateScope())
+        // One at a time: two units created at the same moment must not both become the System Admin unit.
+        await creating.WaitAsync(ct);
+        try
         {
+            using var scope = scopes.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var systemAdmin = !await db.Organizations.AnyAsync(o => o.IsSystemAdmin, ct);
             org = new Organization
@@ -64,8 +69,9 @@ public class UnitSetup(IServiceScopeFactory scopes, OrgDirectory orgs, BrandingS
             };
             db.Organizations.Add(org);
             await db.SaveChangesAsync(ct);
+            await orgs.ReloadAsync(ct);
         }
-        await orgs.ReloadAsync(ct);
+        finally { creating.Release(); }
         var info = orgs.ById(org.Id)!;
         await PrepareAsync(info, isNew: true, ct);
         using (var scope = scopes.CreateScope())

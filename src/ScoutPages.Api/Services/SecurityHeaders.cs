@@ -41,7 +41,9 @@ public class SecurityHeaders(RequestDelegate next)
             h.XFrameOptions = "DENY";
             h["Referrer-Policy"] = "strict-origin-when-cross-origin";
             h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
-            if (!path.StartsWithSegments("/swagger")) h.ContentSecurityPolicy = Policy;
+            // A response that set its own (stricter) policy keeps it: uploaded SVG icons and logos are served with
+            // "default-src 'none'; sandbox", which this must not replace.
+            if (!path.StartsWithSegments("/swagger") && string.IsNullOrEmpty(h.ContentSecurityPolicy)) h.ContentSecurityPolicy = Policy;
             if (string.IsNullOrEmpty(h.CacheControl))
             {
                 if (path.StartsWithSegments("/api") || path.StartsWithSegments("/hubs") || path.StartsWithSegments("/healthz"))

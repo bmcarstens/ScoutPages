@@ -22,7 +22,7 @@ import { userTypeLabels } from '../core/enums';
     <h1>{{ d.title }}: Roster</h1>
     <p class="muted">{{ d.startDateTime | date: 'EEE MMM d, y h:mm a' }} – {{ d.endDateTime | date: 'EEE MMM d h:mm a' }} {{ d.location ? '· ' + d.location : '' }} · {{ d.rows.length }} attending</p>
     <div class="table-wrap"><table>
-      <tr><th>Name</th><th>Rank</th><th>Email</th><th>Swim</th><th>Swim date</th><th>Health form</th><th>Form date</th><th>Allergies</th><th>Emergency contact</th><th>Positions</th>
+      <tr><th>Name</th><th>Rank</th><th>Email</th><th>Swim</th><th>Swim date</th><th>Health form</th><th>Form date</th>@if (d.seesAllergies) { <th>Allergies</th> }<th>Emergency contact</th><th>Positions</th>
         @if (d.canDownloadHealth) { <th class="no-print"></th> }</tr>
       @for (r of d.rows; track r.userId) {
         <tr>
@@ -30,12 +30,12 @@ import { userTypeLabels } from '../core/enums';
           <td>{{ r.rank }}</td><td>{{ r.email }}</td><td>{{ r.swimClassification }}</td><td>{{ r.swimClassificationDate | date: 'shortDate' }}</td>
           <td>{{ r.healthFormType }}</td>
           <td [class.expired]="expired(r.healthFormDate)">{{ r.healthFormDate | date: 'shortDate' }}</td>
-          <td class="small" style="white-space:pre-wrap">{{ r.allergies }}</td>
+          @if (d.seesAllergies) { <td class="small" style="white-space:pre-wrap">{{ r.allergies }}</td> }
           <td>{{ r.emergencyContactName }}<div class="small">{{ r.emergencyContactPhone }}</div><div class="small">{{ r.emergencyContactEmail }}</div></td>
           <td class="small">@for (p of r.positions; track p) { <div>{{ p }}</div> }</td>
           @if (d.canDownloadHealth) { <td class="no-print">@if (r.canDownloadHealth) { <button class="small secondary" (click)="health.open('/api/users/' + r.userId + '/health-document', 'view', r.name + ': health form')">Health form</button> }</td> }
         </tr>        @if (hasAnswers(d, r)) {
-          <tr class="roster-answers"><td [attr.colspan]="d.canDownloadHealth ? 11 : 10" class="small">
+          <tr class="roster-answers"><td [attr.colspan]="(d.canDownloadHealth ? 11 : 10) - (d.seesAllergies ? 0 : 1)" class="small">
             @for (q of d.questions; track q.id; let i = $index) { @if (r.answers[i]) { <span class="roster-answer"><strong>{{ q.text }}:</strong> {{ r.answers[i] }}</span> } }
           </td></tr>
         }

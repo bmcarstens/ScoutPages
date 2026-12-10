@@ -70,6 +70,28 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         });
     }
 
+    /// <summary>
+    /// Site operator (see IsSiteOperator): document encryption and changing its key (STORAGE_ENCRYPTION_NEW_KEY): the
+    /// rotation's state (off, waiting, running, complete, failed) and progress, where the files are, and where the current
+    /// key comes from. No key, key id or credential is returned.
+    /// </summary>
+    [HttpGet("encryption")]
+    public IActionResult Encryption([FromServices] KeyRotationStatus rotation)
+    {
+        if (!IsSiteOperator) return Forbidden();
+        var info = StorageInfo(settings.Storage, storage.EncryptionEnabled);
+        return Ok(new
+        {
+            encrypted = storage.EncryptionEnabled,
+            keySource = settings.Storage.GeneratedKeyFile != null ? "generated" : "environment",
+            newKeySet = !string.IsNullOrWhiteSpace(settings.Storage.NewEncryptionKey),
+            rotationPending = storage.RotationPending,
+            provider = info.FirstOrDefault(s => s.Label == "Provider")?.Value,
+            location = info.FirstOrDefault(s => s.Label == "Location")?.Value,
+            rotation = rotation.Snapshot(),
+        });
+    }
+
     /// <summary>System Manager: the unit's settings and site title.</summary>
     [HttpGet]
     public IActionResult Info()
@@ -345,7 +367,12 @@ public class SystemController(AppDbContext db, AppSettings settings, IDocumentSt
         {
             log.LogWarning(ex, "Test email to {To} failed", parsed.Address);
             // 422, not 502: reverse proxies (Cloudflare, nginx) replace a 502 with their own "Bad Gateway" page, hiding the reason.
-            return UnprocessableEntity(new { error = $"Sending failed: {ex.Message}", from, provider });
+            // The relay's own message (its host, account, policy) is for the site operator, who set it up; a unit's System
+            // Manager gets the kind of failure and where to find the rest.
+            var error = IsSiteOperator
+                ? $"Sending failed: {ex.Message}"
+                : $"Sending failed ({ex.GetType().Name}). The site operator can see the details in the server log.";
+            return UnprocessableEntity(new { error, from, provider });
         }
         await audit.LogAsync("TestEmailSent", detail: $"to={parsed.Address}");
         return Ok(new { sent = provider is "smtp" or "sendgrid" or "mailgun", from, to = parsed.Address, provider });

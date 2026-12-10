@@ -197,6 +197,8 @@ public static class HealthPacket
     private static byte[] UprightJpeg(byte[] bytes)
     {
         using var codec = SKCodec.Create(new MemoryStream(bytes)) ?? throw new InvalidDataException("The photo couldn't be read.");
+        // A small file can claim enormous dimensions (a decompression bomb): check before decoding it at full size.
+        if (IconImage.TooLarge(codec.Info.Width, codec.Info.Height)) throw new InvalidDataException("The photo is too large to read.");
         using var decoded = SKBitmap.Decode(codec) ?? throw new InvalidDataException("The photo couldn't be read.");
         var origin = codec.EncodedOrigin;
         var swap = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;

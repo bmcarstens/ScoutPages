@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.EntityFrameworkCore;
 using ScoutPages.Api.Services;
 using ScoutPages.Core.Entities;
@@ -17,7 +18,8 @@ namespace ScoutPages.Api.Controllers;
 /// </summary>
 [Route("api/units")]
 public class UnitsController(AppDbContext db, AppSettings settings, OrgDirectory orgs, UnitSetup setup, TokenService tokens,
-    Notifier notifier, Audit audit, BrandingStore branding) : ApiControllerBase
+    Notifier notifier, Audit audit, BrandingStore branding, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider dp,
+    DomainVerification domains, Microsoft.Extensions.Caching.Memory.IMemoryCache cache) : ApiControllerBase
 {
     private static object Dto(OrgInfo o) => new { o.Id, o.Slug, o.Name, o.UnitType, o.IsSystemAdmin, o.CustomDomain, o.City, o.State, o.Unlisted };
 
@@ -101,7 +103,9 @@ public class UnitsController(AppDbContext db, AppSettings settings, OrgDirectory
     /// <summary>
     /// Public, multi-unit deployments: creates a unit with the official ranks, positions and awards for its type. The
     /// first unit created is the System Admin unit (type Custom, whatever was asked; suggested name "System Admin" and
-    /// slug "system-admin"). Next, someone creates the unit's first account (which gets every role) at /{slug}/register.
+    /// slug "system-admin"). Next, its creator makes the unit's first account (which gets every role) with the returned
+    /// registerUrl: it carries the unit's claim (see UnitClaims, valid 7 days), so nobody else can register first and take
+    /// the unit over. Limited per client (see RateLimits).
     /// </summary>
     [HttpPost]
     public async Task<IActionResult> Create([FromBody] CreateUnitRequest req)
@@ -115,7 +119,7 @@ public class UnitsController(AppDbContext db, AppSettings settings, OrgDirectory
         var slug = string.IsNullOrWhiteSpace(req.Slug) ? OrgDirectory.Slugify(name) : req.Slug.Trim().ToLowerInvariant();
         if (orgs.SlugProblem(slug) is { } problem) return Problem400(problem);
         var org = await setup.CreateAsync(name, slug, req.UnitType, Place(req.City, 100), Place(req.State, 50));
-        return Ok(new { unit = Dto(org), registerUrl = $"/{org.Slug}/register" });
+        return Ok(new { unit = Dto(org), registerUrl = $"/{org.Slug}/register?claim={Uri.EscapeDataString(UnitClaims.Issue(dp, org.Id))}" });
     }
 
     public record UnitSettingsRequest(string Name, string Slug, OrgType UnitType, string? CustomDomain = null, string? City = null, string? State = null,
@@ -124,7 +128,10 @@ public class UnitsController(AppDbContext db, AppSettings settings, OrgDirectory
     /// <summary>
     /// System Manager: the unit's name, slug (its address), type and (multi-unit deployments) custom domain. Changing
     /// the type shows the other program's ranks and positions (add them from the Admin page); changing the slug changes
-    /// the unit's address. The custom domain is stored without "www." (both forms reach the unit); blank removes it.
+    /// the unit's address. The custom domain is stored without "www." (both forms reach the unit); blank removes it (and any
+    /// domain waiting to be verified) right away. A new domain only waits: it reaches the unit once its DNS TXT record is
+    /// found (POST current/verify-domain, see DomainVerification); until then the unit keeps the domain it had. The answer
+    /// is the unit, with pendingDomain (the record to add) when one is waiting.
     /// </summary>
     [Authorize, HttpPut("current")]
     public async Task<IActionResult> UpdateCurrent([FromBody] UnitSettingsRequest req)
@@ -142,7 +149,15 @@ public class UnitsController(AppDbContext db, AppSettings settings, OrgDirectory
         if (domain != "" && !settings.MultiUnit) return Problem400("Custom domains are for multi-unit sites; this site's address is PUBLIC_URL.");
         if (domain != "" && orgs.DomainProblem(domain, org.Id, settings.PublicUrl) is { } domainProblem) return Problem400(domainProblem);
         var before = $"{org.Name} ({org.Slug}, {org.UnitType}{(org.CustomDomain != null ? ", " + org.CustomDomain : "")})";
-        org.Name = name; org.Slug = slug; org.UnitType = unitType; org.CustomDomain = domain == "" ? null : domain;
+        org.Name = name; org.Slug = slug; org.UnitType = unitType;
+        if (domain == "") { org.CustomDomain = null; org.PendingCustomDomain = null; org.CustomDomainToken = null; }
+        else if (domain != org.CustomDomain && domain != org.PendingCustomDomain)
+        {
+            // Waits for its TXT record; the unit keeps its current domain meanwhile.
+            org.PendingCustomDomain = domain;
+            org.CustomDomainToken = DomainVerification.NewToken();
+            await audit.LogAsync("CustomDomainRequested", "Organization", org.Id, domain);
+        }
         org.City = Place(req.City, 100); org.State = Place(req.State, 50);
         if (req.Unlisted is bool unlisted) org.Unlisted = unlisted;
         await db.SaveChangesAsync();
@@ -153,7 +168,70 @@ public class UnitsController(AppDbContext db, AppSettings settings, OrgDirectory
             await HttpContext.RequestServices.GetRequiredService<UnitCatalog>().AddHealthFormsAsync(unitType);
         await branding.ReloadAsync(org.Id); // the default title is the unit's name
         await audit.LogAsync("UnitSettingsChanged", "Organization", org.Id, $"{before} -> {org.Name} ({org.Slug}, {org.UnitType}{(org.CustomDomain != null ? ", " + org.CustomDomain : "")})");
-        return Ok(Dto(orgs.ById(org.Id)!));
+        return Ok(WithPending(orgs.ById(org.Id)!, org));
+    }
+
+    /// <summary>The unit (Dto) and, for its System Manager, the custom domain waiting for its TXT record.</summary>
+    private object WithPending(OrgInfo info, Organization org) => new
+    {
+        info.Id, info.Slug, info.Name, info.UnitType, info.IsSystemAdmin, info.CustomDomain, info.City, info.State, info.Unlisted,
+        pendingDomain = Pending(org),
+    };
+
+    private static object? Pending(Organization org) => org.PendingCustomDomain is { } d && org.CustomDomainToken is { } t
+        ? new { domain = d, recordName = DomainVerification.RecordName(d), recordValue = DomainVerification.RecordValue(t) }
+        : null;
+
+    /// <summary>System Manager: the unit's verified custom domain and the one waiting for its DNS TXT record, if any.</summary>
+    [Authorize, HttpGet("current/domain")]
+    public async Task<IActionResult> CurrentDomain()
+    {
+        if (!Me.Has(SystemRoles.SystemManager) || Me.EmulatedBy != null) return Forbidden();
+        var org = await db.Organizations.AsNoTracking().FirstAsync(o => o.Id == Tenant.Require.Id);
+        return Ok(new { customDomain = org.CustomDomain, pendingDomain = Pending(org) });
+    }
+
+    /// <summary>
+    /// System Manager: checks DNS for the waiting domain's TXT record ("_scoutpages-verify.&lt;domain&gt;" holding
+    /// "scoutpages-verify=&lt;token&gt;"). Found: the domain becomes the unit's custom domain (replacing any earlier one).
+    /// Not found: 400 naming the record (DNS changes can take a while to show), and the next check waits 10 seconds.
+    /// </summary>
+    [Authorize, HttpPost("current/verify-domain")]
+    public async Task<IActionResult> VerifyDomain(CancellationToken ct)
+    {
+        if (!Me.Has(SystemRoles.SystemManager) || Me.EmulatedBy != null) return Forbidden();
+        var org = await db.Organizations.FirstAsync(o => o.Id == Tenant.Require.Id, ct);
+        if (org.PendingCustomDomain is not { } domain || org.CustomDomainToken is not { } token)
+            return Problem400("No domain is waiting to be verified. Enter one in Custom domain and save first.");
+        var throttle = $"verify-domain:{org.Id}";
+        if (cache.TryGetValue(throttle, out _)) return Problem400("Checked a moment ago. Wait a few seconds and try again.");
+        if (!await domains.HasRecordAsync(domain, token, ct))
+        {
+            cache.Set(throttle, true, TimeSpan.FromSeconds(10)); // not found: the next look waits a little
+            return Problem400($"The TXT record wasn't found. Add a TXT record named {DomainVerification.RecordName(domain)} with the value " +
+                              $"{DomainVerification.RecordValue(token)} at your DNS provider, then try again. New DNS records can take a while to show up.");
+        }
+        // Another unit may have verified it since this one asked.
+        if (orgs.DomainProblem(domain, org.Id, settings.PublicUrl) is { } problem) return Problem400(problem);
+        var before = org.CustomDomain;
+        org.CustomDomain = domain; org.PendingCustomDomain = null; org.CustomDomainToken = null;
+        await db.SaveChangesAsync(ct);
+        await orgs.ReloadAsync(ct);
+        await audit.LogAsync("CustomDomainVerified", "Organization", org.Id, $"{before ?? "none"} -> {domain}");
+        return Ok(new { customDomain = domain, pendingDomain = (object?)null });
+    }
+
+    /// <summary>System Manager: stops waiting for the pending domain (the verified one, if any, stays).</summary>
+    [Authorize, HttpDelete("current/pending-domain")]
+    public async Task<IActionResult> CancelPendingDomain()
+    {
+        if (!Me.Has(SystemRoles.SystemManager) || Me.EmulatedBy != null) return Forbidden();
+        var org = await db.Organizations.FirstAsync(o => o.Id == Tenant.Require.Id);
+        if (org.PendingCustomDomain == null) return NoContent();
+        await audit.LogAsync("CustomDomainRequestCancelled", "Organization", org.Id, org.PendingCustomDomain);
+        org.PendingCustomDomain = null; org.CustomDomainToken = null;
+        await db.SaveChangesAsync();
+        return NoContent();
     }
 
     // ───────────── System Admin unit (multi-unit deployments) ─────────────

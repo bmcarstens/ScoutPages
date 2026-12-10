@@ -18,6 +18,12 @@ public interface IDocumentStorage
     Task<(string Path, bool Encrypted)> StoreAsync(Stream content, string fileName, string contentType, CancellationToken ct = default);
     Task<Stream> OpenAsync(string path, bool encrypted, CancellationToken ct = default);
     Task DeleteAsync(string path, CancellationToken ct = default);
+    /// <summary>STORAGE_ENCRYPTION_NEW_KEY is set and differs from the current key: encrypted files are being moved to it.</summary>
+    bool RotationPending { get; }
+    /// <summary>An encrypted file not yet on the key new files are written with.</summary>
+    Task<bool> NeedsReencryptionAsync(string path, CancellationToken ct = default);
+    /// <summary>Stores an encrypted file again with the key new files are written with; returns the new file's path.</summary>
+    Task<string> ReencryptAsync(string path, CancellationToken ct = default);
 }
 
 /// <summary>

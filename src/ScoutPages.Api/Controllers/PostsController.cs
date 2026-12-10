@@ -210,6 +210,7 @@ public partial class PostsController(AppDbContext db, AccessService access, Anno
     {
         if (!Me.Has(SystemRoles.ContentWriter)) return Forbidden();
         if (string.IsNullOrWhiteSpace(req.Title)) return Problem400("Title is required.");
+        if (await AttachmentProblemAsync(req.DocumentIds, null) is { } attachError) return Problem400(attachError);
         if (await FocusImage.ValidateAsync(db, req.FocusDocumentId, req.DocumentIds) is { } focusError) return Problem400(focusError);
         var (pageSlug, slugError) = await PageSlugAsync(req, null);
         if (slugError != null) return Problem400(slugError);
@@ -265,6 +266,7 @@ public partial class PostsController(AppDbContext db, AccessService access, Anno
             if (await NotOwnUploadsAsync((req.DocumentIds ?? []).Except(attached).ToList())) return Problem400("Attach documents you uploaded yourself.");
             await audit.LogAsync("PostEditedByEditor", "Post", id);
         }
+        if (await AttachmentProblemAsync(req.DocumentIds, id) is { } attachError) return Problem400(attachError);
         if (await FocusImage.ValidateAsync(db, req.FocusDocumentId, req.DocumentIds) is { } focusError) return Problem400(focusError);
         if (ValidateQuestions(req.Questions) is { } qError) return Problem400(qError);
         var (pageSlug, slugError) = await PageSlugAsync(req, id);
@@ -282,6 +284,28 @@ public partial class PostsController(AppDbContext db, AccessService access, Anno
         if (req.Questions != null) await SetQuestionsAsync(id, req.Questions);
         if (firstPublish) { await announce.PostPublishedAsync(post, req.Notify); await db.SaveChangesAsync(); }
         return NoContent();
+    }
+
+    /// <summary>The most documents a post can have attached.</summary>
+    private const int MaxAttachments = 50;
+
+    /// <summary>
+    /// Why the documents can't be attached, or null when they can. Every newly attached document must exist, not be a
+    /// health form, and be one the member can open themselves: attaching shows it to everyone who sees the post (and, on
+    /// a public post, makes it public), so it must not become a way to read or publish someone else's private file (a
+    /// channel or RSVP attachment, a privately shared document).
+    /// </summary>
+    private async Task<string?> AttachmentProblemAsync(List<int>? ids, int? postId)
+    {
+        var wanted = (ids ?? []).Distinct().ToList();
+        if (wanted.Count > MaxAttachments) return $"Attach at most {MaxAttachments} documents.";
+        var attached = postId is int pid ? await db.PostDocuments.Where(d => d.PostId == pid).Select(d => d.DocumentId).ToListAsync() : new List<int>();
+        foreach (var did in wanted.Except(attached))
+        {
+            var doc = await db.Documents.FindAsync(did);
+            if (doc == null || doc.IsHealth || !await access.CanViewDocumentAsync(doc)) return "Attachment not found.";
+        }
+        return null;
     }
 
     /// <summary>

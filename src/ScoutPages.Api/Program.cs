@@ -30,6 +30,8 @@ if (string.IsNullOrWhiteSpace(settings.Storage.EncryptionKey))
     settings.Storage.GeneratedKeyFile = Path.GetFullPath(Path.Combine(dataProtectionPath, "storage.key"));
     settings.Storage.EncryptionKey = DocumentStorage.LoadOrCreateKey(settings.Storage.GeneratedKeyFile);
 }
+// Changing the key: a malformed STORAGE_ENCRYPTION_NEW_KEY stops the server here, before any file is written with it.
+if (!string.IsNullOrWhiteSpace(settings.Storage.NewEncryptionKey)) DocumentStorage.ParseNewKey(settings.Storage.NewEncryptionKey);
 builder.Services.AddSingleton(settings);
 builder.Services.AddSingleton(settings.Storage);
 builder.Services.AddSingleton(settings.Email);
@@ -122,6 +124,8 @@ if (!string.IsNullOrWhiteSpace(settings.Auth.GoogleClientId))
         o.ClientId = settings.Auth.GoogleClientId;
         o.ClientSecret = settings.Auth.GoogleClientSecret;
         o.ClaimActions.MapJsonKey("picture", "picture");
+        // Whether Google has checked the address (see AuthController.EmailVerified).
+        o.ClaimActions.MapJsonKey("email_verified", "email_verified");
     });
 if (!string.IsNullOrWhiteSpace(settings.Auth.FacebookAppId))
     auth.AddFacebook(o =>
@@ -190,6 +194,9 @@ builder.Services.AddHostedService<EmailWorker>();
 builder.Services.AddHostedService<ScheduledAnnouncements>();
 builder.Services.AddHostedService<ReminderService>();
 builder.Services.AddHostedService<StorageEncryptionService>();
+// Re-encrypts stored documents with STORAGE_ENCRYPTION_NEW_KEY (progress on Admin > Environment).
+builder.Services.AddSingleton<KeyRotationStatus>();
+builder.Services.AddHostedService<KeyRotationService>();
 builder.Services.AddScoped<SignInAttempts>();
 
 // ─── App services ───────────────────────────────────────────────────────────
@@ -221,6 +228,7 @@ builder.Services.AddSingleton<BrandingStore>();
 builder.Services.AddScoped<SiteAssets>();
 builder.Services.AddScoped<ListImport>();
 builder.Services.AddSingleton<IconFetcher>();
+builder.Services.AddSingleton<DomainVerification>();
 builder.Services.AddSignalR();
 builder.Services.AddControllers().AddJsonOptions(o =>
 {
@@ -259,12 +267,10 @@ builder.WebHost.ConfigureKestrel(k =>
 // Strict-Transport-Security on HTTPS responses (behind a proxy, X-Forwarded-Proto says it was HTTPS). Not includeSubDomains:
 // other sites on the same domain may not use HTTPS.
 builder.Services.AddHsts(o => { o.MaxAge = TimeSpan.FromDays(365); o.IncludeSubDomains = false; });
-builder.Services.Configure<ForwardedHeadersOptions>(o =>
-{
-    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
-    o.KnownIPNetworks.Clear();
-    o.KnownProxies.Clear();
-});
+// Forwarded headers only from trusted proxies (TRUSTED_PROXIES; default loopback and private networks), and limits per
+// client on sign-in, registration and creating units.
+builder.Services.Configure<ForwardedHeadersOptions>(TrustedProxies.Configure);
+RateLimits.Add(builder.Services);
 var corsOrigins = (Environment.GetEnvironmentVariable("CORS_ORIGINS") ?? "http://localhost:4200")
     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.WithOrigins(corsOrigins).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
@@ -330,13 +336,15 @@ if (apiDocsEnabled)
 app.UseDefaultFiles();
 app.UseStaticFiles();
 app.UseCors();
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseMiddleware<TenantMiddleware>();
 app.UseMiddleware<CurrentUserMiddleware>();
 app.UseMiddleware<FeatureGate>();
 app.UseAuthorization();
 app.MapControllers();
-app.MapHub<MessagingHub>("/hubs/messaging");
+// Live connections close when their sign-in expires, instead of receiving messages for as long as they stay open.
+app.MapHub<MessagingHub>("/hubs/messaging", o => o.CloseOnAuthenticationExpiration = true);
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }))
     .WithSummary("Health check for Docker and load balancers.").WithTags("Health");
 app.MapFallbackToFile("index.html");

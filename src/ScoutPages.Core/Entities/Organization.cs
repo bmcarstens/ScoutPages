@@ -20,6 +20,13 @@ public class Organization
     /// Null when the unit only uses its slug.
     /// </summary>
     public string? CustomDomain { get; set; }
+    /// <summary>
+    /// A custom domain the unit asked for but hasn't proved it controls yet (a DNS TXT record with CustomDomainToken, see
+    /// DomainVerification). It reaches the unit only once verified, when it becomes CustomDomain.
+    /// </summary>
+    public string? PendingCustomDomain { get; set; }
+    /// <summary>The value the pending domain's TXT record must hold (random, URL-safe).</summary>
+    public string? CustomDomainToken { get; set; }
     /// <summary>Where the unit meets, shown on the units page and searched there.</summary>
     public string? City { get; set; }
     /// <summary>State or province, as entered ("IL", "Illinois").</summary>

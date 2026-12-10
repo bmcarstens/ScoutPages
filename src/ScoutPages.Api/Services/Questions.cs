@@ -78,7 +78,6 @@ public static class Questions
             : string.Join(", ", chosen);
     }
 
-    /// <summary>A CSV field, quoted when needed.</summary>
-    public static string Csv(string? v) =>
-        v == null ? "" : v.Contains(',') || v.Contains('"') || v.Contains('\n') || v.Contains('\r') ? $"\"{v.Replace("\"", "\"\"")}\"" : v;
+    /// <summary>A CSV field, quoted when needed, never run as a formula (see CsvCell).</summary>
+    public static string Csv(string? v) => CsvCell.Of(v);
 }

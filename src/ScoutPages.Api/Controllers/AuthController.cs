@@ -24,7 +24,7 @@ public class AuthController(
     UserManager<User> users, SignInManager<User> signIn, AppDbContext db, TokenService tokens,
     IMemoryCache cache, IDataProtectionProvider dp, AppSettings settings, IAuthenticationSchemeProvider schemes, BrandingStore branding, Notifier notifier,
     OrgDirectory orgs, Audit audit, MfaService mfa, LocalLogin localLogin, LinkedAccounts linked, WelcomeMessages welcome, Reauth reauth,
-    EmailConfirmation confirmation, ContactInvitations contactInvites, SignInAttempts attempts) : ApiControllerBase
+    EmailConfirmation confirmation, ContactInvitations contactInvites, SignInAttempts attempts, InvitationTokens invitationTokens) : ApiControllerBase
 {
     private ITimeLimitedDataProtector Tickets => dp.CreateProtector("registration-ticket").ToTimeLimitedDataProtector();
     /// <summary>Linking a social login to a signed-in account: "userId:orgId", valid for a few minutes.</summary>
@@ -177,7 +177,8 @@ public class AuthController(
 
         // New to this login: hand the SPA a short-lived signed ticket (in this unit).
         var email = p.FindFirstValue(ClaimTypes.Email);
-        var ticket = new RegistrationTicket(provider, key, email, p.FindFirstValue(ClaimTypes.Name), p.FindFirstValue("picture"), org.Id);
+        var ticket = new RegistrationTicket(provider, key, email, p.FindFirstValue(ClaimTypes.Name), p.FindFirstValue("picture"), org.Id,
+            EmailVerified(provider, p));
         var protectedTicket = Tickets.Protect(System.Text.Json.JsonSerializer.Serialize(ticket), TimeSpan.FromMinutes(30));
         // The email already has an account here: sign in to it with its password to link this login (POST link-existing).
         if (!string.IsNullOrWhiteSpace(email) && await users.FindByEmailAsync(email) is { IsDeleted: false, IsContactOnly: false })
@@ -185,6 +186,20 @@ public class AuthController(
         // Otherwise: registration.
         return Redirect(UnitPath(org, "/register?ticket=" + Uri.EscapeDataString(protectedTicket)));
     }
+
+    /// <summary>
+    /// Whether the provider vouches that the sign-in's email address belongs to whoever signed in. Only then does it count
+    /// as proof of the address (confirmed without a link, claiming an emergency contact's account). Microsoft's isn't:
+    /// with the "common" tenant, any organization's administrator can put any address on an account ("nOAuth"). Google
+    /// says so per account (email_verified); Apple only gives addresses it has checked. Facebook gives no such promise.
+    /// Unverified addresses still fill in the sign-up form, and are confirmed by the emailed link like a typed one.
+    /// </summary>
+    private static bool EmailVerified(string provider, ClaimsPrincipal p) => provider switch
+    {
+        "Google" => string.Equals(p.FindFirstValue("email_verified"), "true", StringComparison.OrdinalIgnoreCase),
+        "Apple" => true,
+        _ => false,
+    };
 
     /// <summary>A path in this site to come back to: starts with one slash, else the home page.</summary>
     private static string LocalPath(string? path) =>
@@ -466,14 +481,21 @@ public class AuthController(
         // Manager who still holds that role, approves the account. It only works for the invited address.
         Invitation? invite = null;
         User? claim = null;
+        // A link the sender copied (see InvitationTokens.SharedLink) opens the invitation but doesn't prove the address:
+        // the sender saw it too.
+        var sharedLink = false;
         if (!string.IsNullOrWhiteSpace(req.Invite))
         {
-            var hash = InvitationsController.Hash(req.Invite);
+            var (inviteToken, shared) = invitationTokens.Open(req.Invite);
+            sharedLink = shared;
+            var hash = InvitationsController.Hash(inviteToken);
             invite = await db.Invitations.Include(i => i.InvitedBy)
                 .FirstOrDefaultAsync(i => i.TokenHash == hash && i.AcceptedAt == null && i.ExpiresAt > DateTime.UtcNow);
             if (invite == null) return Problem400("This invitation link is invalid or has expired. Ask for a new one.");
             if (!string.Equals(invite.Email, email, StringComparison.OrdinalIgnoreCase))
                 return Problem400($"This invitation was sent to {invite.Email}. Sign up with that address.");
+            if (sharedLink && invite.ClaimUserId != null)
+                return Problem400($"Open the link in the email sent to {invite.Email} to claim this emergency contact account.");
         }
         // An emergency contact's invitation: their contact-only account becomes theirs.
         if (invite?.ClaimUserId is int claimId)
@@ -481,7 +503,7 @@ public class AuthController(
         // An emergency contact signing up with Google, Microsoft, Apple or Facebook with the address they were listed with (the
         // provider proves it): they claim the account made for them, keeping their emergency contact links, as the
         // invitation would (and it's used up, approving them if it would have).
-        if (claim == null && invite == null && ticket?.Email != null && email != null
+        if (claim == null && invite == null && ticket is { Email: not null, EmailVerified: true } && email != null
             && await users.FindByEmailAsync(email) is { IsContactOnly: true, IsDeleted: false } social)
         {
             claim = social;
@@ -499,6 +521,12 @@ public class AuthController(
             return Problem400($"{email} was added here as an emergency contact. We've emailed that address a link to claim the account: open it to finish signing up.");
         }
 
+        // The member type an invitation was sent for (chosen by whoever sent it), or a claimed emergency contact account's own:
+        // signing up can't change it.
+        UserType? fixedType = invite?.UserType ?? (claim != null && UserTypeNames.IsSingle(claim.UserType) ? (UserType?)claim.UserType : null);
+        if (fixedType is { } ft && req.UserType != ft)
+            return Problem400($"This invitation is for {UserTypeNames.WithArticle(ft)} account.");
+
         var errors = new List<string>();
         var userName = req.UserName?.Trim();
         if (!string.IsNullOrEmpty(userName))
@@ -515,6 +543,8 @@ public class AuthController(
             errors.Add("Gender is required for youth and registered leaders.");
         if (req.Allergies?.Trim().Length > 1000) errors.Add("Allergies can be at most 1000 characters.");
         if (req.ScoutAccountId?.Trim().Length > 50) errors.Add($"{branding.Current.MemberIdLabel} can be at most 50 characters.");
+        if (req.UnitId != null && !await db.Units.AnyAsync(u => u.Id == req.UnitId && u.OrgType == UnitType))
+            errors.Add("Choose one of this unit's dens or patrols.");
         if (req.UserType == UserType.Scout && req.RankId == null) errors.Add("Rank is required for youth.");
         else if (req.UserType == UserType.Scout && !await db.Ranks.AnyAsync(r => r.Id == req.RankId && r.OrgType == UnitType))
             errors.Add($"Choose a {UnitType.ToString().ToLowerInvariant()} rank.");
@@ -522,10 +552,13 @@ public class AuthController(
 
         await using var tx = await db.Database.BeginTransactionAsync();
         var isFirst = !await db.Users.AnyAsync();
+        // Multi-unit: a new unit's first account (every role) is its creator's, who has the unit's claim (see UnitClaims).
+        if (isFirst && settings.MultiUnit && !UnitClaims.Valid(dp, req.Claim, Tenant.Require.Id))
+            return Problem400("This unit hasn't been set up yet. Its first account is made by whoever created the unit, with the link they got then.");
         if (string.IsNullOrEmpty(userName)) userName = claim?.UserName ?? await UserNames.SuggestAsync(db, email, req.DisplayName);
         var user = claim ?? new User();
         user.Email = email; user.UserName = userName;
-        user.EmailConfirmed = email != null && (ticket?.Email != null || invite != null);
+        user.EmailConfirmed = email != null && (ticket is { Email: not null, EmailVerified: true } || invite is { } && !sharedLink);
         user.DisplayName = req.DisplayName!.Trim();
         user.Phone = string.IsNullOrWhiteSpace(req.Phone) ? user.Phone : req.Phone; // a claimed contact keeps the phone they were listed with
         user.Address = req.Address;
@@ -534,8 +567,9 @@ public class AuthController(
         user.UnitId = req.UnitId; user.TimeZone = req.TimeZone;
         user.Allergies = string.IsNullOrWhiteSpace(req.Allergies) ? null : req.Allergies.Trim();
         user.ScoutAccountId = string.IsNullOrWhiteSpace(req.ScoutAccountId) ? null : req.ScoutAccountId.Trim();
-        // The unit approves everyone who registers (Admin > Unit > Sign-in; off by default).
-        var unitApproves = !isFirst && !autoApprove && await Registration.AutoApproveAsync(db);
+        // The unit approves new youth, Unit Adults and External Adults as they register (Admin > Unit > Sign-in; off by
+        // default). Registered leaders always wait for a User Manager (or a manager's invitation).
+        var unitApproves = !isFirst && !autoApprove && Registration.AutoApprovable(req.UserType) && await Registration.AutoApproveAsync(db);
         user.ApprovedAt = isFirst || autoApprove || unitApproves ? DateTime.UtcNow : null;
         user.ApprovedByUserId = autoApprove ? invite!.InvitedByUserId : null;
         user.SocialProviderId = ticket == null ? null : $"{ticket.Provider}:{ticket.Key}";
@@ -866,7 +900,8 @@ public class AuthController(
         catch { return null; }
     }
 
-    public record RegistrationTicket(string Provider, string Key, string? Email, string? Name, string? Picture, int OrgId);
+    /// <param name="EmailVerified">The provider vouches for Email (see EmailVerified); false in tickets made before it was added.</param>
+    public record RegistrationTicket(string Provider, string Key, string? Email, string? Name, string? Picture, int OrgId, bool EmailVerified = false);
 
     /// <summary>A social login's key within a unit.</summary>
     private static string LoginKey(OrgInfo org, string key) => $"{org.Id}:{key}";
@@ -879,5 +914,5 @@ public class AuthController(
     public record RegisterRequest(
         string? Ticket, string? Email, string? Password, string? DisplayName, string? Phone, string? Address,
         UserType UserType, DateOnly? DateOfBirth, string? Gender, int? RankId, int? UnitId, string? TimeZone, string? Allergies = null,
-        string? Invite = null, string? ScoutAccountId = null, string? UserName = null);
+        string? Invite = null, string? ScoutAccountId = null, string? UserName = null, string? Claim = null);
 }

@@ -70,7 +70,7 @@ public class AttendanceController(AppDbContext db, AccessService access) : ApiCo
         if (format == "csv")
         {
             var csv = new System.Text.StringBuilder("Name,Den/Patrol,RSVP,Present,Checked in (UTC),How\r\n");
-            static string Cell(string? v) => "\"" + (v ?? "").Replace("\"", "\"\"") + "\"";
+            static string Cell(string? v) => CsvCell.Of(v);
             foreach (var p in people)
                 csv.Append(string.Join(",", Cell(p.DisplayName), Cell(p.unit), Cell(p.rsvpStatus?.ToString()), p.present ? "Yes" : "No",
                     Cell(p.checkedInAt?.ToString("yyyy-MM-dd HH:mm")), Cell(p.present ? (p.selfCheckIn ? "Self check-in" : "Marked by " + p.recordedBy) : ""))).Append("\r\n");

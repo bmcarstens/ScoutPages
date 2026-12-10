@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
 using ScoutPages.Api.Services;
 using ScoutPages.Infrastructure.Data;
 
@@ -44,9 +45,14 @@ public class MessagingHub(AppDbContext db, CurrentUser cu, AccessService access)
         return base.OnDisconnectedAsync(exception);
     }
 
+    /// <summary>
+    /// Starts receiving a channel's live messages. The channel must be one of this unit's (the database's unit filter
+    /// decides): group names use the channel's id alone, and a Youth Protection Officer may view any channel of their own
+    /// unit, so without this check one unit's officer could listen to another unit's channels by guessing ids.
+    /// </summary>
     public async Task JoinChannel(int channelId)
     {
-        if (!await EnsureUserAsync() || !await access.CanViewChannelAsync(channelId))
+        if (!await EnsureUserAsync() || !await db.Channels.AnyAsync(c => c.Id == channelId) || !await access.CanViewChannelAsync(channelId))
             throw new HubException("Not allowed.");
         await Groups.AddToGroupAsync(Context.ConnectionId, ChannelGroup(channelId));
     }

@@ -52,6 +52,26 @@ public static class UserTypeNames
         UserType.ExternalAdult => "External Adult",
         _ => t.ToString()
     };
+
+    /// <summary>The name with "a" or "an": "a Scout", "an External Adult".</summary>
+    public static string WithArticle(UserType t) => (Of(t).StartsWith('E') ? "an " : "a ") + Of(t);
+
+    /// <summary>One of the five member types an account can have (not None, not a combination).</summary>
+    public static bool IsSingle(UserType t) =>
+        t is UserType.Scout or UserType.UnitAdult or UserType.RegisteredLeader or UserType.ExternalRegisteredLeader or UserType.ExternalAdult;
+
+    /// <summary>
+    /// How much a member type can do, for "the same or less": Unit Registered Leader 4, External Registered Leader 3, Unit
+    /// Adult and External Adult 2, Scout 1 (0 for anything else). An invitation can be for a type up to the inviter's own.
+    /// </summary>
+    public static int Rank(UserType t) => t switch
+    {
+        UserType.RegisteredLeader => 4,
+        UserType.ExternalRegisteredLeader => 3,
+        UserType.UnitAdult or UserType.ExternalAdult => 2,
+        UserType.Scout => 1,
+        _ => 0,
+    };
 }
 
 /// <summary>Kinds of automatic email a member can turn off (User.EmailOptOut). Messages people send and account email always come.</summary>

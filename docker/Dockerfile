@@ -44,8 +44,11 @@ COPY --from=api /app ./
 COPY --from=web /web/dist/web/browser ./wwwroot
 
 # Mappable locations: /data/db (SQLite), /data/storage (local documents and images), /data/keys (sign-in keys).
-# The folders are writable by any user, so the container can run as the host's user (e.g. TrueNAS apps, 568).
-RUN mkdir -p /data/db /data/storage /data/keys && chown -R app:app /data && chmod -R 0777 /data
+# The folders are writable by any user, so the container can run as the host's user (e.g. TrueNAS apps, 568) on new
+# volumes (bind mounts keep the host folder's own permissions: make those owned by that user, mode 750). The sticky bit
+# (1777, as /tmp) means a file can only be deleted or replaced by the user that made it: another user id can't swap
+# the sign-in keys or the database. The app itself must list /data/keys, so the folders stay readable.
+RUN mkdir -p /data/db /data/storage /data/keys && chown -R app:app /data && chmod 0755 /data && chmod 1777 /data/db /data/storage /data/keys
 VOLUME ["/data/db", "/data/storage", "/data/keys"]
 
 ENV ASPNETCORE_URLS=http://+:8080 \

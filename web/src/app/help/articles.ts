@@ -101,12 +101,12 @@ own profile. You get an email when you're approved. People invited by a User Man
     body: r => `
 Open **[Profile](/profile)** from the menu under your name. It has tabs:
 
-- **Profile**: your name, phone, address, (optionally) your member ID (such as your Scoutbook ID), family and emergency
+- **Profile**: your name, phone, address (only you and User Managers see it), (optionally) your member ID (such as your Scoutbook ID), family and emergency
   contacts, awards and which emails you get. Add, change or **remove your photo** at the top; it's shown on your profile
   card, in messages and on event attendee lists. Without a photo, the patch of your highest position is shown instead
   (or your initials if you have none).
-- **Health & safety**: your health form, swim classification and **allergies**. Allergies are shown to
-  leaders${isYouth(r) ? ' and your parents and guardians' : ''} and on event rosters so they can plan meals and activities.
+- **Health & safety**: your health form, swim classification and **allergies**. Allergies are only shown to you and
+  the Health Officers (the unit's, and an event's Health Officer for the events you attend), who plan for them.
 - **Security**: connect a Google, Microsoft, Apple or Facebook account, turn on two-step verification for extra security, or
   [delete your account](/help/delete-account).
 
@@ -140,8 +140,10 @@ note and choose **Send invitation**.
 - The link only works for that email address and expires after 14 days. You can **Resend** (a fresh link) or
   **Revoke** it from the list below the form.
 - You can also copy the link and send it yourself: choose the copy button next to an open invitation in the list.
+- Choose their **member type** (yours or less: a Unit Adult can invite youth and adults, not leaders). They sign up as
+  that type and can't change it.
 - Once they sign up, a User Manager approves the account (unless a User Manager sent the invitation, or the unit
-  approves new members automatically).`,
+  approves new youth and adults automatically; registered leaders always wait).`,
   },
   {
     slug: 'switch-units', topic: 'Getting started', title: 'Switching between units',
@@ -389,8 +391,8 @@ returned.`,
     types: UserType.RegisteredLeader, roles: [Roles.UserManager, Roles.HealthOfficer, Roles.SystemManager],
     body: () => `
 **[Members](/members)** (under your name) lists everyone in the unit. Open a member to see their contact details,
-guardians, emergency contacts, allergies, rank, positions and awards. Health forms aren't shown here: only the Health
-Officer can open them.`,
+guardians, emergency contacts, rank, positions and awards. A member's home address is shown only to User Managers, and
+their allergies only to Health Officers. Health forms aren't shown here: only the Health Officer can open them.`,
   },
   {
     slug: 'youth-protection-online', topic: 'Leaders', title: 'Youth Protection on the site',
@@ -437,7 +439,8 @@ From an event's page:
   leader when male youth attend, at least two registered leaders, and, when **Drivers needed** is ticked, enough seats in
   the leaders' vehicles for everyone. On **Events**, a green ✔ means all is covered; a red badge shows what's short:
   👧 female leader, 👦 male leader, 🚙 drivers, 👥 two-deep leadership.
-- **Roster**: print it (answers on a second line) or download it as Excel or CSV, with emergency contacts and allergies.
+- **Roster**: print it (answers on a second line) or download it as Excel or CSV, with emergency contacts (and allergies,
+  for Health Officers and the event's Health Officer).
   Downloads are named with the event's title and start date.
 - **Attendance**: mark who's there and download it as CSV. The **QR code** can be printed for a sign-in table.`,
   },
@@ -537,8 +540,9 @@ Check who they are, correct their member type if needed, and approve them. They'
 
 People you invite yourself are approved as soon as they sign up.
 
-A System Manager can choose to approve everyone who registers automatically (Admin → Unit → Sign-in → **New members**).
-You still get an email for each new member then, so you can check who joined and deactivate anyone who shouldn't be there.`,
+A System Manager can choose to approve new youth, Unit Adults and External Adults automatically when they register
+(Admin → Unit → Sign-in → **New members**). Registered leaders (of the unit or external) always wait for you. You still get
+an email for each new member then, so you can check who joined and deactivate anyone who shouldn't be there.`,
   },
   {
     slug: 'roles-and-links', topic: 'User Manager', title: 'Roles, guardians and member types',

@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
 import { Auth } from '../core/auth';
+import { userTypeLabels, userTypeOptions, userTypeRank } from '../core/enums';
 
 /**
  * Any approved member can invite people. User/System Managers' invitations approve the account on sign-up, and they can
@@ -26,14 +27,20 @@ import { Auth } from '../core/auth';
     <div class="row">
       <label>Email * <input name="email" type="email" [(ngModel)]="m.email" required></label>
       <label>Name (optional) <input name="name" [(ngModel)]="m.displayName"></label>
+      <label>Member type *
+        <select name="userType" [(ngModel)]="m.userType" required>
+          <option [ngValue]="null" disabled>Choose…</option>
+          @for (t of typeOptions(); track t.value) { <option [ngValue]="t.value">{{ t.label }}</option> }
+        </select></label>
     </div>
+    <p class="small muted">They sign up as this type and can't change it. You can invite your own type or less.</p>
     <label>Personal note (optional) <textarea name="msg" [(ngModel)]="m.message" maxlength="500" style="min-height:60px"></textarea></label>
     <p class="small muted">{{ unitAutoApprove()
       ? 'This unit approves new members as they register, so people you invite can use the site as soon as they sign up.'
       : manager()
       ? 'Because you are a ' + managerRole() + ', people you invite can use the site as soon as they sign up.'
       : 'After they sign up, a User Manager approves their account before they can see more than public content.' }}</p>
-    <button type="submit" [disabled]="busy() || !m.email">Send invitation</button>
+    <button type="submit" [disabled]="busy() || !m.email || !m.userType">Send invitation</button>
   </form>
 
   @if (manager()) {
@@ -45,6 +52,11 @@ import { Auth } from '../core/auth';
       <div class="row" style="align-items:end">
         <label>CSV file <input #csvInput type="file" accept=".csv,text/csv" (change)="pick($any($event.target).files?.[0])"></label>
       </div>
+      <label>Member type for everyone in the file *
+        <select [(ngModel)]="bulkType" (ngModelChange)="bulk.set(null); importCsv(false)">
+          <option [ngValue]="null" disabled>Choose…</option>
+          @for (t of typeOptions(); track t.value) { <option [ngValue]="t.value">{{ t.label }}</option> }
+        </select></label>
       <label>Personal note for everyone (optional) <textarea [(ngModel)]="bulkMessage" maxlength="500" style="min-height:60px"></textarea></label>
       @if (bulk(); as b) {
         <p class="small">
@@ -68,7 +80,7 @@ import { Auth } from '../core/auth';
       }
       <div class="actions" style="margin-top:8px">
         @if (bulk() && !bulk().sent && bulk().toInvite) {
-          <button (click)="importCsv(true)" [disabled]="busy()">Send {{ bulk().toInvite }} invitation{{ bulk().toInvite === 1 ? '' : 's' }}</button>
+          <button (click)="importCsv(true)" [disabled]="busy() || !bulkType">Send {{ bulk().toInvite }} invitation{{ bulk().toInvite === 1 ? '' : 's' }}</button>
         }
         @if (file()) { <button class="secondary" (click)="clearCsv(csvInput)" [disabled]="busy()">Clear</button> }
       </div>
@@ -77,10 +89,11 @@ import { Auth } from '../core/auth';
 
   <h2>{{ seesAll() ? 'All invitations' : 'Your invitations' }}</h2>
   <div class="table-wrap"><table>
-    <tr><th>Email</th><th>Name</th>@if (seesAll()) { <th>Invited by</th> }<th>Sent</th><th>Status</th><th></th></tr>
+    <tr><th>Email</th><th>Name</th><th>Type</th>@if (seesAll()) { <th>Invited by</th> }<th>Sent</th><th>Status</th><th></th></tr>
     @for (i of invites(); track i.id) {
       <tr>
-        <td>{{ i.email }}</td><td>{{ i.displayName }}@if (i.isContactClaim) { <div><span class="badge" title="Listed as an emergency contact: signing up claims that account">Emergency contact</span></div> }</td>@if (seesAll()) { <td>{{ i.invitedBy }}</td> }
+        <td>{{ i.email }}</td><td>{{ i.displayName }}@if (i.isContactClaim) { <div><span class="badge" title="Listed as an emergency contact: signing up claims that account">Emergency contact</span></div> }</td>
+        <td>{{ i.userType ? typeLabels[i.userType] : 'Any' }}</td>@if (seesAll()) { <td>{{ i.invitedBy }}</td> }
         <td>{{ i.createdAt | date: 'mediumDate' }}</td>
         <td>
           <div class="badges">@switch (i.status) {
@@ -105,7 +118,7 @@ import { Auth } from '../core/auth';
             <button class="small secondary" (click)="resend(i)" [disabled]="busy()">Resend</button>
             <button class="small danger" (click)="revoke(i)" [disabled]="busy()">Revoke</button></span> }</td>
       </tr>
-    } @empty { <tr><td colspan="6" class="muted">No invitations yet.</td></tr> }
+    } @empty { <tr><td colspan="7" class="muted">No invitations yet.</td></tr> }
   </table></div>`,
   styles: `.icon-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 2.1rem; }`,
 })
@@ -120,7 +133,12 @@ export class InvitePage {
   private location = inject(Location);
   /** The full address of a link path from the server, with the unit's /slug/ when the site uses one. */
   private full = (path: string) => location.origin + this.location.prepareExternalUrl(path);
-  m = { email: '', displayName: '', message: '' };
+  m: { email: string; displayName: string; message: string; userType: number | null } = { email: '', displayName: '', message: '', userType: null };
+  typeLabels = userTypeLabels;
+  /** Member types an invitation from you can be for: your own (as you have access) or less. */
+  typeOptions = () => userTypeOptions.filter(t => userTypeRank(t.value) <= userTypeRank(this.auth.me()?.userType ?? 0));
+  /** The member type everyone in a CSV file is invited as. */
+  bulkType: number | null = null;
   manager = () => this.auth.has(this.auth.roles.UserManager) || this.auth.has(this.auth.roles.SystemManager);
   seesAll = () => this.manager() || this.auth.isYpo();
   file = signal<File | null>(null);
@@ -166,7 +184,7 @@ export class InvitePage {
       const r = await this.api.post('/api/invitations', this.m);
       this.link.set(this.full(r.link)); this.linkFromList.set(false);
       const to = this.m.email;
-      this.m = { email: '', displayName: '', message: '' };
+      this.m = { email: '', displayName: '', message: '', userType: this.m.userType };
       return `Invitation sent to ${to}.`;
     });
   }
@@ -186,15 +204,17 @@ export class InvitePage {
 
   pick(f: File | undefined) {
     this.file.set(f ?? null); this.bulk.set(null);
-    if (f) this.importCsv(false);
+    if (f) this.importCsv(false); // once a member type is chosen
   }
 
   /** Checks the file (send=false) or sends the invitations. */
   importCsv(send: boolean) {
     const f = this.file();
     if (!f) return;
+    if (!this.bulkType) return; // checked when the member type is chosen
     this.run(async () => {
-      const r = await this.api.upload(`/api/invitations/import?send=${send}`, f, { message: this.bulkMessage.trim() || null });
+      const r = await this.api.upload(`/api/invitations/import?send=${send}`, f,
+        { message: this.bulkMessage.trim() || null, userType: String(this.bulkType) });
       this.bulk.set(r);
       if (send) return `${r.sent} invitation${r.sent === 1 ? '' : 's'} sent.`;
       return r.toInvite ? 'Check the list below, then send.' : 'Nobody in this file can be invited.';

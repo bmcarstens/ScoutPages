@@ -13,26 +13,43 @@ public class EquipmentController(AppDbContext db, AccessService access, Equipmen
 {
     private bool IsQm => Me.Has(SystemRoles.Quartermaster);
 
+    /// <summary>
+    /// Sees the titles of draft events (unpublished, or before their show-on date) on checkouts: those who see draft
+    /// events anyway, and Quartermasters, who make equipment available for events. Others see "Unpublished event".
+    /// </summary>
+    private bool SeesDraftEvents => IsQm || Me.Has(SystemRoles.EventManager) || Me.Has(SystemRoles.ContentWriter) || Me.Has(SystemRoles.HealthOfficer);
+    private const string DraftEventTitle = "Unpublished event";
+
     /// <summary>All equipment with who has each item checked out.</summary>
     [HttpGet]
     public async Task<IActionResult> List([FromQuery] bool includeRetired = false)
     {
+        var drafts = SeesDraftEvents;
+        var now = DateTime.UtcNow;
         var q = db.Equipment.AsNoTracking();
         if (!includeRetired) q = q.Where(e => e.DateRetired == null);
         return Ok(await q.OrderBy(e => e.Title).Select(e => new
         {
             e.Id, e.Title, e.AssetTag, e.Type, e.MemberCheckout, e.Condition, e.Location, e.DateAcquired, e.DateRetired,
             checkout = e.Checkouts.Where(c => c.CheckinDate == null && !c.IsDeleted)
-                .Select(c => new { c.Id, c.UserId, c.User.DisplayName, c.CheckoutDate, c.EventId, eventTitle = c.Event!.Title }).FirstOrDefault()
+                .Select(c => new { c.Id, c.UserId, c.User.DisplayName, c.CheckoutDate, c.EventId,
+                    eventTitle = c.Event == null ? null
+                        : drafts || (c.Event.IsPublished && (c.Event.ShowOn == null || c.Event.ShowOn <= now)) ? c.Event.Title : DraftEventTitle }).FirstOrDefault()
         }).ToListAsync());
     }
 
     /// <summary>Every checkout of an item, with conditions and check-in notes.</summary>
     [HttpGet("{id:int}/history")]
-    public async Task<IActionResult> History(int id) =>
-        Ok(await db.EquipmentCheckouts.AsNoTracking().Where(c => c.EquipmentId == id).OrderByDescending(c => c.CheckoutDate)
-            .Select(c => new { c.Id, c.UserId, c.User.DisplayName, c.CheckoutDate, c.CheckoutCondition, c.CheckinDate, c.CheckinCondition, c.CheckinNotes, c.EventId, eventTitle = c.Event!.Title })
+    public async Task<IActionResult> History(int id)
+    {
+        var drafts = SeesDraftEvents;
+        var now = DateTime.UtcNow;
+        return Ok(await db.EquipmentCheckouts.AsNoTracking().Where(c => c.EquipmentId == id).OrderByDescending(c => c.CheckoutDate)
+            .Select(c => new { c.Id, c.UserId, c.User.DisplayName, c.CheckoutDate, c.CheckoutCondition, c.CheckinDate, c.CheckinCondition, c.CheckinNotes, c.EventId,
+                eventTitle = c.Event == null ? null
+                    : drafts || (c.Event.IsPublished && (c.Event.ShowOn == null || c.Event.ShowOn <= now)) ? c.Event.Title : DraftEventTitle })
             .ToListAsync());
+    }
 
     /// <summary>The equipment types in use (for the type field's suggestions), most used first.</summary>
     [HttpGet("types")]

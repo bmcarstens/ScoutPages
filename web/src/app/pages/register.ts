@@ -6,7 +6,7 @@ import { UnitService } from '../core/unit';
 import { Auth } from '../core/auth';
 import { LookupService } from '../core/lookups';
 import { IconSelect, iconOptions } from '../shared/icon-select';
-import { UserType, genderOptions, needsGender, userTypeOptions } from '../core/enums';
+import { UserType, genderOptions, needsGender, userTypeLabels, userTypeOptions } from '../core/enums';
 import { ProviderLogo } from '../shared/provider-logo';
 import { TimeZoneSelect } from '../shared/time-zone-select';
 import { BrandingService } from '../core/branding';
@@ -58,12 +58,20 @@ import { BrandingService } from '../core/branding';
       }
       <div class="row">
         <label>Display name * <input name="dn" [(ngModel)]="m.displayName" required></label>
-        <label>I am a… * (can't be changed later)
-          <select name="ut" [(ngModel)]="m.userType" required>
-            <option [ngValue]="0" disabled>Choose</option>
-            @for (o of types; track o.value) { <option [ngValue]="o.value">{{ o.label }}</option> }
-          </select>
-        </label>
+        @if (inviteInfo()?.userType; as fixed) {
+          <!-- The invitation was sent for this member type: it can't be changed here. -->
+          <label>I am a…
+            <input name="ut" [value]="typeLabels[fixed]" readonly title="Your invitation is for this member type">
+            <span class="small muted">From your invitation. A User Manager can change it later.</span>
+          </label>
+        } @else {
+          <label>I am a… * (can't be changed later)
+            <select name="ut" [(ngModel)]="m.userType" required>
+              <option [ngValue]="0" disabled>Choose</option>
+              @for (o of types; track o.value) { <option [ngValue]="o.value">{{ o.label }}</option> }
+            </select>
+          </label>
+        }
       </div>
       <div class="row">
         <label>Date of birth {{ dobRequired() ? '*' : '(optional)' }}
@@ -122,9 +130,18 @@ export class RegisterPage {
   /** Invitation token from the emailed link; kept for the round trip through a social sign-in. */
   invite = input<string>();
   inviteToken = '';
+  /**
+   * A new unit's claim, from the link its creator was sent to after creating it: only that registration becomes the
+   * unit's first account (every role). Kept for the round trip through a social sign-in.
+   */
+  claim = input<string>();
+  claimToken = '';
   inviteInfo = signal<{ email: string; displayName?: string; autoApprove: boolean; invitedBy: string;
     /** An emergency contact's invitation: finishing the form claims the account made for them. */
-    claim?: boolean; phone?: string; userName?: string; contactFor?: string[] } | null>(null);
+    claim?: boolean; phone?: string; userName?: string; contactFor?: string[];
+    /** The member type the invitation is for: fixed, the form can't change it. */
+    userType?: number | null } | null>(null);
+  typeLabels = userTypeLabels;
   providers = signal<string[]>([]);
   /** Email + password sign-up allowed in this unit (off: social sign-up only). */
   local = signal(true);
@@ -179,12 +196,15 @@ export class RegisterPage {
       // A new unit's first account sets the unit up (every role), so it's almost always a leader's.
       if (p.isFirstUser && !this.m.userType) this.m.userType = UserType.RegisteredLeader;
     });
+    this.claimToken = this.claim() ?? sessionStorage.getItem('sp.claim') ?? '';
+    if (this.claimToken) sessionStorage.setItem('sp.claim', this.claimToken);
     this.inviteToken = this.invite() ?? sessionStorage.getItem('sp.invite') ?? '';
     if (this.inviteToken) {
       sessionStorage.setItem('sp.invite', this.inviteToken);
       try {
         const i = await this.api.get('/api/invitations/lookup', { token: this.inviteToken });
         this.inviteInfo.set(i);
+        if (i.userType) this.m.userType = i.userType;
         if (!this.m.email) this.m.email = i.email;
         if (!this.m.displayName && i.displayName) this.m.displayName = i.displayName;
         if (i.claim) { if (!this.m.phone && i.phone) this.m.phone = i.phone; if (!this.m.userName && i.userName) this.m.userName = i.userName; }
@@ -202,10 +222,11 @@ export class RegisterPage {
   async submit() {
     this.busy.set(true); this.err.set('');
     try {
-      const body = { ...this.m, ticket: this.ticket(), invite: this.inviteToken || null, dateOfBirth: this.m.dateOfBirth || null,
+      const body = { ...this.m, ticket: this.ticket(), invite: this.inviteToken || null, claim: this.claimToken || null, dateOfBirth: this.m.dateOfBirth || null,
         email: this.m.email?.trim() || null, userName: this.m.userName?.trim() || null };
       const r = await this.api.post('/api/auth/register', body);
       sessionStorage.removeItem('sp.invite');
+      sessionStorage.removeItem('sp.claim');
       this.auth.setToken(r.token);
       const me = await this.auth.load();
       if (this.photo && me) await this.api.upload(`/api/users/${me.id}/photo`, this.photo).catch(() => {});

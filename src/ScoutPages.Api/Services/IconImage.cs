@@ -38,7 +38,18 @@ public static class IconImage
     {
         using var codec = SKCodec.Create(new SKMemoryStream(data));
         if (codec == null) return (data, contentType);
-        using var decoded = SKBitmap.Decode(codec);
+        // A small file can claim a huge picture (a "decompression bomb": a few hundred bytes of WebP can decode to 16383 x
+        // 16383, a gigabyte of memory, twice over with ToRgba). Read the size first and leave such images alone.
+        if (TooLarge(codec.Info.Width, codec.Info.Height)) return (data, contentType);
+        // Large photos: decode at a reduced size where the format supports it (JPEG, WebP); the icon is at most MaxSide.
+        var info = codec.Info;
+        var shrink = (float)Math.Min(1.0, 4.0 * MaxSide / Math.Max(info.Width, info.Height));
+        if (shrink < 1)
+        {
+            var scaled = codec.GetScaledDimensions(shrink);
+            if (scaled.Width > 0 && scaled.Height > 0) info = info.WithSize(scaled.Width, scaled.Height);
+        }
+        using var decoded = info.Width == codec.Info.Width ? SKBitmap.Decode(codec) : SKBitmap.Decode(codec, info);
         if (decoded == null || decoded.Width < 4 || decoded.Height < 4) return (data, contentType);
 
         // Work at icon size: the result is no bigger anyway, and the texture test (EdgeRoughness) is measured at this
@@ -78,6 +89,14 @@ public static class IconImage
         using var png = image.Encode(SKEncodedImageFormat.Png, 100);
         return (png.ToArray(), "image/png");
     }
+
+    /// <summary>Most pixels (and the widest side) an uploaded image may have before it is decoded.</summary>
+    public const long MaxPixels = 25_000_000;
+    public const int MaxImageSide = 10_000;
+
+    /// <summary>Too big to decode safely (see CleanBitmap).</summary>
+    public static bool TooLarge(int width, int height) =>
+        width <= 0 || height <= 0 || width > MaxImageSide || height > MaxImageSide || (long)width * height > MaxPixels;
 
     private static SKColor[] Crop(SKColor[] px, int w, SKRectI box)
     {

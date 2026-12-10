@@ -127,6 +127,8 @@ public class DocumentsController(AppDbContext db, AccessService access, IDocumen
         if (old.ReplacedByDocumentId != null) return Problem400("This document was already replaced.");
         if (old.IsHealth) return Problem400("Replace health forms from the member's profile.");
         if (old.UploadedByUserId != Me.Id && !Me.Has(SystemRoles.ContentWriter)) return Forbidden();
+        if (!Me.Has(SystemRoles.ContentWriter) && await PublishedElsewhereAsync(old))
+            return Forbidden("This document is public, or attached to a post or event you can't edit: ask a Content Writer to replace it.");
         var (error, ext, type) = await UploadCheck.CheckAsync(file);
         if (error != null) return Problem400(error);
 
@@ -156,6 +158,20 @@ public class DocumentsController(AppDbContext db, AccessService access, IDocumen
         await db.SaveChangesAsync();
         await audit.LogAsync("DocumentReplaced", "Document", id, $"new={doc.Id}");
         return Ok(Map(doc));
+    }
+
+    /// <summary>
+    /// The uploader may replace their own document only while it's theirs alone: not once it's public, or attached to a
+    /// post or event they can't edit (the replacement takes over every reference, so it would change what others published).
+    /// </summary>
+    private async Task<bool> PublishedElsewhereAsync(Document doc)
+    {
+        if (doc.IsPublic || doc.Visibility.HasFlag(DocumentVisibility.Public)) return true;
+        foreach (var postId in await db.PostDocuments.Where(x => x.DocumentId == doc.Id).Select(x => x.PostId).Distinct().ToListAsync())
+            if (!await access.CanEditPostAsync(postId)) return true;
+        foreach (var eventId in await db.EventDocuments.Where(x => x.DocumentId == doc.Id).Select(x => x.EventId).Distinct().ToListAsync())
+            if (!await access.CanEditEventAsync(eventId)) return true;
+        return false;
     }
 
     /// <summary>Every version of a document, newest first.</summary>

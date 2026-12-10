@@ -1,8 +1,10 @@
 """Multi-unit deployment checks (DEPLOYMENT_MODE=multi), against a running API with a fresh, empty database.
 
     BASE_URL=http://localhost:5091 python3 tests/multi_unit_test.py
+
+Run the API with DOMAIN_VERIFICATION=skip (test-only): custom domains are then verified without their DNS TXT record.
 """
-import json, os, sys, uuid, urllib.request
+import json, os, sys, uuid, urllib.parse, urllib.request
 
 B = os.environ.get("BASE_URL", "http://localhost:5091")
 ok = True
@@ -26,6 +28,16 @@ def req(method, path, body=None, token=None, org=None, host=None, raw=False):
         except Exception: return e.code, b
 
 
+# Each new unit's claim (from its registerUrl): only a registration with it becomes the unit's first account.
+CLAIMS = {}
+_req = req
+def req(method, path, body=None, token=None, org=None, host=None, raw=False):
+    s, b = _req(method, path, body, token, org, host, raw)
+    if method == "POST" and path == "/api/units" and s == 200:
+        CLAIMS[b["unit"]["slug"]] = urllib.parse.parse_qs(urllib.parse.urlsplit(b["registerUrl"]).query)["claim"][0]
+    return s, b
+
+
 def check(name, cond, extra=""):
     global ok
     print(("PASS " if cond else "FAIL ") + name, "" if cond else extra)
@@ -34,7 +46,8 @@ def check(name, cond, extra=""):
 
 def register(org, email, name, t=4, rank=None):
     s, b = req("POST", "/api/auth/register", {"email": email, "password": "Password1234", "displayName": name, "userType": t,
-                                               "dateOfBirth": "2012-01-01" if t == 1 else "1980-01-01", "gender": "Female", "rankId": rank}, org=org)
+                                               "dateOfBirth": "2012-01-01" if t == 1 else "1980-01-01", "gender": "Female", "rankId": rank,
+                                               "claim": CLAIMS.get(org)}, org=org)
     assert s == 200, (s, b)
     return b["token"]
 
@@ -52,7 +65,7 @@ check("a badly shaped slug is refused", req("POST", "/api/units", {"name": "Bad"
 check("slugs need at least 3 characters", req("POST", "/api/units", {"name": "Council Office", "slug": "hq", "unitType": 1})[0] == 400)
 s, b = req("POST", "/api/units", {"name": "Council Office", "slug": "council", "unitType": 1})
 check("the first unit created is the System Admin unit, of type Custom", s == 200 and b["unit"]["isSystemAdmin"] is True and b["unit"]["unitType"] == 4
-      and b["registerUrl"] == "/council/register", b)
+      and b["registerUrl"].startswith("/council/register?claim="), b)
 check("the System Admin unit has only No Rank, no positions, awards or lists", (lambda l: l["unitType"] == 4 and [r["title"] for r in l["ranks"]] == ["No Rank"] and l["positions"] == []
       and l["awards"] == [])(req("GET", "/api/lookups", org="council")[1]))
 check("no other unit can be type Admin", req("POST", "/api/units", {"name": "Fake Admin", "slug": "fake-admin", "unitType": 3})[0] == 400)
@@ -80,6 +93,11 @@ check("the subdomain chooses the unit", req("GET", "/api/units/context", host="p
 check("?org= chooses the unit", req("GET", "/api/units/context?org=troop-12")[1]["unit"]["slug"] == "troop-12")
 
 # Accounts belong to a unit; the same email can have one in each
+s, b = req("POST", "/api/auth/register", {"email": "squatter@x.org", "password": "Password1234", "displayName": "Squatter", "userType": 4}, org="troop-12")
+check("a new unit's first account needs the claim from creating it", s == 400, (s, b))
+s, b = req("POST", "/api/auth/register", {"email": "squatter@x.org", "password": "Password1234", "displayName": "Squatter", "userType": 4,
+                                          "claim": CLAIMS["pack-7"]}, org="troop-12")
+check("...for that unit (another unit's claim doesn't do)", s == 400, (s, b))
 T = register("troop-12", "leader@x.org", "Troop Leader")
 P = register("pack-7", "leader@x.org", "Pack Leader")
 check("the first account in each unit gets every role", "System Manager" in me(T)["roles"] and "System Manager" in me(P)["roles"])
@@ -131,7 +149,16 @@ req("PUT", "/api/branding", {"siteName": None, "colors": pb["colors"], "features
 # A custom domain for a unit (www works too)
 unit = {"name": "Troop 12 Springfield", "slug": "troop-12", "unitType": 1}
 s, b = req("PUT", "/api/units/current", {**unit, "customDomain": "https://www.Troop12.org/"}, T)
-check("a custom domain is saved without the scheme, path or www", s == 200 and b["customDomain"] == "troop12.org", b)
+check("a new custom domain waits for its TXT record (saved without the scheme, path or www)", s == 200 and b["customDomain"] is None
+      and b["pendingDomain"] == {"domain": "troop12.org", "recordName": "_scoutpages-verify.troop12.org", "recordValue": b["pendingDomain"]["recordValue"]}
+      and b["pendingDomain"]["recordValue"].startswith("scoutpages-verify="), b)
+check("...and doesn't reach the unit yet", req("GET", "/api/units/context", host="troop12.org")[1]["isDefault"] is True)
+check("...and isn't shown on the units page", next(u for u in req("GET", "/api/units")[1] if u["slug"] == "troop-12")["customDomain"] is None
+      and "pendingDomain" not in next(u for u in req("GET", "/api/units")[1] if u["slug"] == "troop-12"))
+check("only the unit's System Manager sees the record", req("GET", "/api/units/current/domain", token=T)[1]["pendingDomain"]["domain"] == "troop12.org"
+      and req("GET", "/api/units/current/domain", token=P)[1]["pendingDomain"] is None)
+s, b = req("POST", "/api/units/current/verify-domain", {}, T)
+check("verifying it (DOMAIN_VERIFICATION=skip) makes it the unit's custom domain", s == 200 and b["customDomain"] == "troop12.org", b)
 check("the custom domain chooses the unit", (req("GET", "/api/units/context", host="troop12.org")[1]["unit"] or {}).get("slug") == "troop-12")
 check("...and its www form", (req("GET", "/api/units/context", host="www.troop12.org")[1]["unit"] or {}).get("slug") == "troop-12")
 check("...and with a port", (req("GET", "/api/units/context", host="troop12.org:8443")[1]["unit"] or {}).get("slug") == "troop-12")
@@ -145,6 +172,8 @@ check("signing in on the custom domain signs in to that unit", req("POST", "/api
 check("a blank custom domain removes it", req("PUT", "/api/units/current", {**unit, "customDomain": ""}, T)[1]["customDomain"] is None
       and req("GET", "/api/units/context", host="troop12.org")[1]["isDefault"] is True)
 req("PUT", "/api/units/current", {**unit, "customDomain": "troop12.org"}, T)
+check("...and a domain removed has to be verified again", req("GET", "/api/units/current/domain", token=T)[1]["pendingDomain"]["domain"] == "troop12.org")
+req("POST", "/api/units/current/verify-domain", {}, T)
 
 # Each unit's files are in its own storage folder, named by its organization id
 if os.environ.get("STORAGE_DIR"):

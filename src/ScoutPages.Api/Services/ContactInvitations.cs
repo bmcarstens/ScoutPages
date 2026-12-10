@@ -22,6 +22,9 @@ public class ContactInvitations(AppDbContext db, Notifier notifier, BrandingStor
             Email = contact.Email.Trim(), DisplayName = contact.DisplayName,
             InvitedByUserId = invitedBy.Id, AutoApprove = autoApprove, ExpiresAt = DateTime.UtcNow.Add(InvitationsController.Lifetime),
             ClaimUserId = contact.Id,
+            // The claimed account keeps the type it was made with (emergency contacts are External Adults); signing up
+            // can't change it. A User Manager can change it afterwards.
+            UserType = UserTypeNames.IsSingle(contact.UserType) ? contact.UserType : UserType.ExternalAdult,
         };
         var token = tokens.Issue(invite);
         db.Invitations.Add(invite);
@@ -42,7 +45,7 @@ public class ContactInvitations(AppDbContext db, Notifier notifier, BrandingStor
         var body = $"{inviterName} added you as an emergency contact for {who} on {site}."
                    + "\n\nTo claim your account there, open the link below and choose a username and how you'll sign in. That also confirms this "
                    + "is your email address, so the unit can reach you."
-                   + (invite.AutoApprove || await Registration.AutoApproveAsync(db) ? "" : " A User Manager approves new accounts before they see members-only pages.")
+                   + (invite.AutoApprove || (invite.UserType is not { } t || Registration.AutoApprovable(t)) && await Registration.AutoApproveAsync(db) ? "" : " A User Manager approves new accounts before they see members-only pages.")
                    + "\n\nYou don't need an account to stay an emergency contact: if you'd rather not, ignore this email."
                    + $"\n\nThe link works for {invite.Email} and expires on {invite.ExpiresAt:MMMM d, yyyy}.";
         notifier.Send([invite.Email], $"You're an emergency contact on {site}", body, InvitationsController.LinkPath(token),

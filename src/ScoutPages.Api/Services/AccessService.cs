@@ -37,6 +37,35 @@ public class AccessService(AppDbContext db, CurrentUser cu)
         return await IsEventHealthOfficerForAsync(subjectUserId);
     }
 
+    // ───────────── Address and allergies ─────────────
+    // A member's home address: the member and User Managers only (not guardians, leaders, Health Officers or Event
+    // Managers). Their allergies: the member, Health Officers, and the Health Officer assigned to an event the member is
+    // attending (as for health forms). Nobody else. Where they aren't visible, responses carry null, and saves leave the
+    // stored value as it is.
+
+    public bool CanSeeAddress(int subjectUserId) =>
+        cu.IsAuthenticated && (subjectUserId == cu.Id || cu.Has(SystemRoles.UserManager));
+
+    /// <summary>Allergies without a database lookup: the member and Health Officers (see CanSeeAllergiesAsync).</summary>
+    public bool CanSeeAllergiesDirectly(int subjectUserId) =>
+        cu.IsAuthenticated && (subjectUserId == cu.Id || cu.Has(SystemRoles.HealthOfficer));
+
+    public async Task<bool> CanSeeAllergiesAsync(int subjectUserId) =>
+        CanSeeAllergiesDirectly(subjectUserId) || (cu.IsAuthenticated && cu.IsApproved && await IsEventHealthOfficerForAsync(subjectUserId));
+
+    /// <summary>
+    /// Allergies on one event's lists (roster, health packet): everyone for a Health Officer or the event's own assigned
+    /// Health Officer (within the access window), else only the viewer's own. Decided once per list, not per row.
+    /// </summary>
+    public async Task<bool> SeesEventAllergiesAsync(int eventId)
+    {
+        if (!cu.IsAuthenticated) return false;
+        if (cu.Has(SystemRoles.HealthOfficer)) return true;
+        var cutoff = DateTime.UtcNow - EventHealthAccessWindow;
+        return await db.EventAssignments.AnyAsync(a => a.EventId == eventId && a.UserId == cu.Id
+            && a.PositionType.Builtin == EventPosition.HealthOfficer && a.Event.EndDateTime >= cutoff);
+    }
+
     private async Task<bool> IsEventHealthOfficerForAsync(int subjectUserId)
     {
         var cutoff = DateTime.UtcNow - EventHealthAccessWindow;
@@ -72,12 +101,20 @@ public class AccessService(AppDbContext db, CurrentUser cu)
         if (doc.IsPublic || doc.Visibility.HasFlag(DocumentVisibility.Public)) return true;
         if (!cu.IsAuthenticated || !cu.IsApproved) return false;
         if (doc.UserId == cu.Id || doc.UploadedByUserId == cu.Id) return true;
-        if (cu.Has(SystemRoles.ContentWriter)) return true;
+        // Content Writers manage the document library, so they open any document, except private attachments of channels
+        // and direct messages and of RSVPs: those follow their own rules below, as for everyone else.
+        if (cu.Has(SystemRoles.ContentWriter) && !await IsPrivateAttachmentAsync(doc.Id)) return true;
         var mine = VisibilityFor(cu.Type);
         if (mine != DocumentVisibility.Private && doc.Visibility.HasFlag(mine)) return true;
         if (await db.DocumentSharedWith.AnyAsync(s => s.DocumentId == doc.Id && s.UserId == cu.Id)) return true;
         return await IsReachableThroughReferenceAsync(doc.Id);
     }
+
+    /// <summary>Attached to a channel or direct message, or to an RSVP.</summary>
+    private async Task<bool> IsPrivateAttachmentAsync(int docId) =>
+        await db.ChannelMessageDocuments.AnyAsync(d => d.DocumentId == docId)
+        || await db.ChannelMessagePhotos.AnyAsync(d => d.DocumentId == docId)
+        || await db.EventRsvpDocuments.AnyAsync(d => d.DocumentId == docId);
 
     /// <summary>A private attachment is visible to whoever can see the thing it is attached to.</summary>
     private async Task<bool> IsReachableThroughReferenceAsync(int docId)
@@ -91,7 +128,10 @@ public class AccessService(AppDbContext db, CurrentUser cu)
         if (await db.EventDocuments.AnyAsync(d => d.DocumentId == docId
                 && ((d.Event.IsPublished && (d.Event.ShowOn == null || d.Event.ShowOn <= now)) || seesDraftEvents
                     || d.Event.Editors.Any(x => x.UserId == me)))) return true;
-        if (await db.EventMessagePhotos.AnyAsync(p => p.DocumentId == docId)) return true;
+        // Event message photos: as the event's attachments.
+        if (await db.EventMessagePhotos.AnyAsync(p => p.DocumentId == docId
+                && ((p.EventMessage.Event.IsPublished && (p.EventMessage.Event.ShowOn == null || p.EventMessage.Event.ShowOn <= now)) || seesDraftEvents
+                    || p.EventMessage.Event.Editors.Any(x => x.UserId == me)))) return true;
 
         // Posts the user can see.
         var postIds = await db.PostDocuments.Where(p => p.DocumentId == docId).Select(p => p.PostId).ToListAsync();

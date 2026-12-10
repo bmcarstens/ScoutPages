@@ -1,8 +1,9 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace ScoutPages.Api.Services;
 
-public static class ImageSniffer
+public static partial class ImageSniffer
 {
     /// <summary>
     /// The image type from the file's first bytes (not the browser's claim): PNG, JPEG, GIF, WebP, or an SVG
@@ -16,10 +17,45 @@ public static class ImageSniffer
         if (Starts("GIF87a"u8.ToArray()) || Starts("GIF89a"u8.ToArray())) return "image/gif";
         if (Starts("RIFF"u8.ToArray()) && b.Length >= 12 && b.AsSpan(8, 4).SequenceEqual("WEBP"u8)) return "image/webp";
         var head = Encoding.UTF8.GetString(b, 0, Math.Min(b.Length, 4096)).TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
-        if ((head.StartsWith("<svg") || head.StartsWith("<?xml")) && head.Contains("<svg")
-            && !Encoding.UTF8.GetString(b).Contains("<script", StringComparison.OrdinalIgnoreCase))
+        if ((head.StartsWith("<svg") || head.StartsWith("<?xml")) && head.Contains("<svg") && SafeSvg(Encoding.UTF8.GetString(b)))
             return "image/svg+xml";
         return null;
+    }
+
+    /// <summary>
+    /// Elements, attributes and values that let an SVG run script, load other content or define entities. An SVG opened
+    /// on its own (not in an img tag) is a document of this site, so anything of the kind refuses the file.
+    /// </summary>
+    [GeneratedRegex(@"<\s*([a-z0-9_-]+:)?script\b|<\s*([a-z0-9_-]+:)?(foreignobject|iframe|embed|object|handler|listener)\b|<!entity|<!doctype[^>]*\[" +
+                    @"|\son[a-z]+\s*=|javascript\s*:|vbscript\s*:|data\s*:\s*text/html|data\s*:\s*image/svg|@import",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex Dangerous();
+
+    /// <summary>A link (href or xlink:href) in an SVG: only to a part of the same file (#id) or an embedded picture.</summary>
+    [GeneratedRegex(@"\b(?:[a-z0-9_-]+:)?href\s*=\s*(?:""([^""]*)""|'([^']*)'|([^\s>]+))",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex Href();
+
+    /// <summary>Whether an SVG is free of script and outside content (see Dangerous and Href).</summary>
+    public static bool SafeSvg(string svg)
+    {
+        try
+        {
+            if (Dangerous().IsMatch(svg)) return false;
+            foreach (Match m in Href().Matches(svg))
+            {
+                var v = (m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value).Trim();
+                // Character references could spell out "javascript:" past the check above.
+                if (v.Contains("&#")) return false;
+                if (v.StartsWith('#')) continue;
+                if (v.StartsWith("data:image/png", StringComparison.OrdinalIgnoreCase) || v.StartsWith("data:image/jpeg", StringComparison.OrdinalIgnoreCase)
+                    || v.StartsWith("data:image/gif", StringComparison.OrdinalIgnoreCase) || v.StartsWith("data:image/webp", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                return false;
+            }
+            return true;
+        }
+        catch (RegexMatchTimeoutException) { return false; }
     }
 
     /// <summary>Public, cacheable URL of a rank/award/position icon, or null when there is none.</summary>

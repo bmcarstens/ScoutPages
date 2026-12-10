@@ -144,6 +144,7 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         // Managers and Youth Protection Officers; everyone else sees their age.
         var seesYouth = YouthPrivacy.SeesYouthContact(Me);
         var youthHidden = u.UserType == UserType.Scout && !full && !seesYouth;
+        var seesAllergies = await access.CanSeeAllergiesAsync(id);
         var pending = await PendingRelationships()
             .Where(r => r.UserId == id || r.RelatedUserId == id)
             .Select(r => new { r.Id, r.Type, r.UserId, userName = r.User.DisplayName, r.RelatedUserId, relatedName = r.RelatedUser.DisplayName, r.CreatedAt })
@@ -161,9 +162,10 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
             positionIconUrl = u.PhotoDocumentId == null ? userPositions.Where(p => p.IconVersion != null)
                 .Select(p => ImageSniffer.IconUrl("positions", p.PositionId, p.IconVersion)).FirstOrDefault() : null,
             isApproved = u.ApprovedAt != null, u.ApprovedAt,
-            address = full || Me.IsLeader ? u.Address : null,
+            // Home address: the member and User Managers only; allergies: the member and Health Officers (see AccessService).
+            address = access.CanSeeAddress(id) ? u.Address : null, addressHidden = !access.CanSeeAddress(id),
             dateOfBirth = !youthHidden && (full || Me.IsLeader || isHealthOfficer || seesYouth) ? u.DateOfBirth : null,
-            allergies = full || Me.IsLeader || isHealthOfficer ? u.Allergies : null,
+            allergies = seesAllergies ? u.Allergies : null, allergiesHidden = !seesAllergies, canEditAllergies = access.CanSeeAllergiesDirectly(id),
             scoutAccountId = full || Me.IsLeader ? u.ScoutAccountId : null,
             canEditSwim = Me.Has(SystemRoles.UserManager) || isHealthOfficer,
             // Youth Protection Training: adults only, for the member, their guardians, leaders, User Managers and Youth
@@ -258,6 +260,7 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         if (!Me.Has(SystemRoles.UserManager) || Me.EmulatedBy != null) return Forbidden();
         var u = await userManager.FindByIdAsync(id.ToString());
         if (u == null || u.IsDeleted) return NotFound();
+        if (await HigherRoleGuardAsync(id) is { } outranked) return outranked;
         if (!MfaService.Required(u)) return Problem400("Two-step verification is already off for this member.");
         await HttpContext.RequestServices.GetRequiredService<MfaService>().DisableAsync(u, Me.User!.DisplayName);
         await audit.LogAsync("MfaReset", "User", id, $"by {Me.User!.DisplayName}");
@@ -274,6 +277,7 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         if (!Me.Has(SystemRoles.UserManager) || Me.EmulatedBy != null) return Forbidden();
         var u = await userManager.FindByIdAsync(id.ToString());
         if (u == null || u.IsDeleted) return NotFound();
+        if (await HigherRoleGuardAsync(id) is { } outranked) return outranked;
         if (!(u.LockoutEnd > DateTimeOffset.UtcNow)) return Problem400("This account isn't locked.");
         await userManager.SetLockoutEndDateAsync(u, null);
         await userManager.ResetAccessFailedCountAsync(u);
@@ -283,11 +287,14 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
 
     public record AllergiesUpdate(string? Allergies);
 
-    /// <summary>Self, guardian (for their youth member), or User Manager: the member's allergies (blank clears them).</summary>
+    /// <summary>
+    /// The member themself or a Health Officer: the member's allergies (blank clears them). Only they can see allergies
+    /// (see AccessService.CanSeeAllergiesAsync), so only they change them.
+    /// </summary>
     [HttpPut("{id:int}/allergies")]
     public async Task<IActionResult> UpdateAllergies(int id, [FromBody] AllergiesUpdate req)
     {
-        if (!await access.CanActForUserAsync(id)) return Forbidden();
+        if (!access.CanSeeAllergiesDirectly(id)) return Forbidden("Only the member and Health Officers can change allergies.");
         if (req.Allergies?.Trim().Length > 1000) return Problem400("Allergies can be at most 1000 characters.");
         var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
         if (u == null) return NotFound();
@@ -327,7 +334,11 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
     public record ProfileUpdate(string? DisplayName, string? Phone, string? Address, string? TimeZone, DateOnly? DateOfBirth, string? Gender, int? UnitId,
         string? Allergies, string? ScoutAccountId = null);
 
-    /// <summary>Self, guardian (for their scout), or User Manager: basic profile fields.</summary>
+    /// <summary>
+    /// Self, guardian (for their scout), or User Manager: basic profile fields. The address is saved only by those who can
+    /// see it (the member and User Managers) and allergies only by the member and Health Officers; for anyone else the
+    /// stored value is kept whatever is sent (they were shown nothing, so a blank isn't a "clear").
+    /// </summary>
     [HttpPut("{id:int}/profile")]
     public async Task<IActionResult> UpdateProfile(int id, [FromBody] ProfileUpdate req)
     {
@@ -341,10 +352,19 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
             return Problem400("Gender is required.");
         if (req.Allergies?.Trim().Length > 1000) return Problem400("Allergies can be at most 1000 characters.");
         if (req.ScoutAccountId?.Trim().Length > 50) return Problem400($"{branding.Current.MemberIdLabel} can be at most 50 characters.");
-        u.DisplayName = req.DisplayName.Trim(); u.Phone = req.Phone; u.Address = req.Address; u.TimeZone = req.TimeZone;
         var unitChanged = u.UnitId != req.UnitId;
+        if (unitChanged)
+        {
+            // The den/patrol decides which group channels the member is in (youth patrols included), so only a User Manager
+            // moves someone to another one; everyone else's saves send back the one they have.
+            if (!Me.Has(SystemRoles.UserManager)) return Forbidden($"Only a User Manager can change the {(UnitType == OrgType.Pack ? "den" : "patrol")}.");
+            if (req.UnitId != null && !await db.Units.AnyAsync(x => x.Id == req.UnitId && x.OrgType == UnitType))
+                return Problem400($"Choose a {(UnitType == OrgType.Pack ? "den" : "patrol")} of this unit.");
+        }
+        u.DisplayName = req.DisplayName.Trim(); u.Phone = req.Phone; u.TimeZone = req.TimeZone;
+        if (access.CanSeeAddress(id)) u.Address = req.Address;
         u.DateOfBirth = req.DateOfBirth; u.Gender = string.IsNullOrWhiteSpace(req.Gender) ? null : req.Gender.Trim(); u.UnitId = req.UnitId;
-        u.Allergies = string.IsNullOrWhiteSpace(req.Allergies) ? null : req.Allergies.Trim();
+        if (access.CanSeeAllergiesDirectly(id)) u.Allergies = string.IsNullOrWhiteSpace(req.Allergies) ? null : req.Allergies.Trim();
         u.ScoutAccountId = string.IsNullOrWhiteSpace(req.ScoutAccountId) ? null : req.ScoutAccountId.Trim();
         await db.SaveChangesAsync();
         // A new den/patrol: its channels.
@@ -361,12 +381,15 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
         var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
         if (u == null) return NotFound();
+        if (req.UserType is not (UserType.Scout or UserType.UnitAdult or UserType.RegisteredLeader or UserType.ExternalRegisteredLeader or UserType.ExternalAdult))
+            return Problem400("Choose a member type.");
         var typeOrActiveChanged = u.UserType != req.UserType || u.IsActive != req.IsActive;
+        var emailChanging = !string.IsNullOrWhiteSpace(req.Email) && !string.Equals(req.Email.Trim(), u.Email, StringComparison.Ordinal);
+        if ((emailChanging || u.UserType != req.UserType) && await HigherRoleGuardAsync(id) is { } outranked) return outranked;
         if (u.IsActive && !req.IsActive && await SystemManagerGuardAsync(id) is { } blocked) return blocked;
         if (req.RankId != null && req.RankId != u.RankId && !await db.Ranks.AnyAsync(r => r.Id == req.RankId && r.OrgType == UnitType))
             return Problem400($"Choose a {UnitType.ToString().ToLowerInvariant()} rank.");
-        if (!string.IsNullOrWhiteSpace(req.Email) && !string.Equals(req.Email.Trim(), u.Email, StringComparison.Ordinal)
-            && await ChangeAccountAsync(u, null, req.Email) is { } emailError) return emailError;
+        if (emailChanging && await ChangeAccountAsync(u, null, req.Email) is { } emailError) return emailError;
         u.UserType = req.UserType;
         u.RankId = req.UserType == UserType.Scout ? req.RankId : null; // rank only applies to scouts
         if (u.IsActive && !req.IsActive) u.SecurityStamp = Guid.NewGuid().ToString(); // revoke sessions
@@ -391,13 +414,16 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
         if (u == null) return NotFound();
         if (u.IsContactOnly) return Problem400("This emergency contact hasn't claimed their account yet. Remove them and add them again to change their email.");
+        if (await HigherRoleGuardAsync(id) is { } outranked) return outranked;
         if (await ChangeAccountAsync(u, req.UserName, req.Email ?? "") is { } error) return error;
         return Ok(new { u.UserName, u.Email, u.EmailConfirmed });
     }
 
     /// <summary>
     /// Changes the username (null: keep it) and email (null: keep it; blank: none, youth only). Saves, audits and sends the
-    /// confirmation link. Doesn't change the security stamp, so the member stays signed in. Null when done.
+    /// confirmation link. A member changing their own stays signed in; when someone else changes the email, the member's
+    /// sessions end (security stamp), so whoever had the account signs in again. The old address is told about a new email,
+    /// so a takeover can't happen silently. Null when done.
     /// </summary>
     private async Task<IActionResult?> ChangeAccountAsync(User u, string? userName, string? email)
     {
@@ -419,11 +445,16 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
             newName = newEmail;
         var oldEmail = u.Email; var oldName = u.UserName;
         u.UserName = newName;
-        if (emailChanged) { u.Email = newEmail; u.EmailConfirmed = false; }
+        var oldStamp = u.SecurityStamp;
+        if (emailChanged)
+        {
+            u.Email = newEmail; u.EmailConfirmed = false;
+            if (u.Id != Me.Id) u.SecurityStamp = Guid.NewGuid().ToString(); // someone else changed it: sign the member out
+        }
         var saved = await userManager.UpdateAsync(u); // validates (unique username and email) and normalizes
         if (!saved.Succeeded)
         {
-            u.UserName = oldName; u.Email = oldEmail;
+            u.UserName = oldName; u.Email = oldEmail; u.SecurityStamp = oldStamp;
             return Problem400(saved.Errors.Select(e => e.Description).ToArray());
         }
         if (nameChanged || !string.Equals(oldName, u.UserName, StringComparison.Ordinal))
@@ -432,6 +463,13 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         {
             await audit.LogAsync("EmailChanged", "User", u.Id, $"{oldEmail ?? "none"} -> {u.Email ?? "none"}");
             await confirmation.SendAsync(u);
+            // The old address hears about it (it may be the real owner's only warning). Account email: sent even if unconfirmed.
+            if (!string.IsNullOrWhiteSpace(oldEmail))
+                notifier.Send([oldEmail], "Your email address was changed",
+                    $"Hi {u.DisplayName}, the email address on your {branding.Current.SiteName} account was changed from {oldEmail} to {u.Email ?? "none"}"
+                    + (u.Id == Me.Id ? "." : $" by {Me.User!.DisplayName}.")
+                    + " If you didn't expect this, contact your unit's User Manager or System Manager right away.",
+                    account: true, copyGuardians: false);
         }
         return null;
     }
@@ -757,12 +795,29 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
     }
 
     /// <summary>
-    /// User Managers assign roles; only a System Manager can grant or remove System Manager. A role can only be
-    /// granted to the member types it applies to.
+    /// Someone else's sign-in details (username, email, member type, two-step verification, lockout): refused (403) when
+    /// that member holds a role the actor doesn't, so a User Manager can't take over a System Manager's, Health Officer's
+    /// or Youth Protection Officer's account by changing its email and resetting the password. System Managers may.
+    /// Null when allowed.
+    /// </summary>
+    private async Task<IActionResult?> HigherRoleGuardAsync(int id)
+    {
+        if (id == Me.Id || Me.Has(SystemRoles.SystemManager)) return null;
+        var missing = (await db.UserRoleAssignments.Where(r => r.UserId == id).Select(r => r.Role.Title).ToListAsync())
+            .Where(t => !Me.Has(t)).Distinct().OrderBy(t => t).ToList();
+        return missing.Count == 0 ? null
+            : Forbidden($"This member is a {string.Join(", ", missing)}, a role you don't have. Ask a System Manager to change their sign-in details.");
+    }
+
+    /// <summary>
+    /// User Managers assign roles; only a System Manager can grant or remove System Manager, Health Officer (opens every
+    /// health form) and Youth Protection Officer (reads every channel), so a User Manager can't give themselves those.
+    /// A role can only be granted to the member types it applies to.
     /// </summary>
     [HttpPut("{id:int}/roles")]
-    public async Task<IActionResult> SetRoles(int id, [FromBody] List<int> roleIds)
+    public async Task<IActionResult> SetRoles(int id, [FromBody] List<int>? roleIds)
     {
+        if (roleIds == null) return Problem400("Send the list of role ids.");
         var isUm = Me.Has(SystemRoles.UserManager);
         var isSm = Me.Has(SystemRoles.SystemManager);
         if (!isUm && !isSm) return Forbidden();
@@ -782,7 +837,10 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
                     a.UserId != id && a.Role.Title == SystemRoles.SystemManager && a.User.IsActive && !a.User.IsDeleted))
                 return Problem400("There must be at least one active System Manager.");
         }
-        if (!isUm && changed.Any(t => t != SystemRoles.SystemManager)) return Forbidden();
+        var reserved = changed.Where(t => t is SystemRoles.HealthOfficer or SystemRoles.YouthProtectionOfficer).Distinct().ToList();
+        if (reserved.Count > 0 && !isSm) return Forbidden($"Only a System Manager can grant or remove {string.Join(" or ", reserved)}.");
+        if (!isUm && changed.Any(t => t is not (SystemRoles.SystemManager or SystemRoles.HealthOfficer or SystemRoles.YouthProtectionOfficer)))
+            return Forbidden();
         var notApplicable = added.Where(r => (r.UserTypes & user.UserType) == UserType.None).Select(r => r.Title).ToList();
         if (notApplicable.Count > 0)
             return Problem400($"{string.Join(", ", notApplicable)} can't be given to a {UserTypeNames.Of(user.UserType)}.");
@@ -796,9 +854,11 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
 
     /// <summary>User Manager: sets a member's unit positions.</summary>
     [HttpPut("{id:int}/positions")]
-    public async Task<IActionResult> SetPositions(int id, [FromBody] List<int> positionIds)
+    public async Task<IActionResult> SetPositions(int id, [FromBody] List<int>? positionIds)
     {
         if (!Me.Has(SystemRoles.UserManager)) return Forbidden();
+        if (positionIds == null) return Problem400("Send the list of position ids.");
+        if (!await db.Users.AnyAsync(u => u.Id == id && !u.IsDeleted)) return NotFound();
         var current = await db.UserPositions.Where(p => p.UserId == id).ToListAsync();
         foreach (var p in current.Where(p => !positionIds.Contains(p.PositionId))) db.UserPositions.Remove(p);
         foreach (var pid in positionIds.Distinct().Where(pid => current.All(c => c.PositionId != pid)))

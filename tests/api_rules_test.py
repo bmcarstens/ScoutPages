@@ -1,6 +1,6 @@
 # End-to-end permission checks against a FRESH, empty database (registers the first user).
 # Usage: BASE_URL=http://localhost:5080 STORAGE_DIR=./data/storage python3 tests/api_rules_test.py
-import json, urllib.request, sys, os, glob, uuid, re, base64
+import json, urllib.parse, urllib.request, sys, os, glob, uuid, re, base64
 B = os.environ.get("BASE_URL", "http://localhost:5080")
 def req(method, path, body=None, token=None, files=None, raw=False, headers=None):
     headers = dict(headers or {})
@@ -254,9 +254,15 @@ base = {"displayName": "Scout S", "dateOfBirth": "2012-05-01", "gender": "Female
 check("allergies are optional", req("PUT", f"/api/users/{ids['S']}/profile", base, G)[0] == 204 and prof(ids['S'], S)["allergies"] is None)
 s, b = req("POST", "/api/auth/register", {"email": "said@x.org", "password": "Password1234", "displayName": "Has ID", "userType": 2, "scoutAccountId": " 123456789 "})
 check("Scout Account ID is optional at registration and stored", s == 200 and req("GET", f"/api/users/{me(b['token'])['id']}", token=b["token"])[1]["scoutAccountId"] == "123456789", b)
-check("guardian records scout allergies", req("PUT", f"/api/users/{ids['S']}/profile", {**base, "allergies": "Peanuts (EpiPen)"}, G)[0] == 204)
-check("allergies on the profile", prof(ids['S'], S)["allergies"] == "Peanuts (EpiPen)")
-check("leaders see allergies", prof(ids['S'], Bt)["allergies"] == "Peanuts (EpiPen)")
+# Allergies: only the member and Health Officers (and an event's Health Officer) see or change them. Address: only the
+# member and User Managers. Others' saves leave both as they are.
+check("a member records their own allergies and address", req("PUT", f"/api/users/{ids['S']}/profile", {**base, "allergies": "Peanuts (EpiPen)", "address": "1 Elm St"}, S)[0] == 204)
+check("allergies on the profile", prof(ids['S'], S)["allergies"] == "Peanuts (EpiPen)" and prof(ids['S'], S)["address"] == "1 Elm St")
+check("a guardian's profile save keeps them (they can't see either)", req("PUT", f"/api/users/{ids['S']}/profile", {**base, "allergies": "", "address": ""}, G)[0] == 204
+      and (lambda u: u["allergies"] is None and u["allergiesHidden"] and u["address"] is None and u["addressHidden"])(prof(ids['S'], G))
+      and prof(ids['S'], S)["allergies"] == "Peanuts (EpiPen)" and prof(ids['S'], S)["address"] == "1 Elm St")
+check("leaders don't see allergies or addresses", (lambda u: u["allergies"] is None and u["address"] is None)(prof(ids['S'], Bt)))
+check("a Health Officer sees allergies; a User Manager sees the address", (lambda u: u["allergies"] == "Peanuts (EpiPen)" and u["address"] == "1 Elm St")(prof(ids['S'], A)))
 
 pdf = b"%PDF-1.4 secret health info"
 HF = {h["shortTitle"]: h["id"] for h in req("GET", "/api/lookups")[1]["healthFormTypes"]}
@@ -296,10 +302,12 @@ check("a guardian saves the form type and date completed without a file", s == 2
       and (lambda u: u["healthDocumentDate"] == "2026-03-01" and u["healthFormTypeId"] == HF["A/B"] and u["healthFormType"] == "A/B")(req("GET", f"/api/users/{ids['S']}", token=G)[1]), hd)
 check("...not someone else", req("PUT", f"/api/users/{ids['S']}/health-date", {"completedOn": "2026-03-01"}, Bt)[0] == 403)
 check("...and not a future date", req("PUT", f"/api/users/{ids['S']}/health-date", {"completedOn": "2099-01-01"}, G)[0] == 400)
-s, al = req("PUT", f"/api/users/{ids['S']}/allergies", {"allergies": "  Peanuts (EpiPen)  "}, G)
-check("a guardian saves allergies on their own", s == 200 and al["allergies"] == "Peanuts (EpiPen)"
-      and req("GET", f"/api/users/{ids['S']}", token=G)[1]["allergies"] == "Peanuts (EpiPen)", al)
-check("...not someone else", req("PUT", f"/api/users/{ids['S']}/allergies", {"allergies": "x"}, Bt)[0] == 403)
+s, al = req("PUT", f"/api/users/{ids['S']}/allergies", {"allergies": "  Peanuts (EpiPen)  "}, S)
+check("a member saves their allergies on their own", s == 200 and al["allergies"] == "Peanuts (EpiPen)"
+      and req("GET", f"/api/users/{ids['S']}", token=S)[1]["allergies"] == "Peanuts (EpiPen)", al)
+check("...not their guardian or a leader", req("PUT", f"/api/users/{ids['S']}/allergies", {"allergies": "x"}, G)[0] == 403
+      and req("PUT", f"/api/users/{ids['S']}/allergies", {"allergies": "x"}, Bt)[0] == 403)
+check("...but a Health Officer can", req("PUT", f"/api/users/{ids['S']}/allergies", {"allergies": "Peanuts (EpiPen)"}, A)[0] == 200)
 docid = b["documentId"]
 check("generic doc endpoint also denies leader", req("GET", f"/api/documents/{docid}", token=Bt)[0] == 403)
 check("anonymous denied", req("GET", f"/api/documents/{docid}")[0] in (401, 403))
@@ -388,12 +396,14 @@ s, r = req("GET", f"/api/events/{eid}/roster", token=Bt)
 check("Event Master sees roster", s == 200, r)
 check("Event Master can't download health", s == 200 and not r["canDownloadHealth"] and req("GET", f"/api/events/{eid}/health-forms", token=Bt)[0] == 403)
 check("roster has health form type/date", any(x["healthFormDate"] for x in r["rows"]))
-check("roster shows allergies", any(x["allergies"] == "Peanuts (EpiPen)" for x in r["rows"]), r["rows"])
+check("the Event Master's roster has no allergies", not r["seesAllergies"] and all(x["allergies"] is None for x in r["rows"]), r["rows"])
+check("a Health Officer's roster shows them", (lambda h: h["seesAllergies"] and any(x["allergies"] == "Peanuts (EpiPen)" for x in h["rows"]))(req("GET", f"/api/events/{eid}/roster", token=A)[1]))
 check("roster includes everyone's answers", [q["text"] for q in r["questions"]] == [q["text"] for q in d2["questions"]]
       and all(len(x["answers"]) == len(r["questions"]) for x in r["rows"]) and any(a for x in r["rows"] for a in x["answers"]), r)
 s, rcsv = req("GET", f"/api/events/{eid}/roster?format=csv", token=Bt, raw=True)
 check("roster download has a column per question", s == 200 and rcsv.decode("utf-8").splitlines()[0].endswith(
       ",".join('"' + q["text"] + '"' if "," in q["text"] else q["text"] for q in d2["questions"])), rcsv[:300])
+check("...without an Allergies column for the Event Master", s == 200 and "Allergies" not in rcsv.decode("utf-8").splitlines()[0].split(","))
 check("Event Master still blocked from health doc", req("GET", f"/api/users/{ids['S']}/health-document", token=Bt)[0] == 403)
 req("POST", f"/api/events/{eid}/assignments", {"userId": ids['D'], "position": HO}, A)
 check("roster lists position titles", any(x["positions"] == ["Health Officer"] for x in req("GET", f"/api/events/{eid}/roster", token=A)[1]["rows"]))
@@ -1240,37 +1250,51 @@ check("sample gear has types; tents are members' checkout gear, the canoe is uni
 # Invitations
 import urllib.parse
 tok = lambda link: urllib.parse.parse_qs(urllib.parse.urlparse(link).query)["invite"][0]
-s, b = req("POST", "/api/invitations", {"email": "inv1@x.org", "displayName": "Invited One"}, G)
+check("an invitation needs the new member's type", req("POST", "/api/invitations", {"email": "inv1@x.org"}, G)[0] == 400)
+check("...the same as the sender's or less (a Unit Adult can't invite a leader)",
+      req("POST", "/api/invitations", {"email": "inv1@x.org", "userType": 4}, G)[0] == 403)
+s, b = req("POST", "/api/invitations", {"email": "inv1@x.org", "displayName": "Invited One", "userType": 2}, G)
 check("any member can invite", s == 200 and b["link"].startswith("/register?invite="), b); t1 = tok(b["link"])
 li = req("GET", f"/api/invitations/lookup?token={urllib.parse.quote(t1)}")[1]
-check("invite lookup is public", li["email"] == "inv1@x.org" and li["invitedBy"] == "Guardian G" and li["autoApprove"] is False, li)
+check("invite lookup is public, with the member type", li["email"] == "inv1@x.org" and li["invitedBy"] == "Guardian G" and li["autoApprove"] is False
+      and li["userType"] == 2, li)
+check("signing up can't change the invitation's member type", req("POST", "/api/auth/register", {"email": "inv1@x.org", "password": "Password1234",
+      "displayName": "X", "userType": 16, "invite": t1})[0] == 400)
 check("invite only for the invited address", req("POST", "/api/auth/register", {"email": "other@x.org", "password": "Password1234", "displayName": "X", "userType": 2, "invite": t1})[0] == 400)
 s, b = req("POST", "/api/auth/register", {"email": "inv1@x.org", "password": "Password1234", "displayName": "Invited One", "userType": 2, "invite": t1})
 check("member's invitee still needs approval", s == 200 and b["pendingApproval"] is True and me(b["token"])["isApproved"] is False, b)
 I1 = b["token"]
 check("invite can't be reused", req("POST", "/api/auth/register", {"email": "inv1@x.org", "password": "Password1234", "displayName": "Again", "userType": 2, "invite": t1})[0] == 400)
-check("pending member can't invite", req("POST", "/api/invitations", {"email": "zz@x.org"}, I1)[0] == 403)
-s, b = req("POST", "/api/invitations", {"email": "inv2@x.org"}, A)
+check("pending member can't invite", req("POST", "/api/invitations", {"email": "zz@x.org", "userType": 2}, I1)[0] == 403)
+s, b = req("POST", "/api/invitations", {"email": "inv2@x.org", "userType": 2}, A)
 check("manager's invitation approves on sign-up", s == 200 and req("GET", f"/api/invitations/lookup?token={urllib.parse.quote(tok(b['link']))}")[1]["autoApprove"] is True, b)
 s, b = req("POST", "/api/auth/register", {"email": "inv2@x.org", "password": "Password1234", "displayName": "Invited Two", "userType": 2, "invite": tok(b["link"])})
 check("manager's invitee is approved straight away", s == 200 and b["pendingApproval"] is False and me(b["token"])["isApproved"] is True
       and req("GET", "/api/events", token=b["token"])[0] == 200, b)
-check("can't invite an existing member", req("POST", "/api/invitations", {"email": "g@x.org"}, A)[0] == 400)
-s, b = req("POST", "/api/invitations", {"email": "inv3@x.org"}, A); t3 = tok(b["link"])
+check("can't invite an existing member", req("POST", "/api/invitations", {"email": "g@x.org", "userType": 2}, A)[0] == 400)
+s, b = req("POST", "/api/invitations", {"email": "inv3@x.org", "userType": 4}, A); t3 = tok(b["link"])
+check("a leader can invite a leader", s == 200, b)
 check("revoke an invitation", req("DELETE", f"/api/invitations/{b['id']}", token=A)[0] == 204
       and req("GET", f"/api/invitations/lookup?token={urllib.parse.quote(t3)}")[0] == 404)
 check("members see only their invitations", [i["email"] for i in req("GET", "/api/invitations", token=G)[1]] == ["inv1@x.org"])
 check("managers see all invitations", {"inv1@x.org", "inv2@x.org"} <= {i["email"] for i in req("GET", "/api/invitations", token=A)[1]})
 check("others can't revoke your invitation", req("DELETE", f"/api/invitations/{b['id']}", token=G)[0] in (403, 404))
 # Copying an invitation's link again from the list (the same link that was emailed)
-s, b = req("POST", "/api/invitations", {"email": "inv4@x.org"}, G); inv4, link4 = b.get("id"), b.get("link")
+s, b = req("POST", "/api/invitations", {"email": "inv4@x.org", "userType": 1}, G); inv4, link4 = b.get("id"), b.get("link")
 row4 = next((i for i in req("GET", "/api/invitations", token=G)[1] if i["id"] == inv4), {})
 check("an open invitation's link can be copied from the list", row4.get("canCopyLink") is True, row4)
-check("...and it's the link that was emailed", req("GET", f"/api/invitations/{inv4}/link", token=G)[1].get("link") == link4)
-check("a manager can copy it too", req("GET", f"/api/invitations/{inv4}/link", token=A)[1].get("link") == link4)
+# A copied link is the token wrapped with the server's keys ("~..."), not the emailed token: it opens the same invitation,
+# but signing up with it doesn't prove the address (whoever copied it saw it too).
+invite_of = lambda link: req("GET", "/api/invitations/lookup?token=" + urllib.parse.quote(link.split("invite=", 1)[1]))[1]
+copied4 = req("GET", f"/api/invitations/{inv4}/link", token=G)[1].get("link", "")
+check("...as a shared link that opens the same invitation, not the emailed token",
+      copied4.startswith("/register?invite=~") and invite_of(copied4).get("email") == "inv4@x.org", (copied4, invite_of(copied4)))
+check("a manager can copy it too", invite_of(req("GET", f"/api/invitations/{inv4}/link", token=A)[1].get("link", "invite=x")).get("email") == "inv4@x.org")
 check("other members can't copy someone's invitation link", req("GET", f"/api/invitations/{inv4}/link", token=S)[0] == 403)
 s, b = req("POST", f"/api/invitations/{inv4}/resend", token=G)
-check("after a resend, the copied link is the new one", s == 200 and b["link"] != link4 and req("GET", f"/api/invitations/{inv4}/link", token=G)[1].get("link") == b["link"], b)
+check("after a resend, the old link stops working and the copied one is for the new token", s == 200 and b["link"] != link4
+      and req("GET", "/api/invitations/lookup?token=" + urllib.parse.quote(link4.split("invite=", 1)[1]))[0] >= 400
+      and invite_of(req("GET", f"/api/invitations/{inv4}/link", token=G)[1]["link"]).get("email") == "inv4@x.org", b)
 link4 = b["link"]
 used = next(i for i in req("GET", "/api/invitations", token=A)[1] if i["email"] == "inv1@x.org")
 check("a used invitation's link can't be copied", not used["canCopyLink"] and req("GET", f"/api/invitations/{used['id']}/link", token=A)[0] == 400, used)
@@ -1284,6 +1308,11 @@ check("...so a member's invitation now says it's approved on sign-up", req("GET"
 s, b = req("POST", "/api/auth/register", {"email": "auto1@x.org", "password": "Password1234", "displayName": "Auto One", "userType": 2})
 check("someone who registers is approved straight away", s == 200 and b["pendingApproval"] is False and me(b["token"])["isApproved"] is True
       and req("GET", "/api/events", token=b["token"])[0] == 200, b)
+s, b = req("POST", "/api/auth/register", {"email": "auto-leader@x.org", "password": "Password1234", "displayName": "Auto Leader", "userType": 4,
+                                          "dateOfBirth": "1980-01-01", "gender": "Male"})
+check("...but a registered leader still waits for a User Manager", s == 200 and b["pendingApproval"] is True, b)
+s, b = req("POST", "/api/auth/register", {"email": "auto-ext@x.org", "password": "Password1234", "displayName": "Auto Ext", "userType": 8})
+check("...an external registered leader too", s == 200 and b["pendingApproval"] is True, b)
 req("PUT", "/api/system/registration", {"autoApprove": False}, A)
 s, b = req("POST", "/api/auth/register", {"email": "auto2@x.org", "password": "Password1234", "displayName": "Auto Two", "userType": 2})
 check("turned off again, new members wait for approval", s == 200 and b["pendingApproval"] is True, b)

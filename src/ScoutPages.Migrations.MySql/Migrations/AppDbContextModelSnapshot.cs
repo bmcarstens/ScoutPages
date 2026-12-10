@@ -1721,6 +1721,9 @@ namespace ScoutPages.Migrations.MySql.Migrations
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("datetime(6)");
 
+                    b.Property<int?>("UserType")
+                        .HasColumnType("int");
+
                     b.HasKey("Id");
 
                     b.HasIndex("InvitedByUserId");
@@ -1841,6 +1844,9 @@ namespace ScoutPages.Migrations.MySql.Migrations
                         .HasMaxLength(253)
                         .HasColumnType("varchar(253)");
 
+                    b.Property<string>("CustomDomainToken")
+                        .HasColumnType("longtext");
+
                     b.Property<bool>("IsSystemAdmin")
                         .HasColumnType("tinyint(1)");
 
@@ -1848,6 +1854,9 @@ namespace ScoutPages.Migrations.MySql.Migrations
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("varchar(200)");
+
+                    b.Property<string>("PendingCustomDomain")
+                        .HasColumnType("longtext");
 
                     b.Property<string>("Slug")
                         .IsRequired()

@@ -1719,6 +1719,9 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("UserType")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
                     b.HasIndex("InvitedByUserId");
@@ -1839,12 +1842,18 @@ namespace ScoutPages.Migrations.Sqlite.Migrations
                         .HasMaxLength(253)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("CustomDomainToken")
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("IsSystemAdmin")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PendingCustomDomain")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Slug")

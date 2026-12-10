@@ -37,6 +37,11 @@ public class StorageSettings
     public string Provider { get; set; } = "local";
     /// <summary>Base64 32-byte key (or any passphrase, hashed to 256 bits). Blank = a key is made and kept in the data protection key folder (storage.key).</summary>
     public string EncryptionKey { get; set; } = string.Empty;
+    /// <summary>
+    /// Changing the key: a base64 32-byte key to move to. While set (and different from EncryptionKey), new files use it and
+    /// existing ones are re-encrypted with it in the background; afterwards it becomes EncryptionKey and this is cleared.
+    /// </summary>
+    public string NewEncryptionKey { get; set; } = string.Empty;
     /// <summary>Set when STORAGE_ENCRYPTION_KEY is blank: the file holding the key made for this server.</summary>
     public string? GeneratedKeyFile { get; set; }
     public string LocalPath { get; set; } = "./data/storage";

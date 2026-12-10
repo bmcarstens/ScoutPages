@@ -10,6 +10,12 @@ export const userTypePlurals: Record<number, string> = {
 };
 export const userTypeOptions = [1, 2, 4, 8, 16].map(v => ({ value: v, label: userTypeLabels[v], plural: userTypePlurals[v] }));
 /** Unit or External Registered Leaders (they count toward the two-adult rule in channels). */
+/**
+ * How much a member type can do, for "the same or less" (as the server's UserTypeNames.Rank): Unit Registered Leader 4,
+ * External Registered Leader 3, Unit Adult and External Adult 2, Scout 1. Invitations can be for a type up to the sender's.
+ */
+export const userTypeRank = (t: number) => t === UserType.RegisteredLeader ? 4 : t === UserType.ExternalRegisteredLeader ? 3
+  : t === UserType.UnitAdult || t === UserType.ExternalAdult ? 2 : t === UserType.Scout ? 1 : 0;
 export const isRegisteredLeader = (userType: number) => (userType & (UserType.RegisteredLeader | UserType.ExternalRegisteredLeader)) !== 0;
 export function flagLabels(value: number, labels: Record<number, string>): string {
   const parts = Object.keys(labels).map(Number).filter(k => (value & k) === k && k !== 0).map(k => labels[k]);

@@ -18,6 +18,7 @@ public static class EnvConfig
         ("DATABASE_MYSQL_VERSION", "Database:MySqlServerVersion", "MySQL only, optional: the server version (for example 8.0.36), so it isn't detected at start-up."),
         ("STORAGE_PROVIDER", "Storage:Provider", "Where documents, photos and site images are kept: local (a folder), azure, s3 or gcs."),
         ("STORAGE_ENCRYPTION_KEY", "Storage:EncryptionKey", "Base64 32-byte key that encrypts documents (including health forms) at rest. Blank = a key is made once and kept in the data protection key folder as storage.key (back it up). Keep a backup; changing or losing it makes stored documents unreadable."),
+        ("STORAGE_ENCRYPTION_NEW_KEY", "Storage:NewEncryptionKey", "Changing the document encryption key: a new base64 32-byte key. On start-up, files are re-encrypted with it in the background (progress on Admin > Environment). When it's complete, move this key into STORAGE_ENCRYPTION_KEY, clear this one and restart. Blank = no change in progress."),
         ("STORAGE_LOCAL_PATH", "Storage:LocalPath", "The folder used when STORAGE_PROVIDER is local."),
         ("AZURE_STORAGE_CONNECTION_STRING", "Storage:AzureConnectionString", "Azure Blob Storage account connection string (STORAGE_PROVIDER=azure)."),
         ("AZURE_STORAGE_CONTAINER", "Storage:AzureContainer", "Azure Blob Storage container the files go in."),
@@ -60,6 +61,10 @@ public static class EnvConfig
     [
         ("CORS_ORIGINS", "Site", "Comma-separated web addresses allowed to call the API from a browser. Only needed when the web app is served separately (default http://localhost:4200)."),
         ("MAX_UPLOAD_MB", "Site", "Largest upload accepted, in MB (default 50)."),
+        ("TRUSTED_PROXIES", "Site", "Comma-separated addresses or ranges of reverse proxies whose X-Forwarded-For/-Proto/-Host headers are believed. Blank = loopback and private networks."),
+        ("RATE_LIMIT_AUTH_PER_MINUTE", "Site", "Sign-in, registration and password-reset requests allowed per client address per minute (default 30; 0 = no limit)."),
+        ("RATE_LIMIT_UNITS_PER_HOUR", "Site", "Multi-unit deployments: new units allowed per client address per hour (default 10; 0 = no limit)."),
+        ("DOMAIN_VERIFICATION", "Site", "Tests only: skip accepts units' custom domains without their DNS TXT record. Never set it on a real site."),
         ("API_DOCS_ENABLED", "Site", "true turns on the API documentation at /swagger outside development. It lists every endpoint."),
         ("DATA_PROTECTION_PATH", "Site", "Folder for the server's own keys (sign-in cookies, the generated JWT secret, the test-account password). Keep it between restarts."),
     ];

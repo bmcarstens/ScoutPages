@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using ScoutPages.Api.Services;
 using ScoutPages.Core.Entities;
 using ScoutPages.Core.Enums;
@@ -20,8 +21,11 @@ namespace ScoutPages.Api.Controllers;
 /// </summary>
 [ApiController]
 public class KioskLinksController(AppDbContext db, AccessService access, Notifier notifier, Audit audit, IDocumentStorage storage,
-    IDataProtectionProvider dp) : ApiControllerBase
+    IDataProtectionProvider dp, IMemoryCache cache) : ApiControllerBase
 {
+    /// <summary>Times an event's check-in link can be emailed in an hour (up to 20 addresses each): not a way to send spam.</summary>
+    private const int MaxSendsPerHour = 10;
+    private sealed class SendCount { public int N; }
     private IDataProtector Protector => dp.CreateProtector("ScoutPages.KioskLinks.Token");
 
     public static string LinkPath(string token) => "/checkin/" + Uri.EscapeDataString(token);
@@ -138,6 +142,9 @@ public class KioskLinksController(AppDbContext db, AccessService access, Notifie
         var to = typed.Concat(members).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (to.Count == 0) return Problem400("Enter an email address or choose a member.");
         if (to.Count > 20) return Problem400("Send it to at most 20 addresses at a time.");
+        var sends = cache.GetOrCreate($"kiosk-send:{id}", e => { e.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(1); return new SendCount(); })!;
+        if (Interlocked.Increment(ref sends.N) > MaxSendsPerHour)
+            return Problem400("This event's check-in link has been emailed many times in the last hour. Try again later, or copy the link instead.");
 
         var link = await ActiveAsync(id);
         var token = link == null ? null : Reveal(link);

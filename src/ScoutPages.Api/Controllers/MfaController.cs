@@ -9,12 +9,30 @@ namespace ScoutPages.Api.Controllers;
 /// <summary>
 /// Your own two-step verification (MFA) for email-and-password sign-in: set it up with an authenticator app or email
 /// codes, get new recovery codes, or turn it off. Turning it on or off ends your other sessions, so those answers carry
-/// a new token for this one. Not while emulating someone.
+/// a new token for this one. Not while emulating someone. Wrong codes count toward the account's lockout, as at sign-in,
+/// so a stolen session can't guess its way to new recovery codes or turn two-step verification off.
 /// </summary>
 [Authorize, Route("api/auth/mfa")]
-public class MfaController(UserManager<User> users, MfaService mfa, TokenService tokens, Audit audit) : ApiControllerBase
+public class MfaController(UserManager<User> users, MfaService mfa, TokenService tokens, Audit audit, SignInAttempts attempts) : ApiControllerBase
 {
     private async Task<User?> MeAsync() => Me.EmulatedBy != null ? null : await users.FindByIdAsync(Me.Id.ToString());
+
+    /// <summary>
+    /// Checks a code (counting a wrong one toward the lockout): null when right, else the 400 to answer (not 401, which
+    /// would sign the member out of the web app).
+    /// </summary>
+    private async Task<IActionResult?> CheckCodeAsync(User u, string? code, bool recovery, string? method, string wrong)
+    {
+        if (await attempts.IsLockedOutAsync(u)) return Problem400("Too many wrong codes. Try again later.");
+        if (!await mfa.VerifyAsync(u, code, recovery, method))
+        {
+            await attempts.FailedAsync(u);
+            await audit.LogAsync("MfaCodeFailed", "User", u.Id);
+            return Problem400(wrong);
+        }
+        await attempts.SucceededAsync(u);
+        return null;
+    }
 
     public record CodeRequest(string? Code, bool Recovery = false);
 
@@ -48,8 +66,8 @@ public class MfaController(UserManager<User> users, MfaService mfa, TokenService
     {
         if (await MeAsync() is not { } u) return Forbidden("You can't change two-step verification while emulating someone.");
         if (MfaService.Required(u)) return Problem400("Two-step verification is already on.");
-        if (!await mfa.VerifyAsync(u, req.Code, method: MfaService.Authenticator))
-            return Problem400("That code isn't right. Check the app's clock and enter the code it shows now.");
+        if (await CheckCodeAsync(u, req.Code, false, MfaService.Authenticator, "That code isn't right. Check the app's clock and enter the code it shows now.") is { } wrong)
+            return wrong;
         var codes = await mfa.EnableAsync(u, MfaService.Authenticator);
         await audit.LogAsync("MfaEnabled", "User", u.Id, "authenticator app");
         return Ok(new { recoveryCodes = codes, token = tokens.Create(u) });
@@ -72,7 +90,7 @@ public class MfaController(UserManager<User> users, MfaService mfa, TokenService
     {
         if (await MeAsync() is not { } u) return Forbidden("You can't change two-step verification while emulating someone.");
         if (MfaService.Required(u)) return Problem400("Two-step verification is already on.");
-        if (!await mfa.VerifyAsync(u, req.Code, method: MfaService.Email)) return Problem400("That code isn't right, or it expired. Send a new one.");
+        if (await CheckCodeAsync(u, req.Code, false, MfaService.Email, "That code isn't right, or it expired. Send a new one.") is { } wrong) return wrong;
         var codes = await mfa.EnableAsync(u, MfaService.Email);
         await audit.LogAsync("MfaEnabled", "User", u.Id, "email codes");
         return Ok(new { recoveryCodes = codes, token = tokens.Create(u) });
@@ -84,7 +102,7 @@ public class MfaController(UserManager<User> users, MfaService mfa, TokenService
     {
         if (await MeAsync() is not { } u) return Forbidden("You can't change two-step verification while emulating someone.");
         if (!MfaService.Required(u)) return Problem400("Two-step verification is off.");
-        if (!await mfa.VerifyAsync(u, req.Code, req.Recovery)) return Problem400("That code isn't right.");
+        if (await CheckCodeAsync(u, req.Code, req.Recovery, null, "That code isn't right.") is { } wrong) return wrong;
         var codes = (await users.GenerateNewTwoFactorRecoveryCodesAsync(u, MfaService.RecoveryCodeCount))?.ToList() ?? [];
         await audit.LogAsync("MfaRecoveryCodesRenewed", "User", u.Id);
         return Ok(new { recoveryCodes = codes });
@@ -96,7 +114,7 @@ public class MfaController(UserManager<User> users, MfaService mfa, TokenService
     {
         if (await MeAsync() is not { } u) return Forbidden("You can't change two-step verification while emulating someone.");
         if (!MfaService.Required(u)) return Problem400("Two-step verification is already off.");
-        if (!await mfa.VerifyAsync(u, req.Code, req.Recovery)) return Problem400("That code isn't right.");
+        if (await CheckCodeAsync(u, req.Code, req.Recovery, null, "That code isn't right.") is { } wrong) return wrong;
         await mfa.DisableAsync(u);
         await audit.LogAsync("MfaDisabled", "User", u.Id);
         return Ok(new { token = tokens.Create(u) });

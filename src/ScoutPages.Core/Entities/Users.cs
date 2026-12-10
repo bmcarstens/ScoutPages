@@ -264,6 +264,11 @@ public class Invitation : BaseEntity
     /// (User.IsContactOnly) instead of creating a new one. The link was emailed to the address, which confirms it.
     /// </summary>
     public int? ClaimUserId { get; set; }
+    /// <summary>
+    /// The member type the account will have, chosen by whoever sent it (the same as theirs or less, see
+    /// UserTypeNames.Rank); signing up can't change it. Null for invitations from before it was kept (any type).
+    /// </summary>
+    public UserType? UserType { get; set; }
 }
 
 /// <summary>A unit's own settings (branding, features, the protected test account password…). Key is unique per unit.</summary>

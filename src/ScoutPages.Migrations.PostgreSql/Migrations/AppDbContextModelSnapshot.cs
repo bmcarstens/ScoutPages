@@ -1792,6 +1792,9 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int?>("UserType")
+                        .HasColumnType("integer");
+
                     b.HasKey("Id");
 
                     b.HasIndex("InvitedByUserId");
@@ -1918,6 +1921,9 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                         .HasMaxLength(253)
                         .HasColumnType("character varying(253)");
 
+                    b.Property<string>("CustomDomainToken")
+                        .HasColumnType("text");
+
                     b.Property<bool>("IsSystemAdmin")
                         .HasColumnType("boolean");
 
@@ -1925,6 +1931,9 @@ namespace ScoutPages.Migrations.PostgreSql.Migrations
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<string>("PendingCustomDomain")
+                        .HasColumnType("text");
 
                     b.Property<string>("Slug")
                         .IsRequired()

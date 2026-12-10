@@ -156,14 +156,17 @@ import { ChatButton } from '../shared/chat-button';
             </div>
           }
 
-          <div class="card">
-            <h2 style="margin-top:0">Allergies</h2>
-            @if (u.canEdit) {
-              <label>Allergies (optional) <textarea [(ngModel)]="allergies" maxlength="1000" style="min-height:60px" placeholder="Food, medication, insect stings… and the reaction"></textarea></label>
-              <button class="secondary" (click)="saveAllergies()" [disabled]="allergies.trim() === (u.allergies ?? '')">Save allergies</button>
-            } @else { <div style="white-space:pre-wrap">{{ u.allergies || 'None recorded.' }}</div> }
-            <p class="small muted">Shown to leaders on event rosters.</p>
-          </div>
+          <!-- Allergies: only the member and Health Officers (and an event's Health Officer) see them; hidden, the card isn't shown. -->
+          @if (!u.allergiesHidden) {
+            <div class="card">
+              <h2 style="margin-top:0">Allergies</h2>
+              @if (u.canEditAllergies) {
+                <label>Allergies (optional) <textarea [(ngModel)]="allergies" maxlength="1000" style="min-height:60px" placeholder="Food, medication, insect stings… and the reaction"></textarea></label>
+                <button class="secondary" (click)="saveAllergies()" [disabled]="allergies.trim() === (u.allergies ?? '')">Save allergies</button>
+              } @else { <div style="white-space:pre-wrap">{{ u.allergies || 'None recorded.' }}</div> }
+              <p class="small muted">Only the member and Health Officers (including an event's Health Officer, for its attendees) can see these.</p>
+            </div>
+          }
           <div class="card">
             <h2 style="margin-top:0">Swim classification</h2>
             @if (u.canEditSwim) {
@@ -297,7 +300,8 @@ import { ChatButton } from '../shared/chat-button';
               @if (u.userType === UT.Scout) { <p class="small muted" style="margin-top:0">A youth member's email and phone are only used for system notifications; other members don't have access to them. All communication with youth happens through two-deep leadership chats.</p> }
               <p class="small muted" style="margin-top:0">Gender and a youth member's phone are only used for youth safety protocols, and only the Youth Protection Officer (and User Managers, who keep member records) can see them, to ensure proper leadership coverage and youth grouping during events.</p>
               <label>{{ lookups.groupWord() }} <app-icon-select [(ngModel)]="p.unitId" [options]="unitOptions()" [ariaLabel]="lookups.groupWord()" /></label>
-              <label>Address <textarea [(ngModel)]="p.address" style="min-height:60px"></textarea></label>
+              <!-- Address: only the member and User Managers see it (hidden, the server keeps what's stored). -->
+              @if (!u.addressHidden) { <label>Address <textarea [(ngModel)]="p.address" style="min-height:60px"></textarea></label> }
               <label>{{ brand.memberIdLabel() }} (optional) <input [(ngModel)]="p.scoutAccountId" maxlength="50"></label>
               <button (click)="saveProfile()">Save profile</button>
             } @else {
@@ -307,7 +311,7 @@ import { ChatButton } from '../shared/chat-button';
                 @if (u.email) { <div>Email: {{ u.email }}</div> }
                 @if (u.phone) { <div>Phone: {{ u.phone }}</div> }
               }
-              @if (u.address) { <div>Address: {{ u.address }}</div> }
+              @if (u.address && !u.addressHidden) { <div>Address: {{ u.address }}</div> }
               @if (u.scoutAccountId) { <div>{{ brand.memberIdLabel() }}: {{ u.scoutAccountId }}</div> }
               @if (u.dateOfBirth) { <div>DOB: {{ u.dateOfBirth | date: 'mediumDate' }}</div> }
               @else if (u.age != null) { <div>Age: {{ u.age }}</div> }

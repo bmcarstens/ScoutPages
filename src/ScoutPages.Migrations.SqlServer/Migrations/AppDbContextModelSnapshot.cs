@@ -1792,6 +1792,9 @@ namespace ScoutPages.Migrations.SqlServer.Migrations
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<int?>("UserType")
+                        .HasColumnType("int");
+
                     b.HasKey("Id");
 
                     b.HasIndex("InvitedByUserId");
@@ -1918,6 +1921,9 @@ namespace ScoutPages.Migrations.SqlServer.Migrations
                         .HasMaxLength(253)
                         .HasColumnType("nvarchar(253)");
 
+                    b.Property<string>("CustomDomainToken")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<bool>("IsSystemAdmin")
                         .HasColumnType("bit");
 
@@ -1925,6 +1931,9 @@ namespace ScoutPages.Migrations.SqlServer.Migrations
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("PendingCustomDomain")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Slug")
                         .IsRequired()

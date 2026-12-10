@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using ScoutPages.Api.Services;
 using ScoutPages.Core.Entities;
 using ScoutPages.Core.Enums;
@@ -17,7 +18,7 @@ namespace ScoutPages.Api.Controllers;
 /// </summary>
 [Authorize, Route("api/invitations")]
 public class InvitationsController(AppDbContext db, Notifier notifier, BrandingStore branding, Audit audit, ContactInvitations contacts,
-    InvitationTokens tokens) : ApiControllerBase
+    InvitationTokens tokens, IMemoryCache cache) : ApiControllerBase
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromDays(14);
     /// <summary>Open invitations a member without a managing role may have at once (stops the form being used for spam).</summary>
@@ -34,14 +35,28 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
 
     public static string LinkPath(string token) => "/register?invite=" + Uri.EscapeDataString(token);
 
-    public record InviteRequest(string? Email, string? DisplayName, string? Message);
+    /// <param name="UserType">The new member's type: the same as yours or less (see UserTypeNames.Rank). Fixed at sign-up.</param>
+    public record InviteRequest(string? Email, string? DisplayName, string? Message, UserType? UserType = null);
 
-    /// <summary>Emails an invitation (approved members). Returns the link too, in case email isn't set up.</summary>
+    /// <summary>The 400/403 when the type isn't one an invitation from this member can be for, else null.</summary>
+    private IActionResult? TypeProblem(UserType? type)
+    {
+        if (type is not { } t || !UserTypeNames.IsSingle(t)) return Problem400("Choose the new member's type.");
+        if (UserTypeNames.Rank(t) > UserTypeNames.Rank(Me.Type))
+            return Forbidden($"You can invite members of your own type ({UserTypeNames.Of(Me.Type)}) or less, not {UserTypeNames.WithArticle(t)}.");
+        return null;
+    }
+
+    /// <summary>
+    /// Emails an invitation (approved members). Returns the link too, in case email isn't set up: the shared form (see
+    /// InvitationTokens), so signing up with it doesn't confirm the address.
+    /// </summary>
     [HttpPost]
     public async Task<IActionResult> Create([FromBody] InviteRequest req)
     {
         var email = req.Email?.Trim() ?? "";
         if (!MailAddress.TryCreate(email, out var parsed) || parsed.Address != email) return Problem400("Enter a valid email address.");
+        if (TypeProblem(req.UserType) is { } typeProblem) return typeProblem;
         var normalized = email.ToUpperInvariant();
         if (await db.Users.Where(u => u.NormalizedEmail == normalized && !u.IsDeleted).Select(u => (bool?)u.IsContactOnly).FirstOrDefaultAsync() is { } contactOnly)
             return Problem400(contactOnly ? $"{email} is an emergency contact who hasn't claimed their account yet. Resend their invitation from the list below."
@@ -49,22 +64,22 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
         if (!IsManager && await db.Invitations.CountAsync(i => i.InvitedByUserId == Me.Id && i.AcceptedAt == null && i.ExpiresAt > DateTime.UtcNow) >= MaxOpenPerMember)
             return Problem400($"You have {MaxOpenPerMember} open invitations. Revoke some or wait for them to be used.");
 
-        var (invite, token) = await InviteAsync(email, req.DisplayName, req.Message);
-        return Ok(new { invite.Id, link = LinkPath(token) });
+        var (invite, token) = await InviteAsync(email, req.DisplayName, req.Message, req.UserType!.Value);
+        return Ok(new { invite.Id, link = LinkPath(tokens.SharedLink(token)) });
     }
 
     /// <summary>Saves and emails one invitation (checks done by the caller).</summary>
-    private async Task<(Invitation Invite, string Token)> InviteAsync(string email, string? displayName, string? message)
+    private async Task<(Invitation Invite, string Token)> InviteAsync(string email, string? displayName, string? message, UserType type)
     {
         var invite = new Invitation
         {
             Email = email, DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim(),
-            InvitedByUserId = Me.Id, AutoApprove = IsManager, ExpiresAt = DateTime.UtcNow.Add(Lifetime),
+            InvitedByUserId = Me.Id, AutoApprove = IsManager, ExpiresAt = DateTime.UtcNow.Add(Lifetime), UserType = type,
         };
         var token = tokens.Issue(invite);
         db.Invitations.Add(invite);
         await db.SaveChangesAsync();
-        await audit.LogAsync("InvitationSent", "Invitation", invite.Id, $"{email} autoApprove={invite.AutoApprove}");
+        await audit.LogAsync("InvitationSent", "Invitation", invite.Id, $"{email} type={type} autoApprove={invite.AutoApprove}");
         await SendAsync(invite, token, message);
         return (invite, token);
     }
@@ -80,13 +95,14 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
     /// User Manager or System Manager: invites everyone in a CSV file. Columns: email and (optional) name, found by a
     /// header row ("email", "name" / "display name" / "first name" + "last name"), else the first two columns. With
     /// send=false it only checks the rows (who would be invited, who is skipped and why); send=true invites them. The
-    /// note goes in every email. Skipped: invalid addresses, members who already have an account, open invitations, and
-    /// repeats in the file.
+    /// note goes in every email. Everyone in the file is invited as userType (the same as yours or less). Skipped: invalid
+    /// addresses, members who already have an account, open invitations, and repeats in the file.
     /// </summary>
     [HttpPost("import"), RequestSizeLimit(MaxImportBytes + 64 * 1024)]
-    public async Task<IActionResult> Import(IFormFile file, [FromForm] string? message, [FromQuery] bool send = false)
+    public async Task<IActionResult> Import(IFormFile file, [FromForm] string? message, [FromForm] UserType? userType, [FromQuery] bool send = false)
     {
         if (!IsManager) return Forbidden("Only User Managers and System Managers can invite from a file.");
+        if (TypeProblem(userType) is { } typeProblem) return typeProblem;
         if (file == null || file.Length == 0) return Problem400("Choose a CSV file.");
         if (file.Length > MaxImportBytes) return Problem400("The file must be 1 MB or less.");
         if (message?.Trim().Length > 500) return Problem400("The note can be at most 500 characters.");
@@ -133,7 +149,7 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
                 : null;
             if (reason != null) { result.Add(new(line, email, name.Length == 0 ? null : name, "skip", reason)); continue; }
             if (!send) { result.Add(new(line, email, name.Length == 0 ? null : name, "invite")); continue; }
-            await InviteAsync(email, name, message);
+            await InviteAsync(email, name, message, userType!.Value);
             result.Add(new(line, email, name.Length == 0 ? null : name, "sent"));
         }
         if (send) await audit.LogAsync("InvitationsImported", detail: $"{file.FileName}: sent={result.Count(x => x.Status == "sent")} skipped={result.Count(x => x.Status == "skip")}");
@@ -146,9 +162,10 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
 
     private async Task SendAsync(Invitation invite, string token, string? message)
     {
-        var unitAutoApprove = await Registration.AutoApproveAsync(db);
+        var unitAutoApprove = invite.UserType is { } type && Registration.AutoApprovable(type) && await Registration.AutoApproveAsync(db);
         var site = branding.Current.SiteName;
-        var body = $"{Me.User!.DisplayName} invited you to join {site}."
+        var body = $"{Me.User!.DisplayName} invited you to join {site}"
+                   + (invite.UserType is { } t ? $" as {UserTypeNames.WithArticle(t)}." : ".")
                    + (string.IsNullOrWhiteSpace(message) ? "" : $"\n\n\"{message.Trim()}\"")
                    + (invite.AutoApprove || unitAutoApprove ? "\n\nYour account will be ready to use as soon as you sign up."
                        : "\n\nAfter you sign up, a User Manager will approve your account.")
@@ -170,7 +187,7 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
         var manager = IsManager;
         return Ok(await q.OrderByDescending(i => i.CreatedAt).Take(200).Select(i => new
         {
-            i.Id, i.Email, i.DisplayName, i.AutoApprove, i.CreatedAt, i.ExpiresAt, i.AcceptedAt, i.AcceptedUserId,
+            i.Id, i.Email, i.DisplayName, i.AutoApprove, i.UserType, i.CreatedAt, i.ExpiresAt, i.AcceptedAt, i.AcceptedUserId,
             // An emergency contact's invitation: signing up claims the contact's account.
             isContactClaim = i.ClaimUserId != null,
             invitedBy = i.InvitedBy.DisplayName, mine = i.InvitedByUserId == Me.Id,
@@ -190,12 +207,16 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
         return (invite, null);
     }
 
-    /// <summary>Emails a fresh link (the old one stops working) and restarts the expiry.</summary>
+    /// <summary>Emails a fresh link (the old one stops working) and restarts the expiry. At most once every 2 minutes.</summary>
     [HttpPost("{id:int}/resend")]
     public async Task<IActionResult> Resend(int id)
     {
         var (invite, error) = await LoadOwnOpenAsync(id);
         if (error != null) return error;
+        // Not a way to flood someone's inbox.
+        var throttle = $"invite-resend:{invite!.Id}";
+        if (cache.TryGetValue(throttle, out _)) return Problem400("This invitation was just sent. Wait a couple of minutes before sending it again.");
+        cache.Set(throttle, true, TimeSpan.FromMinutes(2));
         var token = tokens.Issue(invite!);
         invite!.ExpiresAt = DateTime.UtcNow.Add(Lifetime);
         await db.SaveChangesAsync();
@@ -203,12 +224,13 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
         if (invite.ClaimUserId != null)
             await contacts.EmailAsync(invite, token, await db.Users.Where(u => u.Id == invite.InvitedByUserId).Select(u => u.DisplayName).FirstAsync());
         else await SendAsync(invite, token, null);
-        return Ok(new { invite.Id, link = LinkPath(token) });
+        return Ok(new { invite.Id, link = LinkPath(tokens.SharedLink(token)) });
     }
 
     /// <summary>
     /// The link of an open invitation, to copy and share another way (text message, chat): whoever sent it, or a User or
-    /// System Manager. The same link that was emailed; it still only works for that address.
+    /// System Manager. It still only works for that address, but it isn't the emailed link (see InvitationTokens): signing
+    /// up with it doesn't confirm the address, and an emergency contact's account can only be claimed from the email.
     /// </summary>
     [HttpGet("{id:int}/link")]
     public async Task<IActionResult> Link(int id)
@@ -219,7 +241,7 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
         if (tokens.Reveal(invite) is not { } token)
             return Problem400("This invitation's link can't be shown (it was sent before links were kept). Resend it for a new link.");
         await audit.LogAsync("InvitationLinkCopied", "Invitation", id, invite.Email);
-        return Ok(new { invite.Id, link = LinkPath(token) });
+        return Ok(new { invite.Id, link = LinkPath(tokens.SharedLink(token)) });
     }
 
     /// <summary>Cancels an open invitation: the inviter or a manager.</summary>
@@ -236,26 +258,30 @@ public class InvitationsController(AppDbContext db, Notifier notifier, BrandingS
 
     /// <summary>
     /// Public: the sign-up page shows who sent the invitation. For an emergency contact's invitation (claim: true), also
-    /// the details the member entered (phone) and whose emergency contact they are, to fill in the form.
+    /// their name and whose emergency contact they are, to fill in the form. Not their phone: anyone holding the link sees
+    /// this. sharedLink: the link was copied by whoever sent it, not the emailed one (see InvitationTokens).
     /// </summary>
     [AllowAnonymous, HttpGet("lookup")]
     public async Task<IActionResult> Lookup([FromQuery] string token)
     {
-        var hash = Hash(token ?? "");
+        var (raw, sharedLink) = tokens.Open(token);
+        var hash = Hash(raw);
         var invite = await db.Invitations.AsNoTracking()
             .Where(i => i.TokenHash == hash && i.AcceptedAt == null && i.ExpiresAt > DateTime.UtcNow)
-            .Select(i => new { i.Email, i.DisplayName, i.AutoApprove, invitedBy = i.InvitedBy.DisplayName, i.ExpiresAt, i.ClaimUserId })
+            .Select(i => new { i.Email, i.DisplayName, i.AutoApprove, i.UserType, invitedBy = i.InvitedBy.DisplayName, i.ExpiresAt, i.ClaimUserId })
             .FirstOrDefaultAsync();
         if (invite == null) return NotFound(new { error = "This invitation link is invalid or has expired. Ask for a new one." });
-        var autoApprove = invite.AutoApprove || await Registration.AutoApproveAsync(db);
         var contact = invite.ClaimUserId == null ? null : await db.Users.AsNoTracking()
-            .Where(u => u.Id == invite.ClaimUserId && u.IsContactOnly).Select(u => new { u.Id, u.DisplayName, u.Phone, u.UserName }).FirstOrDefaultAsync();
+            .Where(u => u.Id == invite.ClaimUserId && u.IsContactOnly).Select(u => new { u.Id, u.DisplayName, u.UserName, u.UserType }).FirstOrDefaultAsync();
+        // The type the account will have: the invitation's, or a claimed contact account's own (see AuthController.Register).
+        UserType? userType = invite.UserType ?? (contact != null && UserTypeNames.IsSingle(contact.UserType) ? (UserType?)contact.UserType : null);
+        var autoApprove = invite.AutoApprove || (userType is not { } ut || Registration.AutoApprovable(ut)) && await Registration.AutoApproveAsync(db);
         var contactFor = contact == null ? [] : await db.UserRelationships.AsNoTracking()
             .Where(r => r.RelatedUserId == contact.Id && r.Type == RelationshipType.EmergencyContact).Select(r => r.User.DisplayName).ToListAsync();
         return Ok(new
         {
             invite.Email, DisplayName = contact?.DisplayName ?? invite.DisplayName, AutoApprove = autoApprove, invite.invitedBy, invite.ExpiresAt,
-            claim = contact != null, phone = contact?.Phone, userName = contact?.UserName, contactFor,
+            claim = contact != null, userName = contact?.UserName, contactFor, sharedLink, userType,
         });
     }
 }

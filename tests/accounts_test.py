@@ -134,7 +134,7 @@ s, b = reg({"email": "gail@x.org", "displayName": "Gail", "userType": 16, "userN
 check("signing up without the invitation points to the claim email", s == 400 and "emergency contact" in b["error"], b)
 token = last_link(r"register\?invite=([^\s&]+)")
 inv = req("GET", "/api/invitations/lookup?token=" + token)[1]
-check("the invitation is a claim, for whom", inv["claim"] is True and inv["contactFor"] == ["Scout S"] and inv["phone"] == "555-0100", inv)
+check("the invitation is a claim, for whom (without the contact's phone: the lookup is public)", inv["claim"] is True and inv["contactFor"] == ["Scout S"] and "phone" not in inv, inv)
 s, b = reg({"email": "gail@x.org", "displayName": "Gail Grant", "userType": 16, "userName": "gail.g", "invite": urllib.parse.unquote(token)})
 check("claiming the account", s == 200, b); Gail = b["token"]
 mg = me(Gail)

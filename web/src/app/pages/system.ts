@@ -42,7 +42,21 @@ import { ReauthTicket } from '../shared/reauth-ticket';
       </div>
       @if (i.multiUnit) {
         <p class="small muted">Optional: the unit's own domain, such as troop4.com. The www form (www.troop4.com) works too, and "www." is
-          dropped when saving. Point the domain's DNS at this site and add it to the site's certificate first.</p>
+          dropped when saving. Point the domain's DNS at this site and add it to the site's certificate first. A new domain starts
+          working once you prove it's yours with a DNS TXT record (shown after saving); blank removes the domain.</p>
+        @if (i.unit.customDomain) { <p class="small">Verified domain: <b>{{ i.unit.customDomain }}</b></p> }
+        @if (pendingDomain(); as pd) {
+          <div class="warn small">
+            <b>{{ pd.domain }}</b> is waiting to be verified. At your DNS provider, add a TXT record:
+            <div>Name: <code>{{ pd.recordName }}</code> <button class="small secondary" style="padding:.05rem .4rem" (click)="copy(pd.recordName, 'Record name')">Copy</button></div>
+            <div>Value: <code>{{ pd.recordValue }}</code> <button class="small secondary" style="padding:.05rem .4rem" (click)="copy(pd.recordValue, 'Record value')">Copy</button></div>
+            <div style="margin-top:.4rem">
+              <button class="small" (click)="verifyDomain(i)">Verify</button>
+              <button class="small secondary" style="margin-left:.4rem" (click)="cancelPendingDomain()">Cancel</button>
+              <span class="muted"> New DNS records can take a while to show up.</span>
+            </div>
+          </div>
+        }
       }
       @if (unitForm.unitType !== i.unit.unitType) {
         <div class="warn small">Changing the type shows the other program's ranks, dens/patrols/groups and positions. Add its ranks and positions
@@ -75,14 +89,16 @@ import { ReauthTicket } from '../shared/reauth-ticket';
     <button class="small" (click)="saveSignIn()" [disabled]="busy() || localLoginChoice === si.localLogin">Save sign-in</button>
 
     <h3 style="margin:1.2rem 0 .4rem">New members</h3>
-    <label class="check"><input type="checkbox" [(ngModel)]="autoApproveChoice">Approve new members automatically when they register</label>
+    <label class="check"><input type="checkbox" [(ngModel)]="autoApproveChoice">Approve new youth, Unit Adults and External Adults automatically when they register</label>
     @if (autoApproveChoice) {
-      <div class="warn small">Anyone who registers can see members-only pages right away (events, posts, documents and the member directory),
-        without a User Manager checking who they are first. User Managers are emailed about each new member, and can deactivate anyone who
-        shouldn't be here on Members.</div>
+      <div class="warn small">Youth, Unit Adults and External Adults who register can see members-only pages right away (events, posts,
+        documents and the member directory), without a User Manager checking who they are first. Registered leaders (of the unit or external)
+        always wait for a User Manager. User Managers are emailed about each new member, and can deactivate anyone who shouldn't be here on
+        Members.</div>
     } @else {
       <p class="small muted">Off by default: a User Manager approves each new member before they see more than public content. Invitations
-        from User Managers and System Managers are always approved on sign-up.</p>
+        from User Managers and System Managers are always approved on sign-up. Even when on, registered leaders (of the unit or external)
+        always wait for a User Manager.</p>
     }
     <button class="small" (click)="saveRegistration()" [disabled]="busy() || autoApproveChoice === si.autoApprove">Save</button>
   </div>
@@ -314,6 +330,8 @@ export class SystemPage {
   tests = signal<any>(null);
   skipped = signal<string[]>([]);
   err = signal(''); msg = signal('');
+  /** Multi-unit: a custom domain waiting for its DNS TXT record (name and value to add). */
+  pendingDomain = signal<{ domain: string; recordName: string; recordValue: string } | null>(null);
   busy = signal(false);
   resetOpen = signal(false);
   removeMembers = false;
@@ -362,6 +380,7 @@ export class SystemPage {
           messagingUserTypes: f?.messagingUserTypes ?? 31, healthUploads: f?.healthUploads !== false };
         this.memberIdLabel = this.brand.branding().customMemberIdLabel ?? '';
         this.loadLink();
+        if (info.multiUnit) this.pendingDomain.set((await this.api.get<any>('/api/units/current/domain')).pendingDomain ?? null);
       }
       if (this.section() === 'email') {
         this.resetMailForm();
@@ -440,7 +459,7 @@ export class SystemPage {
     this.run(async () => {
       await this.api.put('/api/system/registration', { autoApprove: this.autoApproveChoice });
       await this.loadSignIn();
-      return this.autoApproveChoice ? 'New members are now approved automatically when they register.'
+      return this.autoApproveChoice ? 'New youth, Unit Adults and External Adults are now approved automatically when they register.'
         : 'New members now wait for a User Manager to approve them.';
     });
   }
@@ -607,8 +626,28 @@ export class SystemPage {
       if (u.unitType !== i.unit.unitType || u.name !== i.unit.name) { location.reload(); return; }
       this.unitForm.customDomain = u.customDomain ?? '';
       this.info.set({ ...i, unit: { ...i.unit, customDomain: u.customDomain } });
-      this.msg.set('Unit saved.' + (u.customDomain ? ` It also opens at ${u.customDomain} and www.${u.customDomain}.` : ''));
+      this.pendingDomain.set(u.pendingDomain ?? null);
+      this.msg.set('Unit saved.' + (u.pendingDomain ? ` Add the TXT record below, then Verify, to start using ${u.pendingDomain.domain}.`
+        : u.customDomain ? ` It also opens at ${u.customDomain} and www.${u.customDomain}.` : ''));
     } catch (e) { this.err.set(errorText(e)); }
+  }
+
+  /** Checks DNS for the pending domain's TXT record; found, the domain reaches the unit. */
+  async verifyDomain(i: any) {
+    this.err.set(''); this.msg.set('');
+    try {
+      const r = await this.api.post<any>('/api/units/current/verify-domain', {});
+      this.pendingDomain.set(null);
+      this.unitForm.customDomain = r.customDomain;
+      this.info.set({ ...i, unit: { ...i.unit, customDomain: r.customDomain } });
+      this.msg.set(`${r.customDomain} is verified. The unit opens at ${r.customDomain} and www.${r.customDomain}.`);
+    } catch (e) { this.err.set(errorText(e)); }
+  }
+
+  async cancelPendingDomain() {
+    this.err.set(''); this.msg.set('');
+    try { await this.api.delete('/api/units/current/pending-domain'); this.pendingDomain.set(null); }
+    catch (e) { this.err.set(errorText(e)); }
   }
 }
 

@@ -242,7 +242,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
     {
         if (!IsManager) return Forbidden();
         var ev = new Event { CreatedByUserId = Me.Id };
-        var err = Apply(ev, req) ?? await FocusImage.ValidateAsync(db, req.FocusDocumentId, req.DocumentIds);
+        var err = Apply(ev, req) ?? await ReferencesProblemAsync(req, null) ?? await FocusImage.ValidateAsync(db, req.FocusDocumentId, req.DocumentIds);
         if (err != null) return Problem400(err);
         db.Events.Add(ev);
         await db.SaveChangesAsync();
@@ -274,7 +274,8 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             await audit.LogAsync("EventEditedByEditor", "Event", id);
         }
         var firstPublish = ev.PublishedAt == null && req.IsPublished;
-        var err = Apply(ev, req) ?? await FocusImage.ValidateAsync(db, req.FocusDocumentId, req.DocumentIds);
+        // Checked before Apply changes the tracked event, so a refused request leaves it as it was.
+        var err = await ReferencesProblemAsync(req, id) ?? Apply(ev, req) ?? await FocusImage.ValidateAsync(db, req.FocusDocumentId, req.DocumentIds);
         if (err != null) return Problem400(err);
         await db.SaveChangesAsync();
         await SyncChildren(ev, req);
@@ -313,6 +314,39 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             Questions = questions,
         };
     }
+
+    /// <summary>
+    /// Why the ids an event request refers to can't be used, or null when they can: the rank, swim classification and
+    /// dens/patrols must exist in this unit (a missing one used to fail the save with a server error), and every newly
+    /// attached document must be one the member can open themselves and not a health form: attaching a document shows it
+    /// to everyone who sees the event, so it must not become a way to read someone else's private file. On a public
+    /// event (shown to visitors) a new attachment must also be public already, the member's own upload, or attached by a
+    /// Content Writer.
+    /// </summary>
+    private async Task<string?> ReferencesProblemAsync(EventRequest req, int? eventId)
+    {
+        if (req.MinRankId is int rank && !await db.Ranks.AnyAsync(r => r.Id == rank)) return "Choose a rank from the list.";
+        if (req.SwimClassificationId is int swim && !await db.SwimClassifications.AnyAsync(s => s.Id == swim)) return "Choose a swim classification from the list.";
+        var unitIds = (req.UnitIds ?? []).Distinct().ToList();
+        if (unitIds.Count > 0 && await db.Units.CountAsync(u => unitIds.Contains(u.Id)) != unitIds.Count) return "Choose dens or patrols from the list.";
+        var docIds = (req.DocumentIds ?? []).Distinct().ToList();
+        if (docIds.Count > MaxAttachments) return $"Attach at most {MaxAttachments} documents.";
+        var attached = eventId is int eid ? await db.EventDocuments.Where(d => d.EventId == eid).Select(d => d.DocumentId).ToListAsync() : new List<int>();
+        var isPublic = req.IsPublic;
+        foreach (var did in docIds.Except(attached))
+        {
+            var doc = await db.Documents.FindAsync(did);
+            if (doc == null || doc.IsHealth || !await access.CanViewDocumentAsync(doc)) return "Attachment not found.";
+            if (isPublic && !doc.IsPublic && !doc.Visibility.HasFlag(DocumentVisibility.Public) && doc.UploadedByUserId != Me.Id && !Me.Has(SystemRoles.ContentWriter))
+                return "A public event can only have documents that are already public, or that you uploaded, attached.";
+        }
+        return null;
+    }
+
+    /// <summary>The most documents a post, event or message can have attached.</summary>
+    private const int MaxAttachments = 50;
+    /// <summary>The longest RSVP note and event message.</summary>
+    private const int MaxNotes = 2000, MaxMessage = 20000;
 
     private static string? Apply(Event ev, EventRequest r)
     {
@@ -516,6 +550,8 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             && (await RsvpContactOptionsAsync(userId)).All(o => o.UserId != ec))
             return Problem400("Choose one of this member's guardians or emergency contacts.");
 
+        if (req.Notes?.Trim().Length > MaxNotes) return Problem400($"Notes can be at most {MaxNotes} characters.");
+        if ((req.DocumentIds?.Count ?? 0) > MaxAttachments) return Problem400($"Attach at most {MaxAttachments} documents.");
         var answers = req.Answers ?? [];
         var answerErrors = ValidateAnswers(ev, user.UserType, answers, req.Status == RsvpStatus.Yes);
         if (answerErrors.Count > 0) return Problem400(answerErrors.ToArray());
@@ -665,6 +701,10 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         if (YouthProtection.Lapsed(attendee.UserType, attendee.YptExpiresOn))
             return Problem400("This leader's Youth Protection Training has lapsed, so they can't hold event positions.");
         if ((attendee.UserType & EventPositions.HolderTypes) == 0) return Problem400("Event positions can only be given to youth and registered leaders.");
+        // The event's Health Officer opens attendees' health forms, and its Event Master sees the roster (with
+        // emergency contacts): adults' jobs, never a youth member's.
+        if (type.Builtin is EventPosition.HealthOfficer or EventPosition.EventMaster && attendee.UserType != UserType.RegisteredLeader)
+            return Problem400($"{type.Title} can only be given to a registered leader.");
         if (await db.EventAssignments.AnyAsync(a => a.EventId == id && a.UserId == req.UserId && a.PositionTypeId == type.Id)) return NoContent();
         if (type.Builtin is { } b && EventPositions.OnePerEvent(b) && await db.EventAssignments.AnyAsync(a => a.EventId == id && a.PositionTypeId == type.Id))
             return Problem400($"This event already has a {type.Title}. Remove them first.");
@@ -705,6 +745,9 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         var ev = await db.Events.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id);
         if (ev == null) return NotFound();
         var canHealth = Me.Has(SystemRoles.HealthOfficer) || await access.HasEventPositionAsync(id, EventPosition.HealthOfficer);
+        // Allergies: Health Officers and this event's assigned Health Officer see everyone's; others only their own (see
+        // AccessService). Decided once for the whole list.
+        var seesAllergies = await access.SeesEventAllergiesAsync(id);
         var rsvps = await db.EventRsvps.AsNoTracking()
             .Where(r => r.EventId == id && r.IsCurrent && r.Status == RsvpStatus.Yes)
             .Select(r => new
@@ -754,7 +797,8 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             var c = cid != null && contacts.TryGetValue(cid.Value, out var cc) ? cc : null;
             return new
             {
-                r.UserId, name = r.DisplayName, Email = Contact(r.UserType, r.Email), Phone = Contact(r.UserType, r.Phone), r.UserType, r.rank, r.Allergies,
+                r.UserId, name = r.DisplayName, Email = Contact(r.UserType, r.Email), Phone = Contact(r.UserType, r.Phone), r.UserType, r.rank,
+                Allergies = seesAllergies || r.UserId == Me.Id ? r.Allergies : null,
                 swimClassification = r.swim, r.SwimClassificationDate, r.healthFormType, healthFormDate = r.HealthDocumentDate,
                 emergencyContactName = c?.DisplayName, emergencyContactPhone = c == null ? null : Contact(c.UserType, c.Phone),
                 emergencyContactEmail = c == null ? null : Contact(c.UserType, c.Email),
@@ -767,12 +811,14 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         await audit.LogAsync("EventRosterViewed", "Event", id, format);
         if (csv)
         {
+            // The Allergies column only for those who see allergies.
             var headers = new[] { "Name", "Type", "Rank", "Email", "Phone", "Swim Classification", "Swim Date",
                 "Health Form Type", "Health Form Date", "Allergies", "Emergency Contact", "EC Phone", "EC Email", "Positions" }
-                .Concat(questions.Select(q => q.Text)).ToList();
-            var cells = rows.Select(r => (IReadOnlyList<string?>)new[] { r.name, UserTypes.Label(r.UserType), r.rank, r.Email, r.Phone, r.swimClassification,
-                    r.SwimClassificationDate?.ToString("yyyy-MM-dd"), r.healthFormType, r.healthFormDate?.ToString("yyyy-MM-dd"),
-                    r.Allergies, r.emergencyContactName, r.emergencyContactPhone, r.emergencyContactEmail, string.Join(" / ", r.positions) }
+                .Where(h => seesAllergies || h != "Allergies").Concat(questions.Select(q => q.Text)).ToList();
+            var cells = rows.Select(r => (IReadOnlyList<string?>)new string?[] { r.name, UserTypes.Label(r.UserType), r.rank, r.Email, r.Phone, r.swimClassification,
+                    r.SwimClassificationDate?.ToString("yyyy-MM-dd"), r.healthFormType, r.healthFormDate?.ToString("yyyy-MM-dd") }
+                    .Concat(seesAllergies ? new[] { r.Allergies } : Array.Empty<string?>())
+                    .Concat(new string?[] { r.emergencyContactName, r.emergencyContactPhone, r.emergencyContactEmail, string.Join(" / ", r.positions) })
                     .Concat(r.answers).ToList()).ToList();
             var name = $"{await FileBaseAsync(ev)} roster";
             if (format == "xlsx")
@@ -781,11 +827,11 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             foreach (var r in cells) sb.AppendLine(string.Join(",", r.Select(Csv)));
             return File(Encoding.UTF8.GetBytes(sb.ToString()), "text/csv", $"{name}.csv");
         }
-        return Ok(new { ev.Id, ev.Title, ev.StartDateTime, ev.EndDateTime, ev.Location, canDownloadHealth = canHealth,
+        return Ok(new { ev.Id, ev.Title, ev.StartDateTime, ev.EndDateTime, ev.Location, canDownloadHealth = canHealth, seesAllergies,
             questions = questions.Select(q => new { q.Id, q.Text }), rows });
     }
 
-    private static string Csv(string? v) => v == null ? "" : v.Contains(',') || v.Contains('"') || v.Contains('\n') ? $"\"{v.Replace("\"", "\"\"")}\"" : v;
+    private static string Csv(string? v) => CsvCell.Of(v);
 
     /// <summary>
     /// Every attendee's health form and insurance card in one locked PDF (collated by member, stamped on each page with the
@@ -813,6 +859,8 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             .OrderBy(r => r.DisplayName).ToListAsync();
         var members = new List<HealthPacket.Member>();
         var summary = new List<HealthPacket.Summary>();
+        // Allergies: as on the roster (an assigned Health Officer past the access window gets the packet without them).
+        var seesAllergies = await access.SeesEventAllergiesAsync(id);
         foreach (var a in attendees.DistinctBy(a => a.UserId))
         {
             var items = new List<HealthPacket.Item>();
@@ -827,7 +875,7 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
                 }
             if (items.Count > 0) members.Add(new(a.DisplayName, items));
             summary.Add(new(a.DisplayName, a.formType, a.HealthDocumentDate, items.Any(i => i.Label == "Health form"),
-                items.Any(i => i.Label == "Insurance card"), a.swim, a.SwimClassificationDate, a.Allergies));
+                items.Any(i => i.Label == "Insurance card"), a.swim, a.SwimClassificationDate, seesAllergies || a.UserId == Me.Id ? a.Allergies : null));
         }
         var zone = (await NotificationSettings.LoadAsync(db)).Zone;
         var now = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, zone);
@@ -896,6 +944,8 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
         if (!await CanPostMessageAsync(ev))
             return Forbidden("Only attending Registered Leaders (and, after the event, Event Managers) can post event messages.");
         if (string.IsNullOrWhiteSpace(req.Message) && (req.PhotoDocumentIds?.Count ?? 0) == 0) return Problem400("Message is empty.");
+        if (req.Message?.Trim().Length > MaxMessage) return Problem400($"A message can be at most {MaxMessage} characters.");
+        if ((req.PhotoDocumentIds?.Count ?? 0) > MaxAttachments) return Problem400($"Attach at most {MaxAttachments} photos.");
         var m = new EventMessage { EventId = id, UserId = Me.Id, Message = req.Message?.Trim() ?? "", Expires = req.Expires };
         foreach (var pid in (req.PhotoDocumentIds ?? []).Distinct())
         {

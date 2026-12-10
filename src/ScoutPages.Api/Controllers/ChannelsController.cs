@@ -170,7 +170,10 @@ public class ChannelsController(AppDbContext db, AccessService access, Audit aud
             ? null : "Choose a den/patrol or one member type.";
     }
 
-    public record CreateChannelRequest(string Name, List<int> MemberIds, List<GroupRequest>? Groups = null);
+    public record CreateChannelRequest(string Name, List<int>? MemberIds, List<GroupRequest>? Groups = null);
+
+    /// <summary>The longest message, the most files on one message, and the most members added in one request.</summary>
+    private const int MaxMessage = 20000, MaxAttachments = 50, MaxMembersPerRequest = 500;
 
     /// <summary>
     /// Any user can create a channel, but it must meet youth protection from the start (see ChannelRules). Youth
@@ -183,7 +186,9 @@ public class ChannelsController(AppDbContext db, AccessService access, Audit aud
         var groups = req.Groups ?? [];
         if (groups.Count > 0 && !IsYpo) return Forbidden("Only Youth Protection Officers can add a den, patrol or member type to a channel.");
         foreach (var g in groups) if (await GroupProblemAsync(g) is { } problem) return Problem400(problem);
-        var ids = req.MemberIds.Append(Me.Id).Distinct().ToList();
+        if ((req.MemberIds?.Count ?? 0) > MaxMembersPerRequest || groups.Count > MaxMembersPerRequest)
+            return Problem400($"Add at most {MaxMembersPerRequest} members at a time.");
+        var ids = (req.MemberIds ?? []).Append(Me.Id).Distinct().ToList();
         var users = await db.Users.Where(u => ids.Contains(u.Id) && !u.IsDeleted && u.IsActive && u.ApprovedAt != null).ToListAsync();
         // Everyone the groups bring in counts toward youth protection too.
         var unitIds = groups.Where(g => g.UnitId != null).Select(g => g.UnitId!.Value).ToList();
@@ -334,6 +339,8 @@ public class ChannelsController(AppDbContext db, AccessService access, Audit aud
         if (!await access.IsChannelMemberAsync(id) && !IsYpo) return Forbidden();
         var channel = await db.Channels.FirstOrDefaultAsync(c => c.Id == id);
         if (channel == null) return NotFound();
+        userIds ??= [];
+        if (userIds.Count > MaxMembersPerRequest) return Problem400($"Add at most {MaxMembersPerRequest} members at a time.");
         var existing = await db.ChannelMembers.Where(m => m.ChannelId == id).ToListAsync();
         foreach (var m in existing.Where(m => m.ViaGroup && userIds.Contains(m.UserId))) m.ViaGroup = false;
         var existingIds = existing.Select(m => m.UserId).ToList();
@@ -459,6 +466,8 @@ public class ChannelsController(AppDbContext db, AccessService access, Audit aud
             return Problem400("This channel is disabled until a second adult leader, or the youth members' guardians, are added (youth protection).");
         if (string.IsNullOrWhiteSpace(req.Message) && (req.PhotoDocumentIds?.Count ?? 0) == 0 && (req.DocumentIds?.Count ?? 0) == 0)
             return Problem400("Message is empty.");
+        if (req.Message?.Trim().Length > MaxMessage) return Problem400($"A message can be at most {MaxMessage} characters.");
+        if ((req.PhotoDocumentIds?.Count ?? 0) + (req.DocumentIds?.Count ?? 0) > MaxAttachments) return Problem400($"Attach at most {MaxAttachments} files.");
 
         var msg = new ChannelMessage { ChannelId = id, UserId = Me.Id, Message = req.Message?.Trim() ?? "" };
         foreach (var did in (req.PhotoDocumentIds ?? []).Concat(req.DocumentIds ?? []).Distinct())
@@ -520,6 +529,7 @@ public class ChannelsController(AppDbContext db, AccessService access, Audit aud
         if (channel.IsDisabled) return Problem400("This channel is disabled until a second adult leader, or the youth members' guardians, are added (youth protection).");
         var text = req.Message?.Trim() ?? "";
         if (text.Length == 0 && msg.Photos.Count == 0 && msg.Documents.Count == 0) return Problem400("Message is empty. Delete it instead.");
+        if (text.Length > MaxMessage) return Problem400($"A message can be at most {MaxMessage} characters.");
         if (text == msg.Message) return Ok(await ViewAsync(messageId));
         db.ChannelMessageEdits.Add(new ChannelMessageEdit { ChannelMessageId = msg.Id, PreviousMessage = msg.Message });
         msg.Message = text;

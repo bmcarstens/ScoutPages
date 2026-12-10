@@ -108,10 +108,5 @@ public class AuditController(AppDbContext db, AppSettings settings, OrgDirectory
     }
 
     /// <summary>A CSV cell. Text that a spreadsheet would run as a formula (=, +, -, @) is prefixed with an apostrophe.</summary>
-    private static string Cell(string? v)
-    {
-        if (string.IsNullOrEmpty(v)) return "";
-        if (v[0] is '=' or '+' or '-' or '@' or '\t' or '\r') v = "'" + v;
-        return v.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? $"\"{v.Replace("\"", "\"\"")}\"" : v;
-    }
+    private static string Cell(string? v) => CsvCell.Of(v);
 }
