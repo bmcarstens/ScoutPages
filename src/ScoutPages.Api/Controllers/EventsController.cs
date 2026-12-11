@@ -288,6 +288,62 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
     }
 
     /// <summary>
+    /// Event Manager: starts a draft copy of an event one week later at the same time of day (in the unit's time zone, so
+    /// a daylight-saving change in between doesn't move it an hour). The copy keeps the details, dens/patrols, costs,
+    /// questions, attachments, focus image, editors and equipment offered; its RSVP-by, show-on and price-tier dates move
+    /// with it. RSVPs, positions, attendance and messages aren't copied.
+    /// </summary>
+    [HttpPost("{id:int}/copy")]
+    public async Task<IActionResult> Copy(int id)
+    {
+        if (!IsManager) return Forbidden();
+        var src = await LoadEvent(id);
+        if (src == null) return NotFound();
+        var zone = (await NotificationSettings.LoadAsync(db)).Zone;
+        DateTime Later(DateTime utc)
+        {
+            var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), zone).AddDays(7);
+            local = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
+            // A time skipped by a spring-forward change: move it past the gap.
+            while (zone.IsInvalidTime(local)) local = local.AddMinutes(30);
+            return DateTime.SpecifyKind(TimeZoneInfo.ConvertTimeToUtc(local, zone), DateTimeKind.Utc);
+        }
+        var ev = new Event
+        {
+            CreatedByUserId = Me.Id, Title = src.Title, Description = src.Description, Location = src.Location,
+            MinAge = src.MinAge, MinRankId = src.MinRankId, SwimClassificationId = src.SwimClassificationId,
+            StartDateTime = Later(src.StartDateTime), EndDateTime = Later(src.EndDateTime),
+            RsvpBy = src.RsvpBy is { } by ? Later(by) : null, ShowOn = src.ShowOn is { } show ? Later(show) : null,
+            RsvpUserTypes = src.RsvpUserTypes, IsPublic = src.IsPublic, IsPublished = false,
+            DriversNeeded = src.DriversNeeded, EquipmentRequired = src.EquipmentRequired,
+            AttendanceEnabled = src.AttendanceEnabled, SelfCheckIn = src.SelfCheckIn, FocusDocumentId = src.FocusDocumentId,
+        };
+        foreach (var u in src.Units) ev.Units.Add(new EventUnit { UnitId = u.UnitId });
+        foreach (var c in src.Costs)
+            ev.Costs.Add(new EventCost { Label = c.Label, Amount = c.Amount, AppliesToUserTypes = c.AppliesToUserTypes,
+                AppliesUntil = c.AppliesUntil is { } until ? Later(until) : null });
+        foreach (var q in src.Questions.OrderBy(q => q.SortOrder))
+        {
+            var nq = new EventQuestion { Text = q.Text, Type = q.Type, IsRequired = q.IsRequired, SortOrder = q.SortOrder, YesCost = q.YesCost,
+                ChoiceCount = q.ChoiceCount, ListId = q.ListId, ForUserTypes = q.ForUserTypes };
+            foreach (var o in q.Options.OrderBy(o => o.SortOrder))
+                nq.Options.Add(new EventQuestionOption { Text = o.Text, AdditionalCost = o.AdditionalCost, SortOrder = o.SortOrder,
+                    ListItemId = o.ListItemId, Excluded = o.Excluded, CustomCost = o.CustomCost });
+            ev.Questions.Add(nq);
+        }
+        foreach (var did in await db.EventDocuments.Where(d => d.EventId == id).Select(d => d.DocumentId).Distinct().ToListAsync())
+            ev.Documents.Add(new EventDocument { DocumentId = did });
+        foreach (var uid in await db.EventEditors.Where(e => e.EventId == id).Select(e => e.UserId).Distinct().ToListAsync())
+            ev.Editors.Add(new EventEditor { UserId = uid, AddedByUserId = Me.Id });
+        foreach (var eid in await db.EventEquipment.Where(x => x.EventId == id).Select(x => x.EquipmentId).Distinct().ToListAsync())
+            ev.Equipment.Add(new EventEquipment { EquipmentId = eid });
+        db.Events.Add(ev);
+        await db.SaveChangesAsync();
+        await audit.LogAsync("EventCopied", "Event", ev.Id, $"from event {id}");
+        return Ok(new { ev.Id });
+    }
+
+    /// <summary>
     /// A youth editor changes the title, description, location, questions and attachments only: the dates (when), who it's
     /// for (member types, dens/patrols), requirements, options and costs stay as they are, and so do the prices on
     /// questions (new questions and choices cost nothing).

@@ -31,6 +31,8 @@ import { KioskLinkDialog } from '../shared/kiosk-link-dialog';
       <div class="actions">
         @if (e.permissions.edit) { <a class="btn secondary small" [routerLink]="['/events', e.id, 'edit']">Edit</a> }
         @if (e.permissions.manage) { <a class="btn secondary small" [routerLink]="['/events', e.id, 'manage']">RSVPs & positions</a> }
+        @if (e.permissions.manage) { <button class="secondary small" [disabled]="copying()" (click)="copy(e)"
+          title="Start a draft of a new event one week later at the same time, with the same details, attachments and editors">Copy</button> }
         @if (e.permissions.roster) { <a class="btn secondary small" [routerLink]="['/events', e.id, 'roster']">Roster</a> }
         @if (e.canTakeAttendance) { <a class="btn secondary small" [routerLink]="['/events', e.id, 'attendance']">Attendance ({{ e.attendedCount }})</a>
           <app-kiosk-link [eventId]="e.id" [title]="e.title" /> }
@@ -334,6 +336,17 @@ export class EventDetailPage {
     const w = screen.availWidth, h = screen.availHeight;
     const win = window.open(url, `checkin-${id}`, `popup,left=0,top=0,width=${w},height=${h}`);
     if (win) win.focus(); else this.router.navigate(['/events', id, 'checkin']);
+  }
+
+  copying = signal(false);
+  /** Event Manager: starts a draft copy one week later (same time, details, attachments and editors) and opens it to edit. */
+  async copy(e: any) {
+    this.copying.set(true); this.err.set('');
+    try {
+      const r = await this.api.post<any>(`/api/events/${e.id}/copy`);
+      this.router.navigate(['/events', r.id, 'edit']);
+    } catch (err) { this.err.set(errorText(err)); }
+    finally { this.copying.set(false); }
   }
 
   /** Checks you in (or undoes it) while the event's self check-in is open. */

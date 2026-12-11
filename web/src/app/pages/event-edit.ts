@@ -1,4 +1,5 @@
 import { Component, computed, inject, input, signal, viewChild } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
@@ -16,12 +17,27 @@ import { flip, hasFlag, UserType } from '../core/enums';
 import { toIso, toLocal } from '../core/schedule';
 
 @Component({
-  imports: [FormsModule, RouterLink, MarkdownEditor, DocumentPicker, QuestionEditor, IconSelect, EditorsPanel],
+  imports: [NgTemplateOutlet, FormsModule, RouterLink, MarkdownEditor, DocumentPicker, QuestionEditor, IconSelect, EditorsPanel],
   template: `
-  <h1>{{ id() ? 'Edit event' : 'New event' }}</h1>
-  @if (err()) { <div class="error">{{ err() }}</div> }
+  @if (!m()) { <h1>{{ id() ? 'Edit event' : 'New event' }}</h1> }
   @if (m(); as m) {
   <form (ngSubmit)="save()">
+    <ng-template #saveButtons>
+      @if (!manage()) {
+        <button type="submit" [disabled]="busy()">Save event</button>
+      } @else if (m.isPublished) {
+        <button type="submit" [disabled]="busy()">Save event</button>
+        <button type="button" class="secondary" [disabled]="busy()" (click)="saveAs(false)" title="Hide it again from members">Unpublish (back to draft)</button>
+      } @else {
+        <button type="button" [disabled]="busy()" (click)="saveAs(true)">Publish</button>
+        <button type="submit" class="secondary" [disabled]="busy()">Save draft</button>
+      }
+    </ng-template>
+    <div class="between">
+      <h1>{{ id() ? 'Edit event' : 'New event' }}</h1>
+      <div class="actions"><ng-container *ngTemplateOutlet="saveButtons" /></div>
+    </div>
+    @if (err()) { <div class="error">{{ err() }}</div> }
     <div class="card">
       <div class="edit-grid wide">
         <label>Title * <input name="t" [(ngModel)]="m.title" required></label>
@@ -110,15 +126,7 @@ import { toIso, toLocal } from '../core/schedule';
       <app-document-picker [(ids)]="m.documentIds" [(focusId)]="m.focusDocumentId" [known]="known()" kind="event" [canPublish]="manage()" />
     </div>
 
-    @if (!manage()) {
-      <button type="submit" [disabled]="busy()">Save event</button>
-    } @else if (m.isPublished) {
-      <button type="submit" [disabled]="busy()">Save event</button>
-      <button type="button" class="secondary" [disabled]="busy()" (click)="saveAs(false)" title="Hide it again from members">Unpublish (back to draft)</button>
-    } @else {
-      <button type="button" [disabled]="busy()" (click)="saveAs(true)">Publish</button>
-      <button type="submit" class="secondary" [disabled]="busy()">Save draft</button>
-    }
+    <ng-container *ngTemplateOutlet="saveButtons" />
     @if (!manage()) { <p class="small muted">You're an editor of this event: an Event Manager publishes it and manages its RSVPs.</p> }
     @else if (!m.isPublished) { <p class="small muted">Drafts are only visible to Event Managers, Content Writers and the event's editors. Members are emailed about the event
       when it's first published (or on "show on"), unless a System Manager has turned event emails off.</p> }

@@ -1,4 +1,5 @@
 import { Component, inject, input, signal } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
@@ -12,11 +13,25 @@ import { flip, hasFlag, UserType } from '../core/enums';
 import { toIso, toLocal } from '../core/schedule';
 
 @Component({
-  imports: [FormsModule, RouterLink, MarkdownEditor, DocumentPicker, QuestionEditor, EditorsPanel],
+  imports: [NgTemplateOutlet, FormsModule, RouterLink, MarkdownEditor, DocumentPicker, QuestionEditor, EditorsPanel],
   template: `
-  <h1>{{ id() ? (m.isPage ? 'Edit page' : 'Edit post') : (m.isPage ? 'New page' : 'New post') }}</h1>
-  @if (err()) { <div class="error">{{ err() }}</div> }
   <form (ngSubmit)="save()">
+    <ng-template #saveButtons>
+      @if (!manage()) {
+        <button type="submit">Save</button>
+      } @else if (m.isPublished) {
+        <button type="submit">Save</button>
+        <button type="button" class="secondary" (click)="saveAs(false)" title="Hide it again from members">Unpublish (back to draft)</button>
+      } @else {
+        <button type="button" (click)="saveAs(true)">Publish</button>
+        <button type="submit" class="secondary">Save draft</button>
+      }
+    </ng-template>
+    <div class="between">
+      <h1>{{ id() ? (m.isPage ? 'Edit page' : 'Edit post') : (m.isPage ? 'New page' : 'New post') }}</h1>
+      @if (ready()) { <div class="actions"><ng-container *ngTemplateOutlet="saveButtons" /></div> }
+    </div>
+    @if (err()) { <div class="error">{{ err() }}</div> }
     <div class="card">
       <label>Title * <input name="t" [(ngModel)]="m.title" required></label>
       <label>Description</label>
@@ -73,15 +88,7 @@ import { toIso, toLocal } from '../core/schedule';
       @if (m.isPublic) { <p class="small muted">On a public post, all attachments are made public when you save.</p> }
     </div>
     <div class="actions">
-      @if (!manage()) {
-        <button type="submit">Save</button>
-      } @else if (m.isPublished) {
-        <button type="submit">Save</button>
-        <button type="button" class="secondary" (click)="saveAs(false)" title="Hide it again from members">Unpublish (back to draft)</button>
-      } @else {
-        <button type="button" (click)="saveAs(true)">Publish</button>
-        <button type="submit" class="secondary">Save draft</button>
-      }
+      <ng-container *ngTemplateOutlet="saveButtons" />
       <a [routerLink]="['/posts']" [queryParams]="m.isPage ? { tab: 'pages' } : {}">Cancel</a>
     </div>
     @if (!manage()) { <p class="small muted">You're an editor of this {{ m.isPage ? 'page' : 'post' }}: a Content Writer publishes it and decides where it shows.</p> }
