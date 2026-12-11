@@ -30,11 +30,11 @@ import { DocPreviews, DocThumb } from '../shared/doc-thumb';
     </div>
   }
   <div class="tabs">
-    <button [class.active]="filter() === null" (click)="load(null)">{{ seesAll() ? 'All' : 'Forms & flyers' }}</button>
-    <button [class.active]="filter() === 2" (click)="load(2)">Forms</button>
     <button [class.active]="filter() === 4" (click)="load(4)">Flyers</button>
+    <button [class.active]="filter() === 2" (click)="load(2)">Forms</button>
     @if (seesAll()) { <button [class.active]="filter() === 32" (click)="load(32)">Images</button>
-      <button [class.active]="filter() === 1" (click)="load(1)">General</button> }
+      <button [class.active]="filter() === 1" (click)="load(1)">General</button>
+      <button [class.active]="filter() === null" (click)="load(null)">All</button> }
   </div>
   @if (tiles()) {
     <!-- Forms, flyers, images and general documents: just their previews. Click one to open it; hover for download (and edit). -->
@@ -165,7 +165,8 @@ export class DocumentsPage {
   /** Whether the title box still holds the title made from the last chosen file (so choosing another file replaces it). */
   private autoTitle = '';
 
-  ngOnInit() { this.load(null); }
+  /** Flyers first. */
+  ngOnInit() { this.load(4); }
   async load(t: number | null) { this.filter.set(t); this.docs.set(await this.api.get('/api/documents', { type: t })); }
   async run(f: () => Promise<any>) { this.err.set(''); try { await f(); await this.load(this.filter()); } catch (e) { this.err.set(errorText(e)); } }
   pickFile(f?: File) {
