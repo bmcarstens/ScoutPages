@@ -127,10 +127,9 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
             var firstYes = history.Where(r => r.Status == RsvpStatus.Yes).Select(r => (DateTime?)r.CreatedAt).Min();
             var (errors, warnings) = CheckEligibility(ev, u);
             var contactOptions = await RsvpContactOptionsAsync(u.Id);
-            // The member's primary emergency contact, else their first emergency contact.
+            // The member's primary emergency contact, else the first in the list (guardians, then emergency contacts).
             var defaultContact = contactOptions.Any(o => o.UserId == u.PrimaryContactUserId) ? u.PrimaryContactUserId
-                : await db.UserRelationships.Where(r => r.UserId == u.Id && r.Type == RelationshipType.EmergencyContact)
-                    .Select(r => (int?)r.RelatedUserId).FirstOrDefaultAsync();
+                : contactOptions.Select(o => (int?)o.UserId).FirstOrDefault();
             people.Add(new
             {
                 userId = u.Id, u.DisplayName, u.UserType, isSelf = u.Id == Me.Id,
@@ -587,11 +586,12 @@ public class EventsController(AppDbContext db, AccessService access, IDocumentSt
 
         var user = await db.Users.Include(u => u.Rank).Include(u => u.SwimClassification).FirstOrDefaultAsync(u => u.Id == userId && !u.IsDeleted && u.IsActive);
         if (user == null) return NotFound();
-        // A scout can say they want to go (or can't); only a guardian, or an Event Manager, marks them as going.
-        if (user.UserType == UserType.Scout && isSelf && req.Status == RsvpStatus.Yes && !IsManager)
-            return Forbidden("Choose \"Want to\". A guardian marks you as going.");
         var current = await db.EventRsvps.Include(r => r.QuestionResponses).Include(r => r.Documents)
             .FirstOrDefaultAsync(r => r.EventId == id && r.UserId == userId && r.IsCurrent);
+        // A scout can say they want to go (or can't); only a guardian, or an Event Manager, marks them as going. A scout
+        // already marked as going can still change their answers (keeping "Yes"), but can't come back to "Yes" themselves.
+        if (user.UserType == UserType.Scout && isSelf && req.Status == RsvpStatus.Yes && !IsManager && current?.Status != RsvpStatus.Yes)
+            return Forbidden("Choose \"Want to\". A guardian marks you as going.");
 
         // Nobody RSVPs to an event that's over, Event Managers included.
         if (DateTime.UtcNow > ev.EndDateTime) return Forbidden("This event has ended, so RSVPs are closed.");

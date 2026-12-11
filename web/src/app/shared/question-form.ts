@@ -68,9 +68,9 @@ export function missingRequired(questions: any[], answers: Record<number, Answer
           }
         }
         @case (4) {
-          <div class="row">
+          <div class="rank-list">
             @for (rank of rankSlots(q); track $index) {
-              <label>Choice {{ $index + 1 }}
+              <label class="rank-slot"><span class="rank-num">{{ $index + 1 }}.</span>
                 <app-icon-select [options]="choices(q)" [emptyValue]="undefined" [ariaLabel]="q.text + ', choice ' + ($index + 1)"
                   [ngModel]="answers()[q.id].optionIds[$index]" (ngModelChange)="setRank(answers()[q.id], $index, $event)" />
               </label>
@@ -80,6 +80,12 @@ export function missingRequired(questions: any[], answers: Record<number, Answer
       }
     </div>
   }`,
+  styles: `
+    .rank-list { display: flex; flex-direction: column; gap: .3rem; max-width: 420px; }
+    .rank-slot { display: flex; align-items: center; gap: .5rem; margin: 0; }
+    .rank-slot app-icon-select { flex: 1 1 auto; min-width: 0; }
+    .rank-num { flex: 0 0 1.6rem; text-align: right; font-weight: 600; }
+  `,
 })
 export class QuestionForm {
   questions = input<any[]>([]);

@@ -8,7 +8,7 @@ import { EditorsPanel } from '../shared/editors-panel';
 import { BrandingService } from '../core/branding';
 import { LookupService } from '../core/lookups';
 import { MarkdownEditor } from '../shared/markdown';
-import { DocumentPicker } from '../shared/document-picker';
+import { DocumentPicker, PickerDoc } from '../shared/document-picker';
 import { QuestionEditor, listChoices } from '../shared/question-editor';
 import { IconSelect, iconOptions } from '../shared/icon-select';
 import { entries, questionTypeLabels, userTypeOptions } from '../core/enums';
@@ -45,7 +45,8 @@ import { toIso, toLocal } from '../core/schedule';
           placeholder="Camp Example, 1234 Forest Rd, Springfield, IL 62701"></label>
       </div>
       <label>Description</label>
-      <app-markdown-editor name="d" [(value)]="m.description" />
+      <app-markdown-editor name="d" [(value)]="m.description"
+        [images]="{ attached: docs.attached(), canBrowse: manage(), uploadPublic: manage() && m.isPublic }" (imageAdded)="imageAdded($event)" />
     </div>
 
     <div class="card">
@@ -123,7 +124,7 @@ import { toIso, toLocal } from '../core/schedule';
 
     <div class="card">
       <h2 style="margin-top:0">Documents</h2>
-      <app-document-picker [(ids)]="m.documentIds" [(focusId)]="m.focusDocumentId" [known]="known()" kind="event" [canPublish]="manage()" />
+      <app-document-picker #docs [(ids)]="m.documentIds" [(focusId)]="m.focusDocumentId" [known]="known()" kind="event" [canPublish]="manage()" />
     </div>
 
     <ng-container *ngTemplateOutlet="saveButtons" />
@@ -202,6 +203,12 @@ export class EventEditPage {
   }
 
   toggleUnit(id: number) { const m = this.m(); m.unitIds = m.unitIds.includes(id) ? m.unitIds.filter((x: number) => x !== id) : [...m.unitIds, id]; }
+  /** An image put in the description is attached too (so whoever sees the event can open it). */
+  imageAdded(d: PickerDoc) {
+    const m = this.m();
+    if (!m.documentIds.includes(d.id)) m.documentIds = [...m.documentIds, d.id];
+    if (!this.known().some(k => k.id === d.id)) this.known.update(k => [...k, d]);
+  }
   saveAs(published: boolean) { this.m().isPublished = published; this.save(); }
 
   async save() {

@@ -7,7 +7,7 @@ import { Api, errorText } from '../core/api';
 import { Auth } from '../core/auth';
 import { LookupService } from '../core/lookups';
 import { acceptDocuments, acceptImages } from '../core/files';
-import { MarkdownEditor, MarkdownView } from '../shared/markdown';
+import { MarkdownEditor, MarkdownView, inlineDocIds } from '../shared/markdown';
 import { Attachments } from '../shared/attachments';
 import { PhotoTile } from '../shared/photo-tile';
 import { FocusImage } from '../shared/focus-image';
@@ -19,9 +19,10 @@ import { conditionLabels, flagLabels, isRegisteredLeader, rsvpLabels, rsvpOrder,
 import { isScheduled, scheduleLabel } from '../core/schedule';
 import { EventQr } from '../shared/event-qr';
 import { KioskLinkDialog } from '../shared/kiosk-link-dialog';
+import { DocThumb } from '../shared/doc-thumb';
 
 @Component({
-  imports: [RouterLink, DatePipe, CurrencyPipe, NgTemplateOutlet, FormsModule, MarkdownView, MarkdownEditor, Attachments, PhotoTile, FocusImage, CheckinDialog, CheckoutDialog, QuestionForm, EventQr, KioskLinkDialog],
+  imports: [RouterLink, DatePipe, CurrencyPipe, NgTemplateOutlet, FormsModule, MarkdownView, MarkdownEditor, Attachments, PhotoTile, FocusImage, CheckinDialog, CheckoutDialog, QuestionForm, EventQr, KioskLinkDialog, DocThumb],
   template: `
   @if (ev(); as e) {
     @if (e.isPublished === false) { <div class="warn">Draft: only Content Writers, Event Managers and the event's editors can see this event. Publish it from Edit.</div> }
@@ -172,13 +173,13 @@ import { KioskLinkDialog } from '../shared/kiosk-link-dialog';
           }
           @if (p.form.status !== 2) {
             <app-question-form [questions]="e.questions" [answers]="p.form.answers" [showCosts]="true" [key]="p.userId" [userType]="p.userType" />
+            @if (p.contactOptions.length) {
             <label>Emergency contact for this event
               <select [name]="'ec' + p.userId" [(ngModel)]="p.form.emergencyContactUserId">
-                <option [ngValue]="null">Default (first emergency contact, else a guardian)</option>
                 @for (o of p.contactOptions; track o.userId) { <option [ngValue]="o.userId">{{ o.displayName }} ({{ o.relation }}{{ o.phone ? ', ' + o.phone : '' }})</option> }
               </select>
             </label>
-            @if (!p.contactOptions.length) {
+            } @else {
               <p class="small warn">{{ p.isSelf ? 'You have' : p.displayName + ' has' }} no guardians or emergency contacts on file.
                 <a [routerLink]="p.isSelf ? '/profile' : ['/members', p.userId]">Add an emergency contact</a>.</p>
             }
@@ -187,7 +188,7 @@ import { KioskLinkDialog } from '../shared/kiosk-link-dialog';
             </label>
             @if (p.form.documents.length) {
               <div class="badges" style="margin-bottom:.5rem">@for (d of p.form.documents; track d.documentId) {
-                <span class="badge">{{ d.title || d.fileName }} <a href="" (click)="$event.preventDefault(); removeDoc(p, d.documentId)">×</a></span>
+                <span class="badge" style="display:inline-flex;align-items:center;gap:.3rem"><app-doc-thumb [docId]="d.documentId" [contentType]="d.contentType" [size]="20" />{{ d.title || d.fileName }} <a href="" (click)="$event.preventDefault(); removeDoc(p, d.documentId)">×</a></span>
               }</div>
             }
           }
@@ -315,7 +316,7 @@ export class EventDetailPage {
     }
     this.copied.set(true); setTimeout(() => this.copied.set(false), 2000);
   }
-  withoutFocus = (e: any) => e.documents.filter((d: any) => d.id !== e.focusDocumentId);
+  withoutFocus = (e: any) => { const inline = inlineDocIds(e.description); return e.documents.filter((d: any) => d.id !== e.focusDocumentId && !inline.has(d.id)); };
   history = signal<Record<number, any[]>>({});
   msg = signal(''); err = signal('');
   newMsg = ''; expires = false; msgPhotos?: FileList;
@@ -383,7 +384,9 @@ export class EventDetailPage {
         status: r?.status ?? null, availableToDrive: r?.availableToDrive ?? false, vehicleSeats: r?.vehicleSeats ?? null,
         contactIfAssistanceRequired: r?.contactIfAssistanceRequired ?? false, notes: r?.notes ?? '',
         // A contact who is no longer a guardian/emergency contact falls back to the default.
-        emergencyContactUserId: p.contactOptions.some((o: any) => o.userId === r?.emergencyContactUserId) ? r.emergencyContactUserId : null,
+        // Otherwise their primary emergency contact, else the first in the list.
+        emergencyContactUserId: p.contactOptions.some((o: any) => o.userId === r?.emergencyContactUserId) ? r.emergencyContactUserId
+          : p.defaultEmergencyContactUserId ?? p.contactOptions[0]?.userId ?? null,
         answers, documents: [...(r?.documents ?? [])]
       } };
     }));
@@ -400,7 +403,7 @@ export class EventDetailPage {
 
   async attach(p: any, f?: File) {
     if (!f) return;
-    try { const d = await this.api.upload('/api/documents', f, { title: f.name }); p.form.documents.push({ documentId: d.id, fileName: d.fileName }); this.forms.update(x => [...x]); }
+    try { const d = await this.api.upload('/api/documents', f, { title: f.name }); p.form.documents.push({ documentId: d.id, fileName: d.fileName, contentType: d.contentType }); this.forms.update(x => [...x]); }
     catch (e) { this.err.set(errorText(e)); }
   }
   removeDoc(p: any, id: number) { p.form.documents = p.form.documents.filter((d: any) => d.documentId !== id); this.forms.update(x => [...x]); }
@@ -413,19 +416,21 @@ export class EventDetailPage {
     this.open.update(s => { const n = new Set(s); (force ?? !n.has(p.userId)) ? n.add(p.userId) : n.delete(p.userId); return n; });
   }
 
-  /** A scout answering for themselves isn't offered "Yes" (a guardian marks them as going). */
-  choices = (p: any) => p.userType === UserType.Scout && p.isSelf && !this.ev()?.permissions.manage ? rsvpOrder.filter(s => s !== 1) : rsvpOrder;
+  /** Scouts can't mark themselves "Yes"; a guardian (or an Event Manager) does. */
+  private scoutSelf = (p: any) => p.userType === UserType.Scout && p.isSelf && !this.ev()?.permissions.manage;
+  /** A scout answering for themselves isn't offered "Yes", unless they're already going (then they can change their answers). */
+  choices = (p: any) => this.scoutSelf(p) && p.rsvp?.status !== 1 ? rsvpOrder.filter(s => s !== 1) : rsvpOrder;
 
   /** Scouts can't mark themselves "Yes"; locked RSVPs need an Event Manager; ineligible members can only say No. */
   canPick(p: any, s: number) {
     const e = this.ev();
     if (p.rsvp?.isLocked && !e?.permissions.manage) return false;
-    if (s === 1 && p.userType === UserType.Scout && p.isSelf && !e?.permissions.manage) return false;
+    if (s === 1 && this.scoutSelf(p) && p.rsvp?.status !== 1) return false;
     if (s !== 2 && !p.eligible && !e?.permissions.manage) return false;
     return true;
   }
   pickTitle(p: any, s: number) {
-    if (s === 1 && p.userType === UserType.Scout && p.isSelf) return 'A guardian marks you as going';
+    if (s === 1 && this.scoutSelf(p)) return p.rsvp?.status === 1 ? "You're going: change your answers and save. Only a guardian can mark you as going again if you change it." : 'A guardian marks you as going';
     if (p.rsvp?.isLocked) return 'Locked by an Event Manager';
     return '';
   }

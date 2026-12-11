@@ -69,6 +69,7 @@ public static class Seeder
         await EnsureSystemManagerAsync(db, ct);
         await EnsureBuiltInEventPositionsAsync(db, ct);
         await BackfillDocumentTypesAsync(db, ct);
+        await BackfillImageTypeAsync(db, ct);
         // The System Admin unit has no scouts; a custom unit chooses its own awards (Admin page).
         // Only troops and packs get the legacy awards: other types add theirs from their unit type (UnitCatalog).
         if (onlyType is null or OrgType.Troop or OrgType.Pack) await SeedAwardsAsync(db, ct);
@@ -153,6 +154,12 @@ public static class Seeder
         }
         await db.SaveChangesAsync(ct);
     }
+
+    /// <summary>Pictures uploaded before the Image document type was added (as General) become Images.</summary>
+    private static async Task BackfillImageTypeAsync(AppDbContext db, CancellationToken ct) =>
+        await db.Documents.IgnoreQueryFilters(QueryFilters.AllButTenant)
+            .Where(d => d.DocumentType == DocumentType.General && d.ContentType.StartsWith("image/"))
+            .ExecuteUpdateAsync(x => x.SetProperty(d => d.DocumentType, DocumentType.Image), ct);
 
     /// <summary>
     /// Swim levels used to be seeded once per troop and once per pack. Keep one row per title and

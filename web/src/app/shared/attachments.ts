@@ -2,6 +2,7 @@ import { Component, OnDestroy, computed, effect, inject, input, signal } from '@
 import { Api } from '../core/api';
 import { Attachment, attachmentId, fileIcon, isImage } from '../core/files';
 import { PhotoTile } from './photo-tile';
+import { DocThumb } from './doc-thumb';
 
 /**
  * Attached documents: images are shown inline (click to view full size here, or download from the corner); PDFs open in a popup;
@@ -9,7 +10,7 @@ import { PhotoTile } from './photo-tile';
  */
 @Component({
   selector: 'app-attachments',
-  imports: [PhotoTile],
+  imports: [PhotoTile, DocThumb],
   template: `
   @if (images().length) {
     <div class="attach-images">
@@ -21,10 +22,12 @@ import { PhotoTile } from './photo-tile';
     </div>
   }
   @for (d of files(); track key(d)) {
-    <div><a href="" (click)="$event.preventDefault(); open(d)">{{ icon(d.contentType) }} {{ d.title || d.fileName }}</a></div>
+    <a href="" class="attach-file" (click)="$event.preventDefault(); open(d)"><app-doc-thumb [docId]="key(d)" [contentType]="d.contentType" [size]="40" />
+      <span>{{ d.title || d.fileName }}</span></a>
   }`,
   styles: `
     .attach-images { display: flex; flex-wrap: wrap; gap: .4rem; margin: .4rem 0; }
+    .attach-file { display: flex; align-items: center; gap: .5rem; margin: .25rem 0; width: fit-content; }
   `,
 })
 export class Attachments implements OnDestroy {

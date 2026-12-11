@@ -57,17 +57,19 @@ public class DocumentsController(AppDbContext db, AccessService access, IDocumen
         if (documentType.HasFlag(DocumentType.Health)) return Problem400("Upload health forms from the member's profile.");
         // Content Writers publish anything. Event Managers may also publish plain attachments (uploads on an event
         // default to public); forms and flyers stay with Content Writers.
-        var publishesType = documentType != DocumentType.General;
+        // General files and pictures are plain attachments; forms and flyers are published.
+        var publishesType = documentType is not (DocumentType.General or DocumentType.Image);
         var publishesVisibility = isPublic || visibility != DocumentVisibility.Private;
         if ((publishesType || publishesVisibility) && !Me.Has(SystemRoles.ContentWriter) && !(Me.Has(SystemRoles.EventManager) && !publishesType))
             return Forbidden("Only Content Writers can publish documents, forms and flyers.");
         var (error, ext, type) = await UploadCheck.CheckAsync(file);
         if (error != null) return Problem400(error);
+        documentType = FileTypes.TypeFor(documentType, type);
         await using var s = file.OpenReadStream();
         var (path, enc) = await storage.StoreAsync(s, file.FileName, type);
         var doc = new Document
         {
-            UserId = Me.Id, UploadedByUserId = Me.Id, StoragePath = path, IsEncrypted = enc, Title = title,
+            UserId = Me.Id, UploadedByUserId = Me.Id, StoragePath = path, IsEncrypted = enc, Title = DocumentTitles.ForUpload(title, file.FileName),
             FileName = Path.GetFileName(file.FileName), ContentType = type, Extension = ext,
             FileSizeBytes = file.Length, Visibility = isPublic ? visibility | DocumentVisibility.Public : visibility,
             DocumentType = documentType, IsPublic = isPublic
@@ -102,17 +104,37 @@ public class DocumentsController(AppDbContext db, AccessService access, IDocumen
 
     public record DocumentUpdate(string? Title, DocumentVisibility Visibility, DocumentType DocumentType, bool IsPublic);
 
-    /// <summary>Metadata only (file content is immutable).</summary>
+    /// <summary>
+    /// Changes a document's title, type and who can see it (the file itself never changes: replace it instead). Content
+    /// Writers change any document; the member who uploaded one may rename it, and change its type and visibility as far
+    /// as they may publish (the same rules as uploading). A blank title is made from the file's name.
+    /// </summary>
     [Authorize, HttpPut("{id:int}")]
     public async Task<IActionResult> Update(int id, [FromBody] DocumentUpdate req)
     {
         var doc = await db.Documents.FirstOrDefaultAsync(d => d.Id == id);
         if (doc == null) return NotFound();
         if (doc.IsHealth || req.DocumentType.HasFlag(DocumentType.Health)) return Problem400("Health forms can't be changed here.");
-        if (!Me.Has(SystemRoles.ContentWriter)) return Forbidden();
-        if (await access.IsPersonalAsync(doc)) return Forbidden(PersonalFile);
-        doc.Title = req.Title; doc.Visibility = req.Visibility; doc.DocumentType = req.DocumentType; doc.IsPublic = req.IsPublic;
+        var isWriter = Me.Has(SystemRoles.ContentWriter);
+        var isUploader = doc.UploadedByUserId == Me.Id;
+        if (!isWriter && !isUploader) return Forbidden();
+        if (!isUploader && await access.IsPersonalAsync(doc)) return Forbidden(PersonalFile);
+        var visibility = req.IsPublic ? req.Visibility | DocumentVisibility.Public : req.Visibility;
+        var isPublic = req.IsPublic || visibility.HasFlag(DocumentVisibility.Public);
+        if (!isWriter && (req.DocumentType != doc.DocumentType || visibility != doc.Visibility || isPublic != doc.IsPublic))
+        {
+            // The same rule as uploading: Event Managers may publish plain attachments; forms, flyers and anything else
+            // published stay with Content Writers.
+            var publishesType = req.DocumentType is not (DocumentType.General or DocumentType.Image);
+            var publishesVisibility = isPublic || visibility != DocumentVisibility.Private;
+            if ((publishesType || publishesVisibility) && !(Me.Has(SystemRoles.EventManager) && !publishesType))
+                return Forbidden("Only Content Writers can publish documents, forms and flyers.");
+            if (await access.IsPrivateAttachmentAsync(doc.Id) || await db.Users.AnyAsync(u => u.PhotoDocumentId == doc.Id)) return Forbidden("A file sent in a message or with an RSVP, or a profile photo, can only be renamed.");
+        }
+        doc.Title = string.IsNullOrWhiteSpace(req.Title) ? DocumentTitles.FromFileName(doc.FileName) : DocumentTitles.Clip(req.Title);
+        doc.Visibility = visibility; doc.DocumentType = FileTypes.TypeFor(req.DocumentType, doc.ContentType); doc.IsPublic = isPublic;
         await db.SaveChangesAsync();
+        await audit.LogAsync("DocumentEdited", "Document", id);
         return Ok(Map(doc));
     }
 
@@ -144,7 +166,7 @@ public class DocumentsController(AppDbContext db, AccessService access, IDocumen
         {
             UserId = old.UserId, UploadedByUserId = Me.Id, StoragePath = path, IsEncrypted = enc, Title = old.Title,
             FileName = Path.GetFileName(file.FileName), ContentType = type, Extension = ext, FileSizeBytes = file.Length,
-            Visibility = old.Visibility, DocumentType = old.DocumentType, IsPublic = old.IsPublic, ReplacesDocumentId = old.Id
+            Visibility = old.Visibility, DocumentType = FileTypes.TypeFor(old.DocumentType, type), IsPublic = old.IsPublic, ReplacesDocumentId = old.Id
         };
         db.Documents.Add(doc);
         await db.SaveChangesAsync();

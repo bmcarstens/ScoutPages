@@ -33,7 +33,7 @@ export const genderOptions = ['Male', 'Female', 'Other'];
 /** Member types that must give a gender and date of birth. */
 export const needsGender = (userType: number) => userType === UserType.Scout || userType === UserType.RegisteredLeader;
 export const questionTypeLabels: Record<number, string> = { 1: 'Yes / No', 2: 'Select one', 3: 'Select many', 4: 'Rank choice' };
-export const docTypeLabels: Record<number, string> = { 1: 'General', 2: 'Form', 4: 'Flyer', 8: 'Health' };
+export const docTypeLabels: Record<number, string> = { 1: 'General', 2: 'Form', 4: 'Flyer', 8: 'Health', 32: 'Image' };
 export const visibilityLabels: Record<number, string> = { 1: 'Public', 2: 'Registered Leaders', 4: 'Adults', 8: 'Youth' };
 export const conditionLabels: Record<number, string> = { 1: 'New', 2: 'Good', 3: 'Fair', 4: 'Poor', 5: 'Damaged', 6: 'Lost' };
 export const relationshipLabels: Record<number, string> = { 1: 'Guardian', 2: 'Emergency contact' };

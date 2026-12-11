@@ -2,7 +2,7 @@ import { Component, effect, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Api, errorText } from '../core/api';
 import { Auth } from '../core/auth';
-import { MarkdownView } from '../shared/markdown';
+import { MarkdownView, inlineDocIds } from '../shared/markdown';
 import { Attachments } from '../shared/attachments';
 import { FocusImage } from '../shared/focus-image';
 import { isScheduled, scheduleLabel } from '../core/schedule';
@@ -37,7 +37,7 @@ export class PageContent {
   page = input.required<any>();
   /** Off on the home page: its content blocks show just their text. */
   showTitle = input(true);
-  withoutFocus = (p: any) => (p.documents ?? []).filter((d: any) => d.id !== p.focusDocumentId);
+  withoutFocus = (p: any) => { const inline = inlineDocIds(p.description); return (p.documents ?? []).filter((d: any) => d.id !== p.focusDocumentId && !inline.has(d.id)); };
 }
 
 /** /pages/{slug}: a page a Content Writer published there. Public pages open without signing in. */

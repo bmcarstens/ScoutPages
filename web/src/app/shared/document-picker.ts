@@ -2,6 +2,7 @@ import { Component, ElementRef, computed, inject, input, model, signal, viewChil
 import { FormsModule } from '@angular/forms';
 import { Api, errorText } from '../core/api';
 import { acceptDocuments, fileIcon, isImage } from '../core/files';
+import { DocThumb } from './doc-thumb';
 
 export interface PickerDoc { id: number; title?: string | null; fileName?: string | null; contentType?: string | null; isPublic?: boolean; dateCreated?: string; }
 
@@ -11,12 +12,12 @@ export interface PickerDoc { id: number; title?: string | null; fileName?: strin
  */
 @Component({
   selector: 'app-document-picker',
-  imports: [FormsModule],
+  imports: [FormsModule, DocThumb],
   template: `
   @if (err()) { <div class="error">{{ err() }}</div> }
   @for (d of attached(); track d.id) {
     <div class="between" style="gap:.5rem;padding:.25rem 0;border-bottom:1px solid var(--line)">
-      <span class="title-row" style="flex:1 1 auto"><span>{{ icon(d.contentType) }} {{ d.title || d.fileName }}</span>
+      <span class="title-row" style="flex:1 1 auto"><span style="display:inline-flex;align-items:center;gap:.5rem"><app-doc-thumb [docId]="d.id" [contentType]="d.contentType" [size]="32" />{{ d.title || d.fileName }}</span>
         <span class="badges">@if (d.isPublic) { <span class="badge" title="Public: visitors who aren't signed in can open it" aria-label="Public">📢</span> }</span></span>
       <span class="actions">
         @if (allowFocus() && isImage(d.contentType)) {
@@ -43,7 +44,7 @@ export interface PickerDoc { id: number; title?: string | null; fileName?: strin
     <div style="max-height:55vh;overflow:auto">
       @for (d of matches(); track d.id) {
         <div class="between" style="gap:.5rem;padding:.3rem 0;border-bottom:1px solid var(--line)">
-          <span>{{ icon(d.contentType) }} {{ d.title || d.fileName }} <span class="muted small">{{ d.title && d.fileName !== d.title ? d.fileName : '' }}</span></span>
+          <span style="display:inline-flex;align-items:center;gap:.5rem"><app-doc-thumb [docId]="d.id" [contentType]="d.contentType" [size]="32" /><span>{{ d.title || d.fileName }}</span> <span class="muted small">{{ d.title && d.fileName !== d.title ? d.fileName : '' }}</span></span>
           <button type="button" class="small" (click)="attach(d)">Attach</button>
         </div>
       } @empty { <p class="muted small">{{ loading() ? 'Loading…' : 'No matching documents.' }}</p> }

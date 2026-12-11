@@ -1,3 +1,5 @@
+using ScoutPages.Core.Enums;
+
 namespace ScoutPages.Core.Models;
 
 /// <summary>
@@ -37,6 +39,20 @@ public static class FileTypes
     /// <summary>Images every browser shows inline (HEIC is accepted but downloads).</summary>
     public static bool IsInlineImage(string? contentType) =>
         contentType is "image/jpeg" or "image/png" or "image/gif" or "image/webp";
+
+    /// <summary>Any picture, HEIC included (for the Image document type).</summary>
+    public static bool IsImage(string? contentType) => contentType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>
+    /// The type a document is stored as: a picture asked to be General (the default) becomes Image, and an Image that
+    /// isn't a picture (a replacement) becomes General. Forms, flyers and health files keep their type.
+    /// </summary>
+    public static DocumentType TypeFor(DocumentType requested, string? contentType) => requested switch
+    {
+        DocumentType.General when IsImage(contentType) => DocumentType.Image,
+        DocumentType.Image when !IsImage(contentType) => DocumentType.General,
+        _ => requested,
+    };
 
     /// <summary>Opened in a popup instead of downloaded.</summary>
     public static bool IsPreviewable(string? contentType) => IsInlineImage(contentType) || contentType == "application/pdf";

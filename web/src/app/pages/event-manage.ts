@@ -6,9 +6,10 @@ import { Api, errorText } from '../core/api';
 import { LookupService } from '../core/lookups';
 import { canHoldEventPosition, rsvpLabels, rsvpOrder, userTypeLabels } from '../core/enums';
 import { CoverageBadge, CoveragePanel } from '../shared/coverage';
+import { DocThumb } from '../shared/doc-thumb';
 
 @Component({
-  imports: [RouterLink, FormsModule, CurrencyPipe, DatePipe, CoverageBadge, CoveragePanel],
+  imports: [RouterLink, FormsModule, CurrencyPipe, DatePipe, CoverageBadge, CoveragePanel, DocThumb],
   template: `
   <a [routerLink]="['/events', id()]">← Back to event</a>
   <h1>{{ ev()?.title }}: RSVPs & positions</h1>
@@ -58,7 +59,7 @@ import { CoverageBadge, CoveragePanel } from '../shared/coverage';
         <td>@if (r.rsvp.requiresGuardianConfirmation) { {{ r.rsvp.guardianConfirmedAt ? '✔' : 'Pending' }} }</td>
         <td>{{ r.rsvp.availableToDrive ? 'Yes (' + (r.rsvp.vehicleSeats ?? '?') + ' seats)' : r.rsvp.contactIfAssistanceRequired ? 'Contact if needed' : '' }}</td>
         <td class="small">@for (a of r.rsvp.answers; track a.questionId) { <div>{{ answerText(a) }}</div> }
-          @for (d of r.rsvp.documents; track d.documentId) { <div><a href="" (click)="$event.preventDefault(); api.openDocument(d.documentId, d.contentType)">📎 {{ d.title || d.fileName }}</a></div> }</td>
+          @for (d of r.rsvp.documents; track d.documentId) { <div style="display:flex;align-items:center;gap:.4rem;margin:.15rem 0"><app-doc-thumb [docId]="d.documentId" [contentType]="d.contentType" [size]="24" /><a href="" (click)="$event.preventDefault(); api.openDocument(d.documentId, d.contentType)">{{ d.title || d.fileName }}</a></div> }</td>
         <td>{{ r.cost | currency }}</td>
         <td class="small">@for (p of r.positions; track p.id) { <div>{{ p.title }}</div> }</td>
         <td><button class="small secondary" (click)="lock(r)">{{ r.rsvp.isLocked ? 'Unlock' : 'Lock' }}</button></td>

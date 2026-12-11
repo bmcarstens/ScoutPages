@@ -5,7 +5,7 @@ import { Api, errorText } from '../core/api';
 import { Auth } from '../core/auth';
 import { AnswerModel, QuestionForm, answerModels, answersToSend, missingRequired } from '../shared/question-form';
 import { flagLabels, userTypeLabels } from '../core/enums';
-import { MarkdownView } from '../shared/markdown';
+import { MarkdownView, inlineDocIds } from '../shared/markdown';
 import { Attachments } from '../shared/attachments';
 import { FocusImage } from '../shared/focus-image';
 import { CardLink } from '../shared/card-link';
@@ -26,7 +26,7 @@ import { isScheduled, scheduleLabel } from '../core/schedule';
     </nav>
   }
   @if (tab() === 'pages') {
-    <p class="small muted">Pages with an address are listed under Pages in the menu; a page without one is shown at the top of the home page.</p>
+    <p class="small muted">Pages with an address are listed in the menu under the unit's name (top left); a page without one is shown at the top of the home page.</p>
   }
   @for (p of shown(); track p.id) {
     <div class="card" [cardLink]="['/posts', p.id]" [class.draft]="p.isPublished === false" [class.scheduled]="scheduled(p)">
@@ -139,7 +139,7 @@ export class PostDetailPage {
   scheduled = isScheduled; scheduleLabel = scheduleLabel;
   aud = (v: number) => flagLabels(v, userTypeLabels);
   /** The focus image is shown above the text, so it isn't repeated in the attachment list. */
-  withoutFocus = (p: any) => p.documents.filter((d: any) => d.id !== p.focusDocumentId);
+  withoutFocus = (p: any) => { const inline = inlineDocIds(p.description); return p.documents.filter((d: any) => d.id !== p.focusDocumentId && !inline.has(d.id)); };
   auth = inject(Auth);
   api = inject(Api);
   id = input.required<string>();

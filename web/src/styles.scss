@@ -19,7 +19,15 @@ h2 { font-size: 1.2rem; margin: 1.2rem 0 .6rem; }
 .topbar .brand img { height: 32px; max-width: 160px; object-fit: contain; }
 .topbar nav { display: flex; gap: .25rem; align-items: center; flex: 1; }
 .topbar .spacer { flex: 1; }
-/* Drop-down in the menu (Pages). */
+/* The unit's name, with its pages dropping down below it (on hover, or with the ▾ button). */
+.brand-menu { position: relative; display: flex; align-items: center; min-width: 0; }
+.brand-caret { background: none; border: 0; color: var(--header-text); font: inherit; padding: .3rem .45rem; border-radius: 6px; cursor: pointer; margin-left: -.35rem; }
+.brand-caret:hover, .brand-menu.open .brand-caret { background: rgba(255,255,255,.15); }
+.brand-menu .brand-pages { top: 100%; }
+.brand-menu.open .brand-pages { display: flex; }
+@media (hover: hover) { .brand-menu:hover .brand-pages { display: flex; } }
+.brand-menu.closed .brand-pages { display: none; }
+/* Drop-down menu panel. */
 .nav-drop { position: relative; }
 .nav-drop-btn { background: none; border: 0; color: var(--header-text); font: inherit; padding: .3rem .5rem; border-radius: 6px; cursor: pointer; white-space: nowrap; }
 .nav-drop-btn:hover, .nav-drop.open .nav-drop-btn { background: rgba(255,255,255,.15); }
@@ -152,6 +160,10 @@ th { background: #efeadf; font-weight: 600; }
 .md > :last-child { margin-bottom: 0; }
 .md p { margin: 0 0 .6rem; }
 .md img { max-width: 100%; border-radius: 6px; }
+.md img { height: auto; }
+.md img.md-doc-img { cursor: zoom-in; display: block; max-height: 70vh; margin: .3rem 0; }
+.md img.md-doc-img:not([src]) { min-height: 3rem; min-width: 6rem; background: rgba(0,0,0,.05); }
+.md img.md-doc-missing { display: none; }
 .md h1, .md h2, .md h3 { margin: .8rem 0 .4rem; }
 .md ul, .md ol { margin: .3rem 0 .6rem; padding-left: 1.4rem; }
 .md blockquote { border-left: 3px solid var(--line); margin: .4rem 0; padding-left: .7rem; color: var(--muted); }

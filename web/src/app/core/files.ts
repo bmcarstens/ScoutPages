@@ -24,3 +24,30 @@ export function fileIcon(contentType?: string | null) {
   if (contentType.startsWith('image/')) return '🖼';
   return '📎';
 }
+
+const SMALL_WORDS = new Set(['a', 'an', 'the', 'and', 'but', 'or', 'nor', 'for', 'so', 'yet', 'as', 'at', 'by', 'in', 'of', 'off', 'on', 'per',
+  'to', 'up', 'via', 'vs', 'with', 'from', 'into', 'onto', 'over', 'than']);
+
+/**
+ * A readable title from a file's name, as the server makes it (ScoutPages.Api.Services.DocumentTitles):
+ * "permission_slip-WINTER2026.pdf" → "Permission Slip WINTER 2026", "summerCampPacketForScouts.pdf" → "Summer Camp Packet for Scouts".
+ */
+export function titleFromFileName(fileName: string): string {
+  let name = (fileName.split(/[\\/]/).pop() ?? '').replace(/\.[^.]*$/, '').trim();
+  if (!name) return 'Document';
+  if (name.includes('%')) { try { name = decodeURIComponent(name); } catch { /* keep it */ } }
+  if (!name.includes(' ')) name = name.replace(/-/g, ' ');
+  name = name.replace(/[_.+]/g, ' ')
+    .replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2')
+    .replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2')
+    .replace(/(\p{L}{2,})(\d{2,})/gu, '$1 $2')
+    .replace(/(\d{2,})(\p{L}{2,})/gu, '$1 $2');
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return 'Document';
+  const shouting = !/\p{Ll}/u.test(name) && words.length > 1;
+  return words.map((raw, i) => {
+    const w = shouting ? raw.toLowerCase() : raw;
+    const edge = i === 0 || i === words.length - 1;
+    return !edge && SMALL_WORDS.has(w.toLowerCase()) ? w.toLowerCase() : w[0].toUpperCase() + w.slice(1);
+  }).join(' ').slice(0, 200).trim();
+}

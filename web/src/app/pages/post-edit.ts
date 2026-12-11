@@ -7,7 +7,7 @@ import { Auth } from '../core/auth';
 import { EditorsPanel } from '../shared/editors-panel';
 import { userTypeOptions } from '../core/enums';
 import { MarkdownEditor } from '../shared/markdown';
-import { DocumentPicker } from '../shared/document-picker';
+import { DocumentPicker, PickerDoc } from '../shared/document-picker';
 import { QuestionEditor, listChoices } from '../shared/question-editor';
 import { flip, hasFlag, UserType } from '../core/enums';
 import { toIso, toLocal } from '../core/schedule';
@@ -35,7 +35,8 @@ import { toIso, toLocal } from '../core/schedule';
     <div class="card">
       <label>Title * <input name="t" [(ngModel)]="m.title" required></label>
       <label>Description</label>
-      <app-markdown-editor name="d" [(value)]="m.description" minHeight="200px" />
+      <app-markdown-editor name="d" [(value)]="m.description" minHeight="200px"
+        [images]="{ attached: docs.attached(), canBrowse: manage(), uploadPublic: manage() && m.isPublic }" (imageAdded)="imageAdded($event)" />
     </div>
 
     <div class="card">
@@ -84,7 +85,7 @@ import { toIso, toLocal } from '../core/schedule';
     }
     <div class="card">
       <h2 style="margin-top:0">Documents</h2>
-      <app-document-picker [(ids)]="m.documentIds" [(focusId)]="m.focusDocumentId" [known]="known()" kind="post" [canPublish]="manage()" />
+      <app-document-picker #docs [(ids)]="m.documentIds" [(focusId)]="m.focusDocumentId" [known]="known()" kind="post" [canPublish]="manage()" />
       @if (m.isPublic) { <p class="small muted">On a public post, all attachments are made public when you save.</p> }
     </div>
     <div class="actions">
@@ -141,6 +142,11 @@ export class PostEditPage {
     return { ...m, showOn: toIso(m.showOnLocal), hideAfter: toIso(m.hideAfterLocal), pageSlug: m.isPage ? (m.pageSlug ?? '').trim().toLowerCase() || null : null, questions: m.questions.map((q: any) => ({ id: q.id ?? null, text: q.text, type: q.type, isRequired: q.isRequired,
       choiceCount: +q.choiceCount || 0, listId: q.type !== 1 ? q.listId ?? null : null, forUserTypes: q.forUserTypes ?? 0,
       options: q.options.map((o: any) => ({ id: o.id ?? null, text: o.text })), listItems: listChoices(q, false) })) };
+  }
+  /** An image put in the text is attached too (so whoever sees the post can open it). */
+  imageAdded(d: PickerDoc) {
+    if (!this.m.documentIds.includes(d.id)) this.m.documentIds = [...this.m.documentIds, d.id];
+    if (!this.known().some(k => k.id === d.id)) this.known.update(k => [...k, d]);
   }
   saveAs(published: boolean) { this.m.isPublished = published; this.save(); }
   async save() {

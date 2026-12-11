@@ -1,6 +1,5 @@
 import { Component, ElementRef, HostListener, afterNextRender, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { NgTemplateOutlet } from '@angular/common';
 import { Api, errorText } from './core/api';
 import { Auth, OtherUnit, UnitLook } from './core/auth';
 import { Messaging } from './core/messaging';
@@ -13,27 +12,27 @@ import { LICENSE_NAME } from './pages/license';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, NgTemplateOutlet, HealthAccessDialog, DeploymentInfo],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, HealthAccessDialog, DeploymentInfo],
   template: `
-  <!-- The unit's pages (posts published at /pages/...): a drop-down in the menu, when there are any. -->
-  <ng-template #pagesMenu>
-    @if (pages().length) {
-      <div class="nav-drop" [class.open]="pagesOpen()">
-        <button type="button" class="nav-drop-btn" (click)="$event.stopPropagation(); pagesOpen.set(!pagesOpen())"
-          aria-haspopup="true" [attr.aria-expanded]="pagesOpen()">Pages <span aria-hidden="true">▾</span></button>
-        <div class="nav-drop-menu">
+  <header class="topbar no-print">
+    <!-- The unit's name goes home; its pages (posts published at /pages/...) drop down under it, when there are any:
+         on hover, or with the ▾ button (phones). -->
+    <div class="brand-menu" [class.open]="pagesOpen()" [class.closed]="brandMenuClosed()" (mouseleave)="brandMenuClosed.set(false)">
+      <a class="brand" routerLink="/">
+        @if (branding.shown().logoUrl; as logo) { <img [src]="logo" alt=""> } @else { ⚜ }
+        {{ branding.shown().siteName }}
+      </a>
+      @if (pages().length) {
+        <button type="button" class="brand-caret" (click)="$event.stopPropagation(); brandMenuClosed.set(false); pagesOpen.set(!pagesOpen())"
+          aria-haspopup="true" [attr.aria-expanded]="pagesOpen()" aria-label="Pages">▾</button>
+        <div class="nav-drop-menu brand-pages" (click)="closeBrandMenu()">
+          <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">Home</a>
           @for (p of pages(); track p.id) {
-            <a [routerLink]="['/pages', p.pageSlug]" routerLinkActive="active" (click)="pagesOpen.set(false)">{{ p.title }}</a>
+            <a [routerLink]="['/pages', p.pageSlug]" routerLinkActive="active">{{ p.title }}</a>
           }
         </div>
-      </div>
-    }
-  </ng-template>
-  <header class="topbar no-print">
-    <a class="brand" routerLink="/">
-      @if (branding.shown().logoUrl; as logo) { <img [src]="logo" alt=""> } @else { ⚜ }
-      {{ branding.shown().siteName }}
-    </a>
+      }
+    </div>
     @if (auth.me(); as me) {
       <button class="menu-btn" (click)="menuOpen.set(!menuOpen())" [attr.aria-label]="menuOpen() ? 'Close menu' : 'Menu'"
         [attr.aria-expanded]="menuOpen()" aria-controls="main-menu">
@@ -44,7 +43,6 @@ import { LICENSE_NAME } from './pages/license';
         @if (auth.approved()) {
           <a routerLink="/events" routerLinkActive="active">Events</a>
           <a routerLink="/posts" routerLinkActive="active">Posts</a>
-          <ng-container *ngTemplateOutlet="pagesMenu" />
           @if (branding.messagingFor(auth.me()?.userType)) { <a routerLink="/channels" routerLinkActive="active">Messages @if (messaging.mentions()) { <span class="badge mention" [attr.aria-label]="messaging.mentions() + ' with a mention of you'" title="Someone @mentioned you">@{{ messaging.mentions() }}</span> }
             @if (messaging.unread()) { <span class="badge red" [attr.aria-label]="messaging.unread() + ' unread'">{{ messaging.unread() }}</span> }</a> }
           <a routerLink="/documents" routerLinkActive="active">Documents</a>
@@ -102,7 +100,7 @@ import { LICENSE_NAME } from './pages/license';
         </div>
       </nav>
     } @else {
-      <nav class="open-static"><ng-container *ngTemplateOutlet="pagesMenu" /><span class="spacer"></span>
+      <nav class="open-static"><span class="spacer"></span>
         <!-- Only on the site's own address: a unit's page (slug, subdomain or custom domain) doesn't point elsewhere. -->
         @if (units.noSlug) { <a [href]="units.allUnitsUrl()">All units</a> }
         <!-- The front page is the System Admin unit's: its sign-in (/login) isn't advertised. -->
@@ -169,6 +167,8 @@ export class App {
   /** Pages with an address the visitor can see (public ones when signed out). */
   pages = signal<{ id: number; title: string; pageSlug: string }[]>([]);
   pagesOpen = signal(false);
+  /** Just chose a page: hide the menu even though the pointer is still over it. */
+  brandMenuClosed = signal(false);
   /** The unconfirmed-email banner: a new link was sent, or why it wasn't. */
   confirmSent = signal(false);
   confirmError = signal('');
@@ -239,6 +239,12 @@ export class App {
   /** A click anywhere else closes the pages drop-down. */
   @HostListener('document:click')
   closePages() { this.pagesOpen.set(false); }
+
+  closeBrandMenu() {
+    this.pagesOpen.set(false);
+    this.brandMenuClosed.set(true);
+    (document.activeElement as HTMLElement | null)?.blur();
+  }
 
   logout() { this.auth.logout(); }
   /** A unit's icon in the Switch unit menu: its logo, else the default logo (⚜) in its header colors. */

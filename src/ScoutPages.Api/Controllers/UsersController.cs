@@ -1047,7 +1047,7 @@ public class UsersController(AppDbContext db, AccessService access, IDocumentSto
         {
             UserId = id, UploadedByUserId = Me.Id, StoragePath = path, IsEncrypted = enc, FileName = Path.GetFileName(file.FileName),
             ContentType = type, Extension = ext, FileSizeBytes = file.Length, Visibility = DocumentVisibility.Private,
-            DocumentType = DocumentType.General, Title = "Profile photo", ReplacesDocumentId = u.PhotoDocumentId
+            DocumentType = DocumentType.Image, Title = "Profile photo", ReplacesDocumentId = u.PhotoDocumentId
         };
         db.Documents.Add(doc);
         await db.SaveChangesAsync();

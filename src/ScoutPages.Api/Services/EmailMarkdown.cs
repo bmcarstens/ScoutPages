@@ -24,6 +24,12 @@ public static class EmailMarkdown
     public static string ToHtml(string markdown, IReadOnlyDictionary<string, string> theme)
     {
         var doc = Markdig.Markdown.Parse(markdown.Replace("\r\n", "\n"), Pipeline);
+        // Images of the site's documents need a sign-in to open, so mail apps can't show them: the caption stays instead.
+        foreach (var img in doc.Descendants<LinkInline>().Where(l => l.IsImage && IsDocumentImage(l.Url)).ToList())
+        {
+            var alt = string.Concat(img.Descendants<LiteralInline>().Select(t => t.Content.ToString())).Trim();
+            img.ReplaceBy(new EmphasisInline { DelimiterChar = '*', DelimiterCount = 1 }.AppendChild(new LiteralInline($"[Image{(alt.Length > 0 ? ": " + alt : "")}]")));
+        }
         string text = theme["text"], muted = theme["mutedText"], link = theme["link"], border = theme["border"];
         foreach (var node in doc.Descendants())
         {
@@ -68,6 +74,9 @@ public static class EmailMarkdown
         // No line breaks between tags: Google Calendar shows each as an extra blank line.
         return System.Text.RegularExpressions.Regex.Replace(Markdig.Markdown.ToHtml(doc, Pipeline), @">\s*\n\s*<", "><").Trim();
     }
+
+    /// <summary>An image of one of the site's documents (put in a post or event with the image button).</summary>
+    private static bool IsDocumentImage(string? url) => url != null && url.StartsWith("/api/documents/", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Readable text without Markdown marks (links keep their address after the text).</summary>
     public static string ToPlainText(string markdown)

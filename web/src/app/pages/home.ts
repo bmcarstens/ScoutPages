@@ -7,7 +7,7 @@ import { Auth } from '../core/auth';
 import { Messaging } from '../core/messaging';
 import { BrandingService } from '../core/branding';
 import { rsvpLabels } from '../core/enums';
-import { MarkdownView } from '../shared/markdown';
+import { MarkdownView, inlineDocIds } from '../shared/markdown';
 import { Attachments } from '../shared/attachments';
 import { FocusImage } from '../shared/focus-image';
 import { CardLink } from '../shared/card-link';
@@ -147,7 +147,7 @@ export class HomePage {
   rsvp = rsvpLabels;
   /** Whether the event asks for RSVPs from your member type. */
   forMe = (e: any) => !e.rsvpUserTypes || ((e.rsvpUserTypes & (this.auth.me()?.userType ?? 0)) !== 0);
-  withoutFocus = (p: any) => p.documents.filter((d: any) => d.id !== p.focusDocumentId);
+  withoutFocus = (p: any) => { const inline = inlineDocIds(p.description); return p.documents.filter((d: any) => d.id !== p.focusDocumentId && !inline.has(d.id)); };
 
   ngOnDestroy() { this.sub?.unsubscribe(); }
 
