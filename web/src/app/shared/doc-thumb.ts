@@ -83,7 +83,10 @@ function draw(width: number, height: number, paint: (ctx: CanvasRenderingContext
     img { width: 100%; height: 100%; object-fit: cover; display: block; }
     img.page { object-fit: contain; object-position: top; background: #fff; }
     .icon { line-height: 1; }
-    :host(.fill) { border: 0; border-radius: 0; display: flex; }
+    :host(.fill) { border: 0; border-radius: 0; display: flex; padding: .5rem; }
+    /* In a tile the whole preview shows, scaled to fit and centered. */
+    :host(.fill) img, :host(.fill) img.page { object-fit: contain; object-position: center; background: none; }
+    :host(.fill) img.page { width: auto; height: auto; max-width: 100%; max-height: 100%; margin: auto; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
   `,
 })
 export class DocThumb {

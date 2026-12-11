@@ -16,12 +16,13 @@ public class DocumentsController(AppDbContext db, AccessService access, IDocumen
     private static object Map(Document d) => new
     {
         d.Id, d.Title, d.FileName, d.ContentType, d.Extension, d.FileSizeBytes, d.Visibility, d.DocumentType, d.IsPublic,
-        d.UserId, d.UploadedByUserId, dateCreated = d.CreatedAt, d.ReplacesDocumentId
+        d.UserId, d.UploadedByUserId, dateCreated = d.CreatedAt, d.ReplacesDocumentId, isRemoved = d.IsDeleted
     };
 
     /// <summary>
     /// Library: non-health, current (not replaced) documents the user can see, excluding attachments. Content Writers
-    /// and Event Managers see every type; other members see forms and flyers only.
+    /// and Event Managers see every type; other members see forms and flyers only. Removing a document only marks it
+    /// removed: whoever can edit it (Content Writers, and the member who uploaded it) still sees it (isRemoved), to restore it.
     /// </summary>
     [Authorize, HttpGet]
     public async Task<IActionResult> List([FromQuery] DocumentType? type)
@@ -29,7 +30,8 @@ public class DocumentsController(AppDbContext db, AccessService access, IDocumen
         var mine = AccessService.VisibilityFor(Me.Type);
         var isWriter = Me.Has(SystemRoles.ContentWriter);
         var me = Me.Id;
-        var q = db.Documents.AsNoTracking().Where(d => (d.DocumentType & DocumentType.Health) == 0 && d.ReplacedByDocumentId == null
+        var q = db.Documents.IgnoreQueryFilters([QueryFilters.SoftDelete]).AsNoTracking()
+            .Where(d => !d.IsDeleted || isWriter || d.UploadedByUserId == me).Where(d => (d.DocumentType & DocumentType.Health) == 0 && d.ReplacedByDocumentId == null
             && (d.IsPublic || d.Visibility != DocumentVisibility.Private || d.UserId == me
                 || d.SharedWith.Any(s => s.UserId == me)));
         if (!isWriter)
@@ -84,6 +86,13 @@ public class DocumentsController(AppDbContext db, AccessService access, IDocumen
     public async Task<IActionResult> Download(int id, [FromServices] Reauth reauth, [FromQuery] bool inline = false)
     {
         var doc = await db.Documents.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id);
+        // Whoever can edit a removed document still opens it (the library shows it, grayed out, to restore).
+        if (doc == null && Me.IsAuthenticated)
+        {
+            var me = Me.Id; var isWriter = Me.Has(SystemRoles.ContentWriter);
+            doc = await db.Documents.IgnoreQueryFilters([QueryFilters.SoftDelete]).AsNoTracking()
+                .FirstOrDefaultAsync(d => d.Id == id && d.IsDeleted && (d.DocumentType & DocumentType.Health) == 0 && (isWriter || d.UploadedByUserId == me));
+        }
         if (doc == null) return NotFound();
         if (!await access.CanViewDocumentAsync(doc))
         {
@@ -255,6 +264,23 @@ public class DocumentsController(AppDbContext db, AccessService access, IDocumen
         if (await access.IsPersonalAsync(doc)) return Forbidden(PersonalFile);
         db.Documents.Remove(doc); // soft delete
         await db.SaveChangesAsync();
+        await audit.LogAsync("DocumentRemoved", "Document", id);
         return NoContent();
+    }
+
+    /// <summary>Content Writer, or the member who uploaded it: brings back a removed document (it shows in the library again).</summary>
+    [Authorize, HttpPost("{id:int}/restore")]
+    public async Task<IActionResult> Restore(int id)
+    {
+        var doc = await db.Documents.IgnoreQueryFilters([QueryFilters.SoftDelete]).FirstOrDefaultAsync(d => d.Id == id);
+        if (doc == null || doc.IsHealth) return NotFound();
+        if (doc.UploadedByUserId != Me.Id && !Me.Has(SystemRoles.ContentWriter)) return Forbidden();
+        if (doc.IsDeleted)
+        {
+            doc.IsDeleted = false; doc.DeletedAt = null;
+            await db.SaveChangesAsync();
+            await audit.LogAsync("DocumentRestored", "Document", id);
+        }
+        return Ok(Map(doc));
     }
 }
