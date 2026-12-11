@@ -3,8 +3,8 @@ import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { fileIcon, isImage } from '../core/files';
 
-/** The longest side of a preview, in pixels (drawn at twice the shown size for sharp screens). */
-const PREVIEW_PX = 160;
+/** The longest side of a preview, in pixels (big enough for a tile on the Documents page on sharp screens). */
+const PREVIEW_PX = 480;
 /** PDFs bigger than this aren't downloaded just for a preview (the icon shows instead). */
 const MAX_PDF_BYTES = 15 * 1024 * 1024;
 
@@ -58,13 +58,13 @@ export class DocPreviews {
   }
 }
 
-/** Draws something scaled to fit the preview size and returns it as a PNG data URL (keeps transparency). */
+/** Draws something scaled to fit the preview size and returns it as a WebP data URL (keeps transparency; PNG where WebP can't be made). */
 function draw(width: number, height: number, paint: (ctx: CanvasRenderingContext2D, w: number, h: number) => void) {
   const scale = Math.min(1, PREVIEW_PX / Math.max(width, height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(width * scale)); canvas.height = Math.max(1, Math.round(height * scale));
   paint(canvas.getContext('2d')!, canvas.width, canvas.height);
-  return canvas.toDataURL('image/png');
+  return canvas.toDataURL('image/webp', 0.85);
 }
 
 /**
@@ -73,16 +73,17 @@ function draw(width: number, height: number, paint: (ctx: CanvasRenderingContext
  */
 @Component({
   selector: 'app-doc-thumb',
-  host: { '[style.width.px]': 'size()', '[style.height.px]': 'size()', 'aria-hidden': 'true' },
+  host: { '[style.width]': 'fill() ? "100%" : size() + "px"', '[style.height]': 'fill() ? "100%" : size() + "px"', '[class.fill]': 'fill()', 'aria-hidden': 'true' },
   template: `
   @if (src(); as s) { <img [src]="s" alt="" [class.page]="contentType() === 'application/pdf'"> }
-  @else { <span class="icon" [style.font-size.px]="size() * .6">{{ icon(contentType()) }}</span> }`,
+  @else { <span class="icon" [style.font-size]="fill() ? '3.5rem' : size() * .6 + 'px'">{{ icon(contentType()) }}</span> }`,
   styles: `
     :host { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; vertical-align: middle;
       border-radius: 4px; overflow: hidden; background: var(--card); border: 1px solid var(--line); box-sizing: border-box; }
     img { width: 100%; height: 100%; object-fit: cover; display: block; }
     img.page { object-fit: contain; object-position: top; background: #fff; }
     .icon { line-height: 1; }
+    :host(.fill) { border: 0; border-radius: 0; display: flex; }
   `,
 })
 export class DocThumb {
@@ -92,6 +93,8 @@ export class DocThumb {
   contentType = input<string | null | undefined>(null);
   /** Width and height, in pixels. */
   size = input(36);
+  /** Fill the parent instead (tiles). */
+  fill = input(false);
   src = signal<string | null>(null);
   icon = fileIcon;
 

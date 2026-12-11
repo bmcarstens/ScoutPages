@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Api, errorText } from '../core/api';
@@ -6,7 +6,7 @@ import { Auth } from '../core/auth';
 import { docTypeLabels, flagLabels, visibilityLabels } from '../core/enums';
 import { acceptDocuments, fileIcon, titleFromFileName } from '../core/files';
 import { flip, hasFlag } from '../core/enums';
-import { DocThumb } from '../shared/doc-thumb';
+import { DocPreviews, DocThumb } from '../shared/doc-thumb';
 
 @Component({
   imports: [FormsModule, DatePipe, DecimalPipe, DocThumb],
@@ -19,7 +19,7 @@ import { DocThumb } from '../shared/doc-thumb';
       <div class="row">
         <label>Title <input [(ngModel)]="title" placeholder="From the file name" maxlength="200"></label>
         <label>Type <select [(ngModel)]="type"><option [ngValue]="1">General</option><option [ngValue]="32">Image</option><option [ngValue]="2">Form</option><option [ngValue]="4">Flyer</option></select></label>
-        <label>File <input type="file" [accept]="acceptDocs" (change)="pickFile($any($event.target).files[0])"></label>
+        <label>File <input #fileInput type="file" [accept]="acceptDocs" (change)="pickFile($any($event.target).files[0])"></label>
         <p class="small muted">Word, Excel, PowerPoint, OpenDocument, PDF, RTF, text, CSV and images (JPEG, PNG, GIF, WebP, HEIC).</p>
       </div>
       <div><span class="muted small">Visible to:</span>
@@ -36,6 +36,23 @@ import { DocThumb } from '../shared/doc-thumb';
     @if (seesAll()) { <button [class.active]="filter() === 32" (click)="load(32)">Images</button>
       <button [class.active]="filter() === 1" (click)="load(1)">General</button> }
   </div>
+  @if (tiles()) {
+    <!-- Forms, flyers, images and general documents: just their previews. Click one to open it; hover for download (and edit). -->
+    <div class="tile-grid">
+      @for (d of docs(); track d.id) {
+        <div class="tile" [title]="d.title || d.fileName">
+          <button type="button" class="tile-open" (click)="api.openDocument(d.id, d.contentType)" [attr.aria-label]="'Open ' + (d.title || d.fileName)">
+            <app-doc-thumb [docId]="d.id" [contentType]="d.contentType" [fill]="true" />
+            @if (!canPreview(d.contentType)) { <span class="tile-name">{{ d.title || d.fileName }}</span> }
+          </button>
+          <div class="tile-actions">
+            <button type="button" class="tile-btn" title="Download" [attr.aria-label]="'Download ' + (d.title || d.fileName)" (click)="download(d)">⬇</button>
+            @if (canEdit(d)) { <button type="button" class="tile-btn" title="Edit" [attr.aria-label]="'Edit ' + (d.title || d.fileName)" (click)="startEdit(d)">✎</button> }
+          </div>
+        </div>
+      } @empty { <p class="muted">No documents.</p> }
+    </div>
+  } @else {
   <div class="table-wrap"><table>
     <tr><th>Document</th><th>Type</th><th>Visible to</th><th>Added</th><th></th></tr>
     @for (d of docs(); track d.id) {
@@ -56,40 +73,64 @@ import { DocThumb } from '../shared/doc-thumb';
           @if (d.replacesDocumentId) { <button class="small secondary" (click)="history(d)">Versions</button> }
         </td>
       </tr>
-      @if (editing()?.id === d.id) {
-        <tr><td colspan="5">
-          <form class="edit-doc" (ngSubmit)="saveEdit()">
-            <div class="row">
-              <label style="flex:2 1 260px">Title <input name="t" [(ngModel)]="editing()!.title" maxlength="200" placeholder="From the file name"></label>
-              @if (isWriter()) {
-                <label style="flex:1 1 140px">Type <select name="ty" [(ngModel)]="editing()!.documentType">
-                  <option [ngValue]="1">General</option><option [ngValue]="32">Image</option><option [ngValue]="2">Form</option><option [ngValue]="4">Flyer</option></select></label>
-              }
-            </div>
-            @if (canPublish(editing()!)) {
-              <div><span class="muted small">Visible to:</span>
-                @for (v of vis; track v.value) { <label class="check" style="display:inline-flex;margin-right:1rem"><input type="checkbox" [checked]="hasFlag(editing()!.visibility, v.value)"
-                  (change)="editing()!.visibility = flip(editing()!.visibility, v.value)">{{ v.label }}</label> }
-                <span class="muted small">(none = private to you, and whoever sees what it's attached to)</span>
-              </div>
-            }
-            <p class="small muted" style="margin:.3rem 0">File: {{ d.fileName }} · {{ d.extension || '?' }} · {{ d.contentType }}. To change the file itself, use Replace.</p>
-            <div class="actions"><button type="submit" class="small" [disabled]="saving()">Save</button>
-              <button type="button" class="small secondary" (click)="editing.set(null)">Cancel</button>
-              <button type="button" class="small secondary" title="Make the title from the file's name" (click)="editing()!.title = fromName(d.fileName)">Title from file name</button></div>
-          </form>
-        </td></tr>
-      }
       @if (versions()[d.id]; as vs) {
         <tr><td colspan="5">@for (v of vs; track v.id) { <div class="small doc-cell"><app-doc-thumb [docId]="v.id" [contentType]="v.contentType" [size]="24" /><a href="" (click)="$event.preventDefault(); api.openDocument(v.id, v.contentType)">{{ v.fileName }}</a> · {{ v.dateCreated | date: 'short' }}</div> }</td></tr>
       }
     } @empty { <tr><td colspan="5" class="muted">No documents.</td></tr> }
   </table></div>
+  }
+  <dialog #editDlg class="card edit-dlg" (close)="editing.set(null)">
+    @if (editing(); as e) {
+      <form (ngSubmit)="saveEdit()">
+        <div class="between"><h2 style="margin:0">Edit document</h2><button type="button" class="small secondary" (click)="closeEdit()">Close</button></div>
+        @if (editErr()) { <div class="error">{{ editErr() }}</div> }
+        <div class="row" style="margin-top:.6rem">
+          <label style="flex:2 1 260px">Title <input name="t" [(ngModel)]="e.title" maxlength="200" placeholder="From the file name"></label>
+          @if (isWriter()) {
+            <label style="flex:1 1 140px">Type <select name="ty" [(ngModel)]="e.documentType">
+              <option [ngValue]="1">General</option><option [ngValue]="32">Image</option><option [ngValue]="2">Form</option><option [ngValue]="4">Flyer</option></select></label>
+          }
+        </div>
+        @if (canPublish(e)) {
+          <div><span class="muted small">Visible to:</span>
+            @for (v of vis; track v.value) { <label class="check" style="display:inline-flex;margin-right:1rem"><input type="checkbox" [checked]="hasFlag(e.visibility, v.value)"
+              (change)="e.visibility = flip(e.visibility, v.value)">{{ v.label }}</label> }
+            <span class="muted small">(none = private to you, and whoever sees what it's attached to)</span>
+          </div>
+        }
+        <p class="small muted" style="margin:.4rem 0">File: {{ e.doc.fileName }} · {{ e.doc.extension || '?' }} · {{ e.doc.contentType }} ·
+          {{ e.doc.fileSizeBytes / 1024 | number: '1.0-0' }} KB · added {{ e.doc.dateCreated | date: 'mediumDate' }}</p>
+        <div class="actions">
+          <button type="submit" class="small" [disabled]="saving()">Save</button>
+          <button type="button" class="small secondary" (click)="closeEdit()">Cancel</button>
+          <button type="button" class="small secondary" title="Make the title from the file's name" (click)="e.title = fromName(e.doc.fileName)">Title from file name</button>
+          <span class="spacer" style="flex:1"></span>
+          <label class="btn secondary small" style="margin:0" title="Upload a new version (every post and event using it gets the new one)">Replace file…
+            <input type="file" [accept]="acceptDocs" hidden (change)="replace(e.doc, $any($event.target).files[0]); closeEdit()"></label>
+          <button type="button" class="small danger" (click)="remove(e.doc); closeEdit()">Remove</button>
+        </div>
+      </form>
+    }
+  </dialog>
   <p class="muted small">Documents are never overwritten: replacing one stores a new version and updates every post and event that used it.</p>`,
   styles: `
     .doc-cell { display: flex; align-items: center; gap: .6rem; }
     .thumb-link { display: inline-flex; }
-    .edit-doc { background: var(--bg); border-radius: 8px; padding: .6rem .8rem; }
+    .tile-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; margin: .6rem 0 1rem; }
+    @media (max-width: 480px) { .tile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; } }
+    .tile { position: relative; aspect-ratio: 4 / 3; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--card); }
+    .tile-open { all: unset; box-sizing: border-box; cursor: zoom-in; width: 100%; height: 100%; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: .4rem; }
+    .tile-open:focus-visible { outline: 3px solid var(--button-bg); outline-offset: -3px; }
+    .tile-open app-doc-thumb { flex: 1 1 auto; min-height: 0; }
+    .tile-name { padding: 0 .6rem .6rem; font-size: .85rem; text-align: center; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    .tile-actions { position: absolute; top: .4rem; right: .4rem; display: flex; gap: .3rem; opacity: 0; transition: opacity .15s; }
+    .tile:hover .tile-actions, .tile:focus-within .tile-actions { opacity: 1; }
+    @media (hover: none) { .tile-actions { opacity: 1; } }
+    .tile-btn { width: 2.1rem; height: 2.1rem; padding: 0; justify-content: center; border-radius: 50%; font-size: 1rem; line-height: 1;
+      background: rgba(0,0,0,.6); color: #fff; border: 0; }
+    .tile-btn:hover { background: rgba(0,0,0,.8); }
+    .edit-dlg { max-width: 640px; width: 95vw; padding: 1rem; }
   `,
 })
 export class DocumentsPage {
@@ -112,8 +153,14 @@ export class DocumentsPage {
   /** Who can see it: Content Writers for any document, Event Managers for plain (General or Image) ones they uploaded. */
   canPublish = (e: { documentType: number }) => this.isWriter() || (this.auth.has(this.auth.roles.EventManager) && (e.documentType === 1 || e.documentType === 32));
   fromName = titleFromFileName;
-  /** The document being edited (its title, type and visibility). */
-  editing = signal<{ id: number; title: string; documentType: number; visibility: number } | null>(null);
+  /** The document being edited (its title, type and visibility), in the edit dialog. */
+  editing = signal<{ doc: any; title: string; documentType: number; visibility: number } | null>(null);
+  editErr = signal('');
+  editDlg = viewChild.required<ElementRef<HTMLDialogElement>>('editDlg');
+  fileInput = viewChild<ElementRef<HTMLInputElement>>('fileInput');
+  /** The type tabs show tiles (previews only); "All" stays a list with the details. */
+  tiles = () => this.filter() !== null;
+  canPreview = DocPreviews.canPreview;
   saving = signal(false);
   /** Whether the title box still holds the title made from the last chosen file (so choosing another file replaces it). */
   private autoTitle = '';
@@ -129,22 +176,30 @@ export class DocumentsPage {
     else if (f && this.type === 32 && !f.type.startsWith('image/')) this.type = 1;
   }
   startEdit(d: any) {
-    this.editing.set({ id: d.id, title: d.title || '', documentType: d.documentType & ~8 || 1, visibility: d.visibility | (d.isPublic ? 1 : 0) });
+    this.editErr.set('');
+    this.editing.set({ doc: d, title: d.title || '', documentType: d.documentType & ~8 || 1, visibility: d.visibility | (d.isPublic ? 1 : 0) });
+    this.editDlg().nativeElement.showModal();
   }
+  closeEdit() { this.editDlg().nativeElement.close(); }
   async saveEdit() {
     const e = this.editing();
     if (!e) return;
-    this.saving.set(true);
-    await this.run(async () => {
-      await this.api.put(`/api/documents/${e.id}`, { title: e.title, documentType: e.documentType, visibility: e.visibility, isPublic: (e.visibility & 1) !== 0 });
-      this.editing.set(null);
-    });
-    this.saving.set(false);
+    this.saving.set(true); this.editErr.set('');
+    try {
+      await this.api.put(`/api/documents/${e.doc.id}`, { title: e.title, documentType: e.documentType, visibility: e.visibility, isPublic: (e.visibility & 1) !== 0 });
+      this.closeEdit();
+      await this.load(this.filter());
+    } catch (x) { this.editErr.set(errorText(x)); }
+    finally { this.saving.set(false); }
   }
+  download(d: any) { this.api.download(`/api/documents/${d.id}`).catch(e => this.err.set(errorText(e))); }
   upload() {
     this.run(async () => {
       await this.api.upload('/api/documents', this.file!, { title: this.title, documentType: this.type, visibility: this.visibility, isPublic: (this.visibility & 1) !== 0 });
+      // Ready for the next file: the file and its title are cleared; the type and who can see it stay.
       this.title = this.autoTitle = ''; this.file = undefined;
+      const input = this.fileInput()?.nativeElement;
+      if (input) input.value = '';
     });
   }
   replace(d: any, f?: File) { if (f) this.run(() => this.api.upload(`/api/documents/${d.id}/replace`, f)); }
